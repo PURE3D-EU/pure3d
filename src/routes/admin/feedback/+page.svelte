@@ -6,6 +6,7 @@
 	import { resolve } from '$app/paths';
 	import { pb } from '$lib/database/client';
 	import FloatingSelect from '$lib/components/ui/FloatingSelect.svelte';
+	import { feedbackCategoryOptions, legacyFeedbackCategoryLabels } from '$lib/feedback-categories';
 	import toast from 'svelte-french-toast';
 	import type { RecordModel } from 'pocketbase';
 
@@ -33,13 +34,8 @@
 	}
 
 	const categoryLabels: Record<string, string> = {
-		bug: 'Bug',
-		confusing: 'Confusing',
-		upload_issue: 'Upload issue',
-		viewer_issue: '3D viewer issue',
-		metadata_workflow: 'Metadata/workflow',
-		missing_feature: 'Missing feature',
-		other: 'Other'
+		...Object.fromEntries(feedbackCategoryOptions.map(({ value, label }) => [value, label])),
+		...legacyFeedbackCategoryLabels
 	};
 
 	const severityLabels: Record<string, string> = {

@@ -4,17 +4,8 @@
 	import { page } from '$app/stores';
 	import { feedbackPageUrl, feedbackSubmission } from '$lib/database/feedback';
 	import { authStore } from '$lib/database/stores/auth.svelte';
+	import { defaultFeedbackCategory, feedbackCategoryOptions } from '$lib/feedback-categories';
 	import toast from 'svelte-french-toast';
-
-	const categoryOptions = [
-		{ value: 'bug', label: 'Bug' },
-		{ value: 'confusing', label: 'Confusing' },
-		{ value: 'upload_issue', label: 'Upload issue' },
-		{ value: 'viewer_issue', label: '3D viewer issue' },
-		{ value: 'metadata_workflow', label: 'Metadata/workflow' },
-		{ value: 'missing_feature', label: 'Missing feature' },
-		{ value: 'other', label: 'Other' }
-	];
 
 	const severityOptions = [
 		{ value: 'minor', label: 'Minor' },
@@ -32,7 +23,7 @@
 	let participantName = $state('');
 	let participantEmail = $state('');
 	let relatedUrl = $state('');
-	let category = $state('confusing');
+	let category = $state(defaultFeedbackCategory);
 	let severity = $state('important');
 	let feedbackHtml = $state('');
 	let RichTextEditor = $state<
@@ -163,9 +154,10 @@
 							<span class="label-text text-xs font-medium text-base-content/70">Category</span>
 							<select
 								class="feedback-field select-bordered select w-full select-sm"
+								name="category"
 								bind:value={category}
 							>
-								{#each categoryOptions as option (option.value)}
+								{#each feedbackCategoryOptions as option (option.value)}
 									<option value={option.value}>{option.label}</option>
 								{/each}
 							</select>

@@ -4,7 +4,12 @@ Visitors and members submit through `POST /api/pure3d/feedback`, not through the
 collection API. The endpoint saves the note and any screenshots together, applies submission
 limits, and never sends mail inline. Screenshot downloads require an admin file token.
 Deploy `feedback-submission.pb.js` and `feedback-email-service.cjs` before releasing the matching
-frontend. No collection rule change or schema migration is needed to accept feedback.
+frontend. No collection rule change is needed.
+
+Existing databases need the five new feedback categories added before releasing the updated forms:
+`bun --env-file=.env scripts/migrate-feedback-categories.ts --apply`. With separate production
+authorisation, add `--production` to target the approved production instance. The migration
+verifies a fresh production backup and adds choices without rewriting existing feedback.
 
 Feedback email is disabled unless `PURE3D_FEEDBACK_EMAIL_ENABLED=true`. A feedback submission is
 queued only when that opt-in is already enabled, so enabling it later does not replay feedback

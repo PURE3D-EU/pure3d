@@ -111,3 +111,5 @@
 - 2026-12-02 · OpenCode · In the lent Chrome Outlook tab, checked Account and Sync email settings: no external-account control; POP/IMAP is for clients connecting to Outlook. Closed settings without changes.
 - 2026-12-02 · OpenCode · Confirmed Outlook for Mac offers IMAP under Add Account. Entered the mailbox address; Outlook auto-detected Microsoft 365 and the background provider-switch action did not advance. No mailbox added or password entered.
 - 2026-12-02 · OpenCode · Completed the OVH IMAP setup in Outlook for Mac with the supplied server settings. Outlook confirmed the account and displayed Inbox, Drafts and Sent; no message sent.
+- 2026-12-02 · OpenCode · Checked PURE3D #106: it remains open; both feedback forms still use the old categories. The v2.10.1 guest submission fix was separate.
+- 2026-12-02 · OpenCode · Implemented PURE3D #106: both feedback forms use the five agreed categories; admin retains historical labels and filters. Added additive PocketBase schema migration; scoped formatting, syntax and diff checks ran, but no migration, deployment or application tests.

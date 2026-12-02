@@ -12,6 +12,10 @@ import {
 } from './feedback-email-queue-schema';
 import schema from '../pocketbase/pb_schema/collections.json';
 import { ensureNewsletter } from './newsletter-schema';
+import {
+	feedbackCategoryOptions,
+	legacyFeedbackCategoryLabels
+} from '../src/lib/feedback-categories';
 
 const POCKETBASE_URL = process.env.POCKETBASE_URL || 'http://localhost:60021';
 const ADMIN_EMAIL = process.env.POCKETBASE_ADMIN_EMAIL || '';
@@ -69,15 +73,6 @@ const notificationTypes = [
 	'collaborator_added',
 	'collaborator_removed',
 	'feedback_received'
-];
-const feedbackCategories = [
-	'bug',
-	'confusing',
-	'upload_issue',
-	'viewer_issue',
-	'metadata_workflow',
-	'missing_feature',
-	'other'
 ];
 const feedbackSeverities = ['minor', 'important', 'blocking', 'suggestion'];
 const feedbackStatuses = ['draft', 'submitted', 'reviewed', 'resolved'];
@@ -589,6 +584,9 @@ async function main() {
 	});
 
 	await renameCollectionIfNeeded('workshopFeedback', 'feedback');
+	const existingFeedback = await getCollection('feedback');
+	const existingFeedbackCategories =
+		existingFeedback?.fields.find((field) => field.name === 'category')?.values ?? [];
 	collectionIds['feedback'] = await ensureCollection({
 		name: 'feedback',
 		type: 'base',
@@ -602,7 +600,13 @@ async function main() {
 				type: 'select',
 				required: true,
 				maxSelect: 1,
-				values: feedbackCategories
+				values: [
+					...new Set([
+						...existingFeedbackCategories,
+						...Object.keys(legacyFeedbackCategoryLabels),
+						...feedbackCategoryOptions.map(({ value }) => value)
+					])
+				]
 			},
 			{
 				name: 'severity',
