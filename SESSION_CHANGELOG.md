@@ -105,3 +105,9 @@
 - 2026-11-26 · OpenCode · In the authorised local admin preview against production data, observed the Experimental viewer’s CN I step 4 rendering the lamina cribrosa illustration and playing its 30-second recording (0:04 elapsed). No edition writes.
 - 2026-11-26 · OpenCode · Checked the recovered cranial scene: its two viewing meshes total about 20 MiB, not 8.4 MiB. Found the workflow file list requests companion sizes in parallel; startup timing was not measured.
 - 2026-11-26 · OpenCode · Deferred workflow model and companion size lookups until File details opens, limited concurrency to three and cancelled requests on collapse. Scoped lint and diff checks passed; no startup timing measured.
+
+- 2026-12-02 · OpenCode · PURE3D #108: added an opt-in post cover checkbox and scoped PocketBase migration; resource cards and page covers are unchanged. Schema-script formatting and diff checks passed; migration, deployment and application tests were not run.
+- 2026-12-02 · OpenCode · Opened Outlook on the web and confirmed via Microsoft documentation that it no longer accepts new external connected accounts. No credentials entered or account settings changed.
+- 2026-12-02 · OpenCode · In the lent Chrome Outlook tab, checked Account and Sync email settings: no external-account control; POP/IMAP is for clients connecting to Outlook. Closed settings without changes.
+- 2026-12-02 · OpenCode · Confirmed Outlook for Mac offers IMAP under Add Account. Entered the mailbox address; Outlook auto-detected Microsoft 365 and the background provider-switch action did not advance. No mailbox added or password entered.
+- 2026-12-02 · OpenCode · Completed the OVH IMAP setup in Outlook for Mac with the supplied server settings. Outlook confirmed the account and displayed Inbox, Drafts and Sent; no message sent.

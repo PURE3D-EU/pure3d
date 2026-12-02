@@ -19,6 +19,12 @@ schema import/export, asset conversion and read-only inspection utilities remain
 separate explicit maintenance commands. They are not interchangeable with fresh
 setup. Review their prerequisites and target environment before running them.
 
+For an existing local CMS, run `bun --env-file=.env scripts/migrate-post-cover.ts --apply`
+to enable the per-post cover checkbox. With separate production authorisation, add
+`--production` to target the approved production instance; the script verifies a fresh
+backup before changing the schema. Existing posts stay opted out, and their cover images
+remain in the resources library.
+
 ## Removed superseded entry points
 
 The repository, Compose files, package scripts and setup documentation were checked

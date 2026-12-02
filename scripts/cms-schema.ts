@@ -4,6 +4,7 @@ import { ensureOpenCalls, ensureProposalOpenCall } from './open-calls-schema';
 import { ensureNewsletter } from './newsletter-schema';
 
 const admin = '@request.auth.id != "" && @request.auth.role = "admin"';
+export const postCoverField = { name: 'showCoverInPost', type: 'bool' };
 export const learningMaterialFields = [
 	{ name: 'learningMaterial', type: 'bool' },
 	{ name: 'learningMaterialOrder', type: 'number' }
@@ -73,6 +74,7 @@ export async function setupCms(pb: PocketBase) {
 			{ name: 'body', type: 'editor', maxSize: 2000000 },
 			{ name: 'summary', type: 'text', max: 3000 },
 			{ name: 'coverUrl', type: 'url' },
+			postCoverField,
 			{ name: 'author', type: 'text' },
 			{ name: 'publishedAt', type: 'date' },
 			{ name: 'isPublished', type: 'bool' },

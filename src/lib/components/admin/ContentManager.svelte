@@ -58,6 +58,7 @@
 		author = $state(''),
 		publishedAt = $state(''),
 		coverUrl = $state(''),
+		showCoverInPost = $state(false),
 		section = $state('resources'),
 		formKind = $state('page'),
 		isPublished = $state(false),
@@ -141,6 +142,7 @@
 		author = item.author || '';
 		publishedAt = item.publishedAt?.slice(0, 10) || '';
 		coverUrl = item.coverUrl || '';
+		showCoverInPost = item.showCoverInPost === true;
 		section = item.section;
 		formKind = item.kind;
 		isPublished = item.isPublished;
@@ -218,6 +220,10 @@
 						: `${publishedAt}T00:00:00Z`
 					: '',
 				coverUrl,
+				showCoverInPost:
+					typeof selected?.showCoverInPost === 'boolean'
+						? formKind === 'post' && showCoverInPost
+						: undefined,
 				section,
 				kind: formKind,
 				layout: formKind === 'post' ? 'article' : layout,
@@ -469,6 +475,24 @@
 									dirty = true;
 								}}>Remove cover</button
 							>{/if}
+						{#if formKind === 'post'}
+							<label class="flex min-h-11 items-center gap-2 text-sm">
+								<input
+									type="checkbox"
+									class="checkbox checkbox-sm"
+									bind:checked={showCoverInPost}
+									disabled={typeof selected.showCoverInPost !== 'boolean'}
+									aria-describedby="cover-in-post-help"
+									onchange={() => (dirty = true)}
+								/>
+								Show cover image in the post
+							</label>
+							<p id="cover-in-post-help" class="text-xs opacity-60">
+								{typeof selected.showCoverInPost === 'boolean'
+									? 'Leave unticked to use the cover image only in the resources library.'
+									: 'Showing the cover in the post requires a database update.'}
+							</p>
+						{/if}
 					</div>
 					<label class="block text-sm font-medium"
 						>Title<input
