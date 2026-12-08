@@ -4,6 +4,10 @@ import { MAX_STUDIO_CONTENT_HTML_LENGTH, sanitizeStudioContent } from '../conten
 import { readTourLibrary, type TourLibrary } from './library/tour-library';
 import { validateSequenceVisual, type SequenceVisual } from './svx-visual';
 import { readSvxTransition, type SvxTransition } from './svx-reading';
+import { validateSequencePresentation, type SequencePresentation } from './svx-presentation/presentation';
+import { validateSequenceAssetSelections, type SequenceAssetSelections } from './svx-assets/choices';
+import { readSequenceSourceActions, type SequenceSourceAction } from './svx-actions';
+import { readSvxModelTags, type SvxModelTags } from './svx-tags';
 import {
 	validateInspection,
 	type SequenceInspection,
@@ -13,11 +17,16 @@ import {
 export const SEQUENCE_VERSION = 1;
 export const MAX_SEQUENCE_SECONDS = 86_400;
 export const MAX_SEQUENCE_BYTES = 2_000_000;
+export const SNAPSHOT_FEATURES = [
+	'navigation', 'reader', 'interface', 'viewer', 'tape', 'slicer', 'audio', 'models', 'environment'
+] as const;
+export type SnapshotFeature = (typeof SNAPSHOT_FEATURES)[number];
+export const LEGACY_SNAPSHOT_FEATURES: readonly SnapshotFeature[] = ['navigation', 'models', 'environment'];
 
 export type SequencePoint = [number, number, number];
-export type SequenceCamera = { position: SequencePoint; target: SequencePoint; fov?: number };
+export type SequenceCamera = { position: SequencePoint; target: SequencePoint; fov?: number; up?: SequencePoint };
 /** Resolve only through the active workspace's asset registry, never as a URL. */
-export type SequenceAssetRef = { kind: 'catalogue' | 'local' | 'edition'; id: string };
+export type SequenceAssetRef = { kind: 'catalogue' | 'local' | 'edition' | 'published'; id: string };
 export type SequenceEasing =
 	| 'linear'
 	| 'cut'
@@ -41,12 +50,13 @@ export type SequenceInstance = {
 	id: string;
 	label: string;
 	asset: SequenceAssetRef;
-	/** World coordinates are metres (+Y up); rotation is XYZ Euler degrees. */
+	/** World coordinates are metres (+Y up); rotation uses PlayCanvas Euler angles in degrees. */
 	baseline: SequenceTransform;
 	/** Metres represented by one native asset unit, independent of animated scale. */
 	metresPerUnit: number;
 	sourceUnits?: SequenceSourceUnits;
 	calibrated?: boolean;
+	modelTags?: SvxModelTags;
 	tracks: SequenceTracks<SequenceTransform & { animation: SequenceAnimation | null }>;
 };
 export type SequenceAudioSource = {
@@ -80,6 +90,9 @@ export type SequenceStop = {
 	cameraEasing?: SequenceEasing;
 	transition?: SvxTransition;
 	visual?: SequenceVisual;
+	presentation?: SequencePresentation;
+	assetSelections?: SequenceAssetSelections;
+	modelTagOverrides?: Record<string, boolean>;
 	environment?: Partial<SequenceEnvironment>;
 	/** Optional per-step overrides. Instances missing from a snapshot follow their tracks. */
 	objects?: Record<string, Partial<SequenceTransform>>;
@@ -94,6 +107,8 @@ export type SequenceInterval = {
 export type SequenceAudioClip = SequenceInterval &
 	SequenceAudioSource & {
 		mode?: 'narration' | 'spatial';
+		/** A model anchor uses raw asset coordinates; otherwise position is in scene metres. */
+		instanceId?: string;
 		position?: SequencePoint;
 		radius?: number;
 	};
@@ -114,6 +129,8 @@ export type SequenceStoryClip = SequenceInterval & {
 export type SequenceDocument = {
 	version: typeof SEQUENCE_VERSION;
 	title: string;
+	/** Absent preserves the original Studio capture; an empty selection captures no groups. */
+	captureFeatures?: SnapshotFeature[];
 	duration: number;
 	instances: SequenceInstance[];
 	camera: SequenceCamera | null;
@@ -121,10 +138,13 @@ export type SequenceDocument = {
 	environment: SequenceEnvironment;
 	environmentTracks: SequenceTracks<SequenceEnvironment>;
 	visual?: SequenceVisual;
+	presentation?: SequencePresentation;
+	assetSelections?: SequenceAssetSelections;
 	stops: SequenceStop[];
 	audio: SequenceAudioClip[];
 	story: SequenceStoryClip[];
 	library?: TourLibrary;
+	sourceActions?: SequenceSourceAction[];
 	inspection?: SequenceInspection;
 };
 
@@ -136,15 +156,24 @@ export type SequenceEvaluationOptions = {
 	manualTime?: number;
 	transitionFrom?: EvaluatedSequence;
 	transitionSeconds?: number;
+	activeTags?: readonly string[];
 };
 export type EvaluatedAnimation = SequenceAnimation & { time: number };
 export type EvaluatedInstance = Omit<SequenceInstance, 'baseline' | 'tracks'> &
-	SequenceTransform & { animation: EvaluatedAnimation | null };
+	SequenceTransform & {
+		animation: EvaluatedAnimation | null;
+		/** Pre-filter pose and the tag selection used to evaluate a transient presentation. */
+		tagState?: {
+			visible: boolean; opacity: number; activeTags?: readonly string[]; materialOverride?: boolean
+		};
+	};
 export type EvaluatedSequence = {
 	time: number;
 	camera: SequenceCamera | null;
 	environment: SequenceEnvironment;
 	visual?: SequenceVisual;
+	presentation?: SequencePresentation;
+	assetSelections?: SequenceAssetSelections;
 	sunDirection: SequencePoint | null;
 	instances: EvaluatedInstance[];
 	stops: SequenceStop[];
@@ -307,12 +336,24 @@ const coordinate = point(-1e9, 1e9);
 const degrees = numeric(-360, 360);
 const opacity = numeric(0, 1);
 const time = numeric(0, MAX_SEQUENCE_SECONDS);
-const camera: Read<SequenceCamera> = (value, path) =>
-	shape<SequenceCamera>(value, path, {
+const camera: Read<SequenceCamera> = (value, path) => {
+	const pose = shape<SequenceCamera>(value, path, {
 		position: coordinate,
 		target: coordinate,
-		fov: optional(numeric(1, 150))
+		fov: optional(numeric(1, 150)),
+		up: optional(coordinate)
 	});
+	if (!pose.up) return pose;
+	const [x, y, z] = pose.target.map((value, i) => value - pose.position[i]);
+	const magnitude = Math.hypot(...pose.up);
+	const look = Math.hypot(x, y, z);
+	if (magnitude <= 1e-12 || look <= 1e-12)
+		invalid(`${path}.up`, 'expected a usable camera up vector and look direction');
+	const up = pose.up.map((component) => component / magnitude) as SequencePoint;
+	const dot = (x * up[0] + y * up[1] + z * up[2]) / look;
+	if (Math.abs(dot) > 1 - 1e-8) invalid(`${path}.up`, 'must not be parallel to the camera look direction');
+	return { ...pose, up };
+};
 const transformReaders: Readers<SequenceTransform> = {
 	position: coordinate,
 	rotation: point(-36_000, 36_000),
@@ -416,8 +457,24 @@ export function validateSequence(value: unknown): SequenceDocument {
 		mode: choices('wait', 'continue'),
 		camera: optional(nullable(camera)),
 		cameraEasing: optional(easing),
-		transition: optional((value, path) => readSvxTransition(value) ?? invalid(path, 'expected a Voyager transition')),
+		transition: optional((value, path) => {
+			const data = object(value, path);
+			if (data.duration === undefined || data.curve === undefined || data.threshold === undefined)
+				invalid(path, 'expected explicit duration, curve and threshold');
+			if (typeof data.duration !== 'number' || data.duration > MAX_SEQUENCE_SECONDS)
+				invalid(path, 'transition exceeds the Studio time limit');
+			return readSvxTransition(data);
+		}),
 		visual: optional(validateSequenceVisual),
+		presentation: optional(validateSequencePresentation),
+		assetSelections: optional(validateSequenceAssetSelections),
+		modelTagOverrides: optional((value, path) => {
+			const rows = Object.entries(object(value, path));
+			if (rows.length > 32) invalid(path, 'expected at most 32 model references');
+			return Object.fromEntries(rows.map(([id, enabled]) =>
+				[identifier(id, path), boolean(enabled, `${path}.${id}`)]
+			));
+		}),
 		environment: optional((value, path) =>
 			shape<SequenceEnvironment>(value, path, environmentReaders, true)
 		),
@@ -461,6 +518,11 @@ export function validateSequence(value: unknown): SequenceDocument {
 	const clean = shape<SequenceDocument>(doc, path, {
 		version: () => SEQUENCE_VERSION,
 		title: text(200, true),
+		captureFeatures: optional((value, path) => {
+			const features = array(SNAPSHOT_FEATURES.length, choices(...SNAPSHOT_FEATURES))(value, path);
+			if (new Set(features).size !== features.length) invalid(path, 'snapshot groups must be unique');
+			return features;
+		}),
 		duration: () => duration,
 		instances: (value, path) =>
 			unique(
@@ -470,7 +532,7 @@ export function validateSequence(value: unknown): SequenceDocument {
 						label: text(200, true),
 						asset: (value, path) =>
 							shape<SequenceAssetRef>(value, path, {
-								kind: choices('catalogue', 'local', 'edition'),
+								kind: choices('catalogue', 'local', 'edition', 'published'),
 								id: identifier
 							}),
 						baseline: (value, path) => shape(value, path, transformReaders),
@@ -480,6 +542,7 @@ export function validateSequence(value: unknown): SequenceDocument {
 								? 'unknown'
 								: choices('unknown', 'metres', 'centimetres', 'millimetres')(value, path),
 						calibrated: (value, path) => (value === undefined ? false : boolean(value, path)),
+						modelTags: optional(readSvxModelTags),
 						tracks: tracks(duration, { ...transformReaders, animation: nullable(animation) })
 					})
 				)(value, path),
@@ -490,6 +553,8 @@ export function validateSequence(value: unknown): SequenceDocument {
 		environment: (value, path) => shape(value, path, environmentReaders),
 		environmentTracks: tracks(duration, environmentReaders),
 		visual: optional(validateSequenceVisual),
+		presentation: optional(validateSequencePresentation),
+		assetSelections: optional(validateSequenceAssetSelections),
 		stops: () => stops,
 		audio: (value, path) =>
 			clips(value, path, (value, path) => {
@@ -497,6 +562,7 @@ export function validateSequence(value: unknown): SequenceDocument {
 					...intervalReaders,
 					...audioReaders,
 					mode: optional(choices('narration', 'spatial')),
+					instanceId: optional(identifier),
 					position: optional(coordinate),
 					radius: optional(numeric(0.0001, 1e7))
 				});
@@ -506,6 +572,7 @@ export function validateSequence(value: unknown): SequenceDocument {
 				return clip;
 			}),
 		library: () => undefined,
+		sourceActions: optional(readSequenceSourceActions),
 		inspection: () => undefined,
 		story: (value, path) =>
 			clips(value, path, (value, path) => {
@@ -529,8 +596,22 @@ export function validateSequence(value: unknown): SequenceDocument {
 	});
 	const stopIds = new Set(stopsById.keys());
 	const instanceIds = new Set(clean.instances.map(({ id }) => id));
+	for (const clip of clean.audio)
+		if (clip.instanceId !== undefined && !instanceIds.has(clip.instanceId))
+			invalid(`${path}.audio.${clip.id}.instanceId`, 'model does not exist');
+	for (const action of clean.sourceActions ?? [])
+		if (!instanceIds.has(action.instanceId)) invalid(`${path}.sourceActions.${action.id}`, 'model does not exist');
+	for (const { assetSelections, visual } of [clean, ...stops]) {
+		for (const id of Object.keys(assetSelections?.models ?? {}))
+			if (!instanceIds.has(id)) invalid(`${path}.assetSelections.models.${id}`, 'model does not exist');
+		for (const id of [
+			...Object.keys(visual?.materials ?? {}), ...Object.keys(visual?.renderOrder ?? {}),
+			...(visual?.section?.excluded ?? [])
+		])
+			if (!instanceIds.has(id)) invalid(`${path}.visual.${id}`, 'model does not exist');
+	}
 	for (const stop of stops)
-		for (const id of Object.keys(stop.objects ?? {}))
+		for (const id of [...Object.keys(stop.objects ?? {}), ...Object.keys(stop.modelTagOverrides ?? {})])
 			if (!instanceIds.has(id)) invalid(`${path}.stops.${stop.id}.objects`, 'model does not exist');
 	if (doc.library !== undefined)
 		clean.library = readTourLibrary(doc.library, { stopIds, instanceIds });

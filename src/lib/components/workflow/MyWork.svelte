@@ -383,6 +383,14 @@
 				{/if}
 				{isCreatingSandbox ? 'Creating sandbox…' : 'New private sandbox'}
 			</button>
+			<button
+				type="button"
+				class="btn btn-primary"
+				onclick={startProposal}
+				disabled={isCreating || isLoading || loadError}
+			>
+				{isCreating ? 'Starting proposal…' : 'Start a new proposal'}
+			</button>
 		</div>
 	</div>
 
@@ -539,16 +547,10 @@
 			{#if myEditions.length === 0}
 				<div class="rounded-box border border-base-300 bg-base-100 px-5 py-10 text-center">
 					<h2 class="text-lg font-semibold">Your first proposal starts here</h2>
-					<p class="mx-auto mt-2 mb-5 max-w-md text-sm text-base-content/65">
+					<p class="mx-auto mt-2 max-w-md text-sm text-base-content/65">
 						Tell us about your 3D edition. Your draft saves automatically, and you can return to it
 						anytime before submitting it for review.
 					</p>
-					<button
-						type="button"
-						class="btn btn-primary"
-						onclick={startProposal}
-						disabled={isCreating}>{isCreating ? 'Starting proposal…' : 'Start a proposal'}</button
-					>
 				</div>
 			{:else}
 				{#each proposalGroups as group, i (group.title)}
@@ -565,16 +567,6 @@
 										</p>
 									{/if}
 								</div>
-								{#if i === 0}
-									<button
-										type="button"
-										class="btn btn-outline btn-sm"
-										onclick={startProposal}
-										disabled={isCreating}
-									>
-										{isCreating ? 'Starting proposal…' : 'Start a new proposal'}
-									</button>
-								{/if}
 							</div>
 							{#if group.editions.length}
 								<div class="grid grid-cols-1 items-start gap-6 sm:grid-cols-2 lg:grid-cols-3">

@@ -3,8 +3,10 @@ import { SvelteMap } from 'svelte/reactivity';
 import {
 	MAX_MEDIA_BYTES,
 	readTourMediaFile,
+	TOUR_MEDIA_TYPES,
 	type TourMedia,
 	type TourMediaFile,
+	type TourSourceMedia,
 	type TourMediaType
 } from './tour-library';
 
@@ -15,6 +17,7 @@ const formats: Record<string, TourMediaType> = {
 	png: 'image/png',
 	webp: 'image/webp',
 	gif: 'image/gif',
+	avif: 'image/avif',
 	mp3: 'audio/mpeg',
 	wav: 'audio/wav',
 	mp4: 'video/mp4',
@@ -23,6 +26,9 @@ const formats: Record<string, TourMediaType> = {
 export const TOUR_MEDIA_ACCEPT = Object.keys(formats)
 	.map((extension) => `.${extension}`)
 	.join(',');
+
+/** The edition session owns the allowlist and any expiring authorisation. */
+export type ResolveTourSourceMedia = (assetId: string, signal: AbortSignal) => Promise<Blob>;
 
 function matchesSignature(bytes: Uint8Array, mime: TourMediaType) {
 	const at = (offset: number, ...signature: number[]) =>
@@ -38,6 +44,16 @@ function matchesSignature(bytes: Uint8Array, mime: TourMediaType) {
 			return ascii(0, 'GIF87a') || ascii(0, 'GIF89a');
 		case 'image/webp':
 			return ascii(0, 'RIFF') && ascii(8, 'WEBP');
+		case 'image/avif':
+			return (
+				ascii(4, 'ftyp') &&
+				(ascii(8, 'avif') ||
+					ascii(8, 'avis') ||
+					Array.from(
+						{ length: Math.floor((bytes.length - 16) / 4) },
+						(_, index) => 16 + index * 4
+					).some((offset) => ascii(offset, 'avif') || ascii(offset, 'avis')))
+			);
 		case 'audio/wav':
 			return ascii(0, 'RIFF') && ascii(8, 'WAVE');
 		case 'audio/mpeg':
@@ -47,6 +63,24 @@ function matchesSignature(bytes: Uint8Array, mime: TourMediaType) {
 		case 'video/webm':
 			return at(0, 0x1a, 0x45, 0xdf, 0xa3) && new TextDecoder().decode(bytes).includes('webm');
 	}
+}
+
+export async function tourSourceObjectUrl(
+	source: TourSourceMedia,
+	resolve: ResolveTourSourceMedia,
+	signal: AbortSignal
+) {
+	const blob = await resolve(source.assetId, signal);
+	signal.throwIfAborted();
+	if (!(blob instanceof Blob) || !blob.size || blob.size > MAX_MEDIA_BYTES)
+		throw new Error('Edition media has an invalid size.');
+	const bytes = new Uint8Array(await blob.slice(0, 128).arrayBuffer());
+	const mime = (Object.keys(TOUR_MEDIA_TYPES) as TourMediaType[]).find(
+		(mime) => TOUR_MEDIA_TYPES[mime] === source.kind && matchesSignature(bytes, mime)
+	);
+	signal.throwIfAborted();
+	if (!mime) throw new Error('Edition media is not in a supported format.');
+	return URL.createObjectURL(blob.slice(0, blob.size, mime));
 }
 
 async function identify(file: File): Promise<TourMediaFile> {

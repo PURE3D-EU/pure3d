@@ -1,8 +1,12 @@
+import { Matrix4, Quaternion, Vector3 } from 'three';
 import { solarPosition, worldSunDirection } from '../authoring/solar';
 import { MAX_SEQUENCE_SECONDS } from './sequence-model';
 import { evaluateInspection } from './inspection/inspection';
 import { sampleSvxTransition } from './svx-reading';
-import { blendSequenceVisual } from './svx-visual';
+import { modelTagDisplay } from './svx-tags';
+import { blendSequenceVisual, mergeSequenceVisual } from './svx-visual';
+import type { SequenceAssetSelections } from './svx-assets/choices';
+import type { SequencePresentation } from './svx-presentation/presentation';
 import type {
 	EvaluatedInstance,
 	EvaluatedSequence,
@@ -36,17 +40,48 @@ const colour: Blend<string> = (from, to, p) =>
 				.padStart(2, '0')
 		)
 		.join('');
+const cameraFov = (from: SequenceCamera, to: SequenceCamera, p: number) =>
+	from.fov === undefined && to.fov === undefined ? undefined : mix(from.fov ?? 45, to.fov ?? 45, p);
 const view: Blend<SequenceCamera | null> = (from, to, p) =>
 	from && to
-		? {
-				position: point(from.position, to.position, p),
-				target: point(from.target, to.target, p),
-				fov:
-					from.fov === undefined && to.fov === undefined
-						? undefined
-						: mix(from.fov ?? 45, to.fov ?? 45, p)
-			}
+		? from.up || to.up
+			? blendSvxCamera(from, to, p)
+			: {
+					position: point(from.position, to.position, p),
+					target: point(from.target, to.target, p),
+					fov: cameraFov(from, to, p)
+				}
 		: from;
+
+/** Reconstruct a smooth view basis rather than linearly blending a pair of opposed up vectors. */
+function blendSvxCamera(from: SequenceCamera, to: SequenceCamera, factor: number): SequenceCamera {
+	const pose = (camera: SequenceCamera) => {
+		const position = new Vector3(...camera.position);
+		const target = new Vector3(...camera.target);
+		const backward = position.clone().sub(target).normalize();
+		const fallback = new Vector3(...(Math.abs(backward.y) > 0.99999 ? [0, 0, 1] : [0, 1, 0]));
+		const up = camera.up ? new Vector3(...camera.up).normalize() : fallback;
+		const basis = new Matrix4().lookAt(
+			position,
+			target,
+			up.lengthSq() < 0.000001 || Math.abs(up.dot(backward)) > 0.99999 ? fallback : up
+		);
+		return {
+			distance: position.distanceTo(target),
+			rotation: new Quaternion().setFromRotationMatrix(basis)
+		};
+	};
+	const a = pose(from);
+	const b = pose(to);
+	const rotation = a.rotation.slerp(b.rotation, factor);
+	const target = point(from.target, to.target, factor);
+	const position = new Vector3(0, 0, mix(a.distance, b.distance, factor))
+		.applyQuaternion(rotation)
+		.add(new Vector3(...target))
+		.toArray();
+	const up = new Vector3(0, 1, 0).applyQuaternion(rotation).toArray();
+	return { position, target, up, fov: cameraFov(from, to, factor) };
+}
 
 /** Manual reader selection is explicit. Otherwise the latest timed marker owns the step. */
 export function activeSequenceStop(document: SequenceDocument, time: number, manualId?: string) {
@@ -116,6 +151,43 @@ function sample<T>(
 const copyPoint = (value: SequencePoint): SequencePoint => [...value];
 const seconds = (value: number, maximum: number) =>
 	Math.min(maximum, Math.max(0, Number.isNaN(value) ? 0 : value));
+
+function mergeAssetSelections(base?: SequenceAssetSelections, patch?: SequenceAssetSelections) {
+	if (!base || !patch) return patch ?? base;
+	if (!patch.models) return { ...base, ...patch };
+	const models = { ...base.models };
+	for (const [id, row] of Object.entries(patch.models)) models[id] = { ...models[id], ...row };
+	return { ...base, ...patch, models };
+}
+
+function mergePresentation(base?: SequencePresentation, patch?: SequencePresentation) {
+	if (!base || !patch) return patch ?? base;
+	return {
+		interface: patch.interface ? { ...base.interface, ...patch.interface } : base.interface,
+		ar: patch.ar ? { ...base.ar, ...patch.ar } : base.ar
+	};
+}
+
+function displayTags(frame: EvaluatedSequence): EvaluatedSequence {
+	return {
+		...frame,
+		instances: frame.instances.map((instance) => {
+			const tag = instance.tagState;
+			return tag
+				? {
+						...instance,
+						...modelTagDisplay(
+							instance.modelTags,
+							tag.activeTags,
+							tag.visible,
+							tag.opacity,
+							tag.materialOverride
+						)
+					}
+				: instance;
+		})
+	};
+}
 
 /** Evaluate a validated document or typed editor draft; no playback history or engine state. */
 export function evaluateSequence(
@@ -193,6 +265,9 @@ export function evaluateSequence(
 				activeStop?.objects && Object.hasOwn(activeStop.objects, instance.id)
 					? activeStop.objects[instance.id]
 					: undefined;
+			const opacity =
+				override?.opacity ?? sample(time, baseline.opacity, tracks.opacity, mix).value;
+			const visible = override?.visible ?? sample(time, baseline.visible, tracks.visible).value;
 			return {
 				...instance,
 				asset: { ...asset },
@@ -205,8 +280,20 @@ export function evaluateSequence(
 				scale: copyPoint(
 					override?.scale ?? sample(time, baseline.scale, tracks.scale, point).value
 				),
-				opacity: override?.opacity ?? sample(time, baseline.opacity, tracks.opacity, mix).value,
-				visible: override?.visible ?? sample(time, baseline.visible, tracks.visible).value,
+				opacity,
+				visible,
+				tagState: instance.modelTags
+					? {
+							visible,
+							opacity,
+							activeTags: options.activeTags,
+							materialOverride:
+								activeStop?.modelTagOverrides &&
+								Object.hasOwn(activeStop.modelTagOverrides, instance.id)
+									? activeStop.modelTagOverrides[instance.id]
+									: instance.modelTags.materialOverride
+						}
+					: undefined,
 				// Renderer wraps or clamps this absolute sample against the resolved clip's duration.
 				animation: animation.value && {
 					...animation.value,
@@ -228,11 +315,14 @@ export function evaluateSequence(
 		time,
 		activeStopId: activeStop?.id ?? null,
 		inspection,
-		visual: manual?.visual ?? sample(time, document.visual, undefined, undefined, stopKeys((stop) => stop.visual)).value,
+		visual: mergeSequenceVisual(document.visual, activeStop?.visual),
+		assetSelections: mergeAssetSelections(document.assetSelections, activeStop?.assetSelections),
+		presentation: mergePresentation(document.presentation, activeStop?.presentation),
 		camera: camera && {
 			...camera,
 			position: copyPoint(camera.position),
-			target: copyPoint(camera.target)
+			target: copyPoint(camera.target),
+			up: camera.up && copyPoint(camera.up)
 		},
 		environment,
 		sunDirection: solar && solarPoint ? worldSunDirection(solar, solarPoint) : null,
@@ -252,34 +342,62 @@ export function evaluateSequence(
 		soundtrack: soundtrack.value && { ...soundtrack.value, time: time - soundtrack.since }
 	};
 	if (!manual?.transition || !options.transitionFrom || options.transitionSeconds === undefined)
-		return destination;
-	const { progress, factor, switched } = sampleSvxTransition(manual.transition, options.transitionSeconds);
-	if (progress >= 1) return destination;
+		return displayTags(destination);
+	const { progress, factor, switched } = sampleSvxTransition(
+		manual.transition,
+		options.transitionSeconds
+	);
+	if (progress >= 1) return displayTags(destination);
 	const from = options.transitionFrom;
 	const current = switched ? destination : from;
 	const a = from.environment;
 	const b = destination.environment;
 	const previous = new Map(from.instances.map((instance) => [instance.id, instance]));
-	const instances = destination.instances.map((next) => {
+	const blendedInstances = destination.instances.map((next) => {
 		const prior = previous.get(next.id);
 		if (!prior) return next;
+		const resolved = switched ? next : prior;
+		const rawVisible = resolved.tagState?.visible ?? resolved.visible;
+		const rawOpacity = Math.min(
+			1,
+			Math.max(
+				0,
+				mix(
+					prior.tagState?.opacity ?? prior.opacity,
+					next.tagState?.opacity ?? next.opacity,
+					factor
+				)
+			)
+		);
 		return {
-			...(switched ? next : prior),
+			...resolved,
 			position: point(prior.position, next.position, factor),
 			rotation: prior.rotation.map((n, i) => angle(n, next.rotation[i], factor)) as SequencePoint,
-			scale: point(prior.scale, next.scale, factor).map((n) => Math.max(0.000001, n)) as SequencePoint,
-			opacity: Math.min(1, Math.max(0, mix(prior.opacity, next.opacity, factor)))
+			scale: point(prior.scale, next.scale, factor).map((n) =>
+				Math.max(0.000001, n)
+			) as SequencePoint,
+			opacity: rawOpacity,
+			visible: rawVisible,
+			tagState: resolved.tagState && {
+				...resolved.tagState,
+				opacity: rawOpacity,
+				visible: rawVisible
+			}
 		};
 	});
-	return {
+	return displayTags({
 		...current,
 		time,
-		camera: from.camera && destination.camera ? view(from.camera, destination.camera, factor) : current.camera,
-		instances,
+		camera:
+			from.camera && destination.camera
+				? blendSvxCamera(from.camera, destination.camera, factor)
+				: current.camera,
+		instances: blendedInstances,
 		visual: blendSequenceVisual(from.visual, destination.visual, factor, switched),
-		sunDirection: from.sunDirection && destination.sunDirection
-			? point(from.sunDirection, destination.sunDirection, factor)
-			: current.sunDirection,
+		sunDirection:
+			from.sunDirection && destination.sunDirection
+				? point(from.sunDirection, destination.sunDirection, factor)
+				: current.sunDirection,
 		environment: {
 			...current.environment,
 			background: colour(a.background, b.background, Math.min(1, Math.max(0, factor))),
@@ -287,8 +405,8 @@ export function evaluateSequence(
 			keyIntensity: Math.max(0, mix(a.keyIntensity, b.keyIntensity, factor)),
 			keyAzimuth: angle(a.keyAzimuth, b.keyAzimuth, factor),
 			keyElevation: mix(a.keyElevation, b.keyElevation, factor),
-			exposure: Math.max(0.1, mix(a.exposure, b.exposure, factor)),
+			exposure: Math.max(0.01, mix(a.exposure, b.exposure, factor)),
 			north: angle(a.north, b.north, factor)
 		}
-	};
+	});
 }
