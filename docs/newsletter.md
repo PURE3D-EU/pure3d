@@ -40,6 +40,10 @@ address can receive at most one confirmation every 15 minutes, persisted across 
 Restarting PocketBase resets the IP/global limits, not the address cooldown. At higher traffic,
 add edge abuse protection rather than relying on these limits alone.
 
+Administrators can choose **Resend confirmation** for an address awaiting confirmation. This
+replaces the previous link with one valid for 24 hours and observes the same 15-minute cooldown.
+The address remains pending until the recipient confirms. Nothing is sent automatically.
+
 Every newsletter contains an unsubscribe link. Both confirmation and unsubscribe use private URL
 fragments, removed from the address bar on load, and an explicit POST action so email link scanners
 do not change subscriptions. Administrators can also unsubscribe an address. Unsubscribed records

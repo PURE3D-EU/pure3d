@@ -56,6 +56,13 @@ routerAdd(
 );
 routerAdd(
 	'POST',
+	'/api/pure3d/newsletter/subscribers/{id}/resend-confirmation',
+	(e) => require(__hooks + '/newsletter-service.cjs').resendConfirmation(e),
+	$apis.requireAuth('users'),
+	$apis.bodyLimit(2048)
+);
+routerAdd(
+	'POST',
 	'/api/pure3d/newsletter/subscribers/{id}/unsubscribe',
 	(e) => require(__hooks + '/newsletter-service.cjs').stopSubscriber(e),
 	$apis.requireAuth('users')

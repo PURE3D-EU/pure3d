@@ -222,3 +222,5 @@
 2026-12-08 — OpenCode — Published SVX inventory: anonymously paginated live catalogue and public edition JSON; generated payload-free temporary structural/path and per-edition fetch receipt aggregate (67 editions, 134 HTTP 200 declared JSON fetches, 67 content-unique documents, no failures).
 
 - 2026-12-08 · OpenCode · PURE3D Studio: added horizontal numeric scrubbing with Shift fine adjustment to transform chips and editable properties, using existing undo gestures and leaving Apply/Confirm gates intact. Isolated 60020 preview showed Position Z moving from 0 to 0.72 m before release; edited sources compiled, while the final scoped typecheck was blocked by concurrent SVX evaluator work. No application tests or draft saves.
+
+- 2026-12-08 · OpenCode · Newsletter: added an admin-only per-address confirmation resend for pending records, with a fresh 24-hour link and the existing 15-minute cooldown. Both hook syntax checks and the scoped diff check passed. No tests, emails or deployment.

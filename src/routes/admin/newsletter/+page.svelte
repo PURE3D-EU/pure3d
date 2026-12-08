@@ -31,6 +31,7 @@
 	let savedBody = $state('');
 	let counts = $state<Counts | null>(null);
 	let busy = $state(false);
+	let resendSubscriberId = $state('');
 	let loading = $state(true);
 	let sending = $state(false);
 	let sendingTest = $state(false);
@@ -89,6 +90,7 @@
 	async function run(task: () => Promise<void>) {
 		if (busy) return;
 		busy = true;
+		resendSubscriberId = '';
 		error = '';
 		notice = '';
 		try {
@@ -155,6 +157,17 @@
 			? 'This address is already subscribed. Its consent record was not changed.'
 			: 'Subscriber added. No email was sent.';
 		await loadSubscribers();
+	}
+	function resendConfirmation(subscriber: RecordModel) {
+		if (!confirm(`Send a new confirmation link to ${subscriber.email}?`)) return;
+		void run(async () => {
+			resendSubscriberId = subscriber.id;
+			await pb.send(`/api/pure3d/newsletter/subscribers/${subscriber.id}/resend-confirmation`, {
+				method: 'POST'
+			});
+			notice =
+				'Confirmation email accepted by the mail server. The address is still awaiting confirmation.';
+		});
 	}
 	async function save() {
 		if (!dirty || locked) return;
@@ -238,10 +251,16 @@
 			Manage subscribers and send simple email updates. Only subscribed addresses receive
 			newsletters.
 		</p>
-		{#if error && !editorOpen && !subscriberOpen}<p class="mb-6 alert alert-error" role="alert">
+		{#if error && !editorOpen && !subscriberOpen && !resendSubscriberId}<p
+				class="mb-6 alert alert-error"
+				role="alert"
+			>
 				{error}
 			</p>{/if}
-		{#if notice && !editorOpen && !subscriberOpen}<p class="mb-6 alert" role="status">
+		{#if notice && !editorOpen && !subscriberOpen && !resendSubscriberId}<p
+				class="mb-6 alert"
+				role="status"
+			>
 				{notice}
 			</p>{/if}
 		{#if loading}<p role="status" class="mb-6 animate-pulse">Loading newsletter…</p>{/if}
@@ -453,7 +472,7 @@
 				><label class="text-sm"
 					>Status<select class="select mt-2 block" bind:value={status}
 						><option value="">All statuses</option><option value="subscribed">Subscribed</option
-						><option value="pending">Pending</option><option value="unsubscribed"
+						><option value="pending">Awaiting confirmation</option><option value="unsubscribed"
 							>Unsubscribed</option
 						></select
 					></label
@@ -470,7 +489,11 @@
 					><tbody
 						>{#each subscribers as subscriber (subscriber.id)}<tr
 								><td>{subscriber.email}</td><td
-									><span class="badge badge-neutral">{subscriber.status}</span></td
+									><span class="badge badge-neutral"
+										>{subscriber.status === 'pending'
+											? 'Awaiting confirmation'
+											: subscriber.status}</span
+									></td
 								><td
 									>{subscriber.consentRecordedAt || subscriber.confirmedAt
 										? new Date(
@@ -484,7 +507,17 @@
 											<p class="mt-2 max-w-sm whitespace-pre-wrap">{subscriber.consentNote}</p>
 										</details>{/if}</td
 								><td
-									>{#if subscriber.status !== 'unsubscribed'}<button
+									>{#if subscriber.status === 'pending'}
+										<button
+											type="button"
+											class="btn btn-outline btn-sm"
+											disabled={busy}
+											onclick={() => resendConfirmation(subscriber)}
+											>{busy && resendSubscriberId === subscriber.id
+												? 'Sending…'
+												: 'Resend confirmation'}</button
+										>
+									{/if}{#if subscriber.status !== 'unsubscribed'}<button
 											class="btn btn-ghost btn-sm"
 											disabled={busy}
 											onclick={() => {
@@ -498,7 +531,11 @@
 														notice = 'Address unsubscribed.';
 													});
 											}}>Unsubscribe</button
-										>{/if}</td
+										>{/if}
+									{#if resendSubscriberId === subscriber.id}
+										<p class="mt-2 max-w-xs text-sm" role="status">{notice}</p>
+										<p class="mt-2 max-w-xs text-sm text-error" role="alert">{error}</p>
+									{/if}</td
 								></tr
 							>{:else}<tr><td colspan="4">{loading ? 'Loading…' : 'No subscribers found.'}</td></tr
 							>{/each}</tbody

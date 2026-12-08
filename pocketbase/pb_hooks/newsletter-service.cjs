@@ -130,6 +130,40 @@ function limit(event) {
 	});
 	if (!admitted) throw new TooManyRequestsError('Please wait a minute before trying again.');
 }
+const confirmationCooldown = 15 * 60000;
+function issueConfirmation(app, record) {
+	const now = Date.now();
+	const token = $security.randomString(64);
+	record.set('status', 'pending');
+	record.set('confirmationHash', $security.sha256(token));
+	// Preserve old unsubscribe links across a renewed request.
+	if (!record.getString('unsubscribeToken'))
+		record.set('unsubscribeToken', $security.randomString(64));
+	record.set('confirmationExpires', new Date(now + 86400000).toISOString());
+	record.set('requestedAt', new Date(now).toISOString());
+	app.save(record);
+	return token;
+}
+function sendConfirmation(app, email, url, token) {
+	try {
+		send(
+			app,
+			email,
+			'Confirm your PURE3D newsletter subscription',
+			'Confirm your email address to receive PURE3D news, editions and open calls:\n\n' +
+				url +
+				'/newsletter#confirm=' +
+				token +
+				'\n\nThis link expires in 24 hours. If you did not request this, ignore this email. You will not be subscribed.'
+		);
+	} catch {
+		// Keep the pending record and cooldown: transport errors may still have delivered mail.
+		throw new ApiError(
+			503,
+			'Confirmation email delivery is unconfirmed. Please try again in 15 minutes.'
+		);
+	}
+}
 function subscribe(event) {
 	const body = event.requestInfo().body;
 	if (body.website) return event.json(200, { success: true });
@@ -147,41 +181,32 @@ function subscribe(event) {
 		if (
 			record &&
 			(record.getString('status') === 'subscribed' ||
-				Date.parse(record.getString('requestedAt')) > Date.now() - 15 * 60000)
+				Date.parse(record.getString('requestedAt')) > Date.now() - confirmationCooldown)
 		)
 			return;
 		if (!record) record = new Record(app.findCollectionByNameOrId(subscribers));
-		token = $security.randomString(64);
 		record.set('email', email);
-		record.set('status', 'pending');
-		record.set('confirmationHash', $security.sha256(token));
-		// Preserve old unsubscribe links across a renewed request.
-		if (!record.getString('unsubscribeToken'))
-			record.set('unsubscribeToken', $security.randomString(64));
-		record.set('confirmationExpires', new Date(Date.now() + 86400000).toISOString());
-		record.set('requestedAt', new Date().toISOString());
-		app.save(record);
+		token = issueConfirmation(app, record);
 	});
-	if (token) {
-		try {
-			send(
-				event.app,
-				email,
-				'Confirm your PURE3D newsletter subscription',
-				'Confirm your email address to receive PURE3D news, editions and open calls:\n\n' +
-					url +
-					'/newsletter#confirm=' +
-					token +
-					'\n\nThis link expires in 24 hours. If you did not request this, ignore this email. You will not be subscribed.'
-			);
-		} catch {
-			// Keep the pending record and cooldown: transport errors may still have delivered mail.
-			throw new ApiError(
-				503,
-				'We could not send the confirmation. Please try again in 15 minutes.'
-			);
-		}
-	}
+	if (token) sendConfirmation(event.app, email, url, token);
+	return event.json(200, { success: true });
+}
+function resendConfirmation(event) {
+	admin(event);
+	const { url } = mailSettings(event.app);
+	const id = event.request.pathValue('id');
+	let email;
+	let token;
+	event.app.runInTransaction((app) => {
+		const record = app.findRecordById(subscribers, id);
+		if (record.getString('status') !== 'pending')
+			throw new BadRequestError('Only addresses awaiting confirmation can receive a new link.');
+		if (Date.parse(record.getString('requestedAt')) > Date.now() - confirmationCooldown)
+			throw new TooManyRequestsError('Wait at least 15 minutes between confirmation emails.');
+		email = record.getString('email');
+		token = issueConfirmation(app, record);
+	});
+	sendConfirmation(event.app, email, url, token);
 	return event.json(200, { success: true });
 }
 function preference(event, action) {
@@ -399,6 +424,7 @@ function stopSubscriber(event) {
 module.exports = {
 	admin,
 	subscribe,
+	resendConfirmation,
 	preference,
 	saveDraft,
 	testEmail,
