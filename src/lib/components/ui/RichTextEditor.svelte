@@ -13,6 +13,7 @@
 	import Underline from '@tiptap/extension-underline';
 	import Placeholder from '@tiptap/extension-placeholder';
 	import { VideoEmbed, embedUrl } from '$lib/utils/editor-embed';
+	import { cleanStudioStory } from '$lib/utils/content-html';
 	import {
 		withComponentControls,
 		CmsActions,
@@ -72,6 +73,7 @@
 	import Heading1Icon from '~icons/lucide/heading-1';
 	import Heading2Icon from '~icons/lucide/heading-2';
 	import Heading3Icon from '~icons/lucide/heading-3';
+	import Heading4Icon from '~icons/lucide/heading-4';
 	import ImageIcon from '~icons/lucide/image';
 	import InfoIcon from '~icons/lucide/info';
 	import ItalicIcon from '~icons/lucide/italic';
@@ -99,7 +101,9 @@
 		enableImagePaste?: boolean;
 		uploadImage?: (file: File) => Promise<string>;
 		onImageError?: (message: string) => void;
-		onchange?: (html: string) => void;
+		onchange?: (html: string, text: string) => void;
+		localStory?: boolean;
+		labelledBy?: string;
 		cmsComponents?: boolean;
 		cmsEditions?: { id: string; title: string }[];
 		cmsOpenCalls?: { id: string; title: string }[];
@@ -114,6 +118,8 @@
 		uploadImage,
 		onImageError,
 		onchange,
+		localStory = false,
+		labelledBy,
 		cmsComponents = false,
 		cmsEditions = [],
 		cmsOpenCalls = [],
@@ -123,6 +129,7 @@
 	let element: HTMLDivElement;
 	let editor: Editor | null = $state(null);
 	let transactionVersion = $state(0);
+	const headingLevels = $derived<readonly (1 | 2 | 3 | 4)[]>(localStory ? [2, 3, 4] : [1, 2, 3]);
 	function isActive(name: string, attrs?: Record<string, unknown>) {
 		void transactionVersion;
 		return editor?.isActive(name, attrs) ?? false;
@@ -136,6 +143,7 @@
 		return editor?.can()[action]() ?? false;
 	}
 	let isUploadingImage = $state(false);
+	let linkError = $state('');
 	let editionPickerOpen = $state(false);
 	let editionSearch = $state<HTMLInputElement>();
 	let openCallSearch = $state<HTMLInputElement>();
@@ -221,43 +229,61 @@
 		editor = new Editor({
 			element,
 			extensions: [
-				StarterKit.configure({ link: false, underline: false }),
+				StarterKit.configure({
+					link: false,
+					underline: false,
+					...(localStory && { heading: { levels: [2, 3, 4] } })
+				}),
 				Underline,
-				Link.configure({ openOnClick: false }),
-				withComponentControls(Image),
-				withComponentControls(ContentImageFigure),
-				VideoEmbed,
-				Table.configure({ resizable: true }),
-				TableRow,
-				TableCell,
-				TableHeader,
+				Link.configure({
+					openOnClick: false,
+					...(localStory && { isAllowedUri: (url: string) => !!safeContentUrl(url) })
+				}),
 				Placeholder.configure({ placeholder }),
-				...[
-					withComponentControls(CmsCallout),
-					withComponentControls(CmsActions),
-					CmsColumn,
-					withComponentControls(CmsColumns),
-					withComponentControls(
-						CmsEditionGrid.configure({
-							editionTitle: (id: string) =>
-								cmsEditions.find((edition) => edition.id === id)?.title || id
-						})
-					),
-					withComponentControls(
-						CmsOpenCalls.configure({
-							openCallTitle: (id: string) =>
-								cmsOpenCalls.find((call) => call.id === id)?.title || id
-						})
-					),
-					CmsSummary,
-					withComponentControls(CmsExpandable),
-					withComponentControls(CmsProfileCards),
-					withComponentControls(CmsLogoGrid),
-					withComponentControls(CmsProjectFacts)
-				]
+				...(localStory
+					? []
+					: [
+							Table.configure({ resizable: true }),
+							TableRow,
+							TableCell,
+							TableHeader,
+							withComponentControls(Image),
+							withComponentControls(ContentImageFigure),
+							VideoEmbed,
+							withComponentControls(CmsCallout),
+							withComponentControls(CmsActions),
+							CmsColumn,
+							withComponentControls(CmsColumns),
+							withComponentControls(
+								CmsEditionGrid.configure({
+									editionTitle: (id: string) =>
+										cmsEditions.find((edition) => edition.id === id)?.title || id
+								})
+							),
+							withComponentControls(
+								CmsOpenCalls.configure({
+									openCallTitle: (id: string) =>
+										cmsOpenCalls.find((call) => call.id === id)?.title || id
+								})
+							),
+							CmsSummary,
+							withComponentControls(CmsExpandable),
+							withComponentControls(CmsProfileCards),
+							withComponentControls(CmsLogoGrid),
+							withComponentControls(CmsProjectFacts)
+						])
 			],
-			content,
+			content: localStory ? cleanStudioStory(content) : content,
+			...(localStory && { parseOptions: { preserveWhitespace: 'full' } }),
 			editorProps: {
+				...(localStory && {
+					transformPastedHTML: cleanStudioStory,
+					attributes: {
+						role: 'textbox',
+						'aria-multiline': 'true',
+						...(labelledBy ? { 'aria-labelledby': labelledBy } : { 'aria-label': 'Story' })
+					}
+				}),
 				handleClick: (_view, _position, event) => {
 					if ((event.target as HTMLElement).closest('a')) {
 						event.preventDefault();
@@ -270,19 +296,28 @@
 				transactionVersion++;
 			},
 			onUpdate: ({ editor: e }) => {
-				onchange?.(e.getHTML());
+				if (onchange) {
+					const html = e.getHTML();
+					onchange(localStory ? cleanStudioStory(html) : html, e.getText());
+				}
 			}
 		});
-		element.addEventListener('cms-component-edit', handleComponentEdit);
+		if (!localStory) element.addEventListener('cms-component-edit', handleComponentEdit);
 	});
 
 	// Update editor content when the content prop changes externally
 	$effect(() => {
 		// Toolbar transactions must not reapply a stale parent prop or erase redo history.
-		const incoming = content;
+		const incoming = localStory ? cleanStudioStory(content) : content;
 		untrack(() => {
-			if (editor && incoming !== editor.getHTML()) {
-				editor.commands.setContent(incoming, { emitUpdate: false });
+			if (editor) {
+				const current = editor.getHTML();
+				if (incoming !== (localStory ? cleanStudioStory(current) : current)) {
+					editor.commands.setContent(incoming, {
+						emitUpdate: false,
+						...(localStory && { parseOptions: { preserveWhitespace: 'full' } })
+					});
+				}
 			}
 		});
 	});
@@ -312,6 +347,7 @@
 
 	function setLink() {
 		if (!editor) return;
+		linkError = '';
 		const previousUrl = editor.getAttributes('link').href;
 		const url = window.prompt('URL', previousUrl);
 		if (url === null) return;
@@ -319,7 +355,12 @@
 			editor.chain().focus().extendMarkRange('link').unsetLink().run();
 			return;
 		}
-		editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+		const href = localStory ? safeContentUrl(url) : url;
+		if (!href) {
+			linkError = 'Use a valid web or email link.';
+			return;
+		}
+		editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
 	}
 
 	function addImage() {
@@ -850,7 +891,7 @@
 	}
 
 	async function handlePaste(event: ClipboardEvent) {
-		if (!enableImagePaste || !uploadImage || !editor) return;
+		if (localStory || !enableImagePaste || !uploadImage || !editor) return;
 		const files = Array.from(event.clipboardData?.files ?? []).filter((file) =>
 			file.type.startsWith('image/')
 		);
@@ -878,9 +919,13 @@
 
 <svelte:window onkeydown={handleInsertMenuKeydown} />
 
-<div id="rich-text-editor" class="rounded-box border border-base-300 bg-base-100">
+<div
+	id="rich-text-editor"
+	class="rounded-box border border-base-300 bg-base-100"
+	class:local-story={localStory}
+>
 	<!-- Toolbar -->
-	<div class="editor-toolbar" role="toolbar" aria-label="Text formatting">
+	<div class="editor-toolbar" role={localStory ? 'group' : 'toolbar'} aria-label="Text formatting">
 		<div class="toolbar-group" role="group" aria-label="Edit history">
 			<button
 				type="button"
@@ -929,7 +974,7 @@
 		</div>
 		<span class="toolbar-divider" aria-hidden="true"></span>
 		<div class="toolbar-group" role="group" aria-label="Headings">
-			{#each [1, 2, 3] as level (level)}
+			{#each headingLevels as level (level)}
 				<button
 					type="button"
 					class="toolbar-button"
@@ -938,15 +983,10 @@
 					aria-pressed={isActive('heading', { level })}
 					title={`Heading ${level}`}
 					disabled={!editor}
-					onclick={() =>
-						editor
-							?.chain()
-							.focus()
-							.toggleHeading({ level: level as 1 | 2 | 3 })
-							.run()}
+					onclick={() => editor?.chain().focus().toggleHeading({ level }).run()}
 				>
 					{#if level === 1}<Heading1Icon />{:else if level === 2}<Heading2Icon
-						/>{:else}<Heading3Icon />{/if}
+						/>{:else if level === 3}<Heading3Icon />{:else}<Heading4Icon />{/if}
 				</button>
 			{/each}
 		</div>
@@ -996,32 +1036,34 @@
 				disabled={!editor}
 				onclick={setLink}><LinkIcon /></button
 			>
-			<button
-				type="button"
-				class="toolbar-button"
-				aria-label="Add image"
-				title="Add image"
-				disabled={!editor}
-				onclick={addImage}><ImageIcon /></button
-			>
-			<button
-				type="button"
-				class="toolbar-button"
-				aria-label="Embed video"
-				title="Embed video"
-				disabled={!editor}
-				onclick={addVideo}><VideoIcon /></button
-			>
-			<button
-				type="button"
-				class="toolbar-button"
-				aria-label="Insert table"
-				title="Insert table"
-				disabled={!editor}
-				onclick={() =>
-					editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
-				><TableIcon /></button
-			>
+			{#if !localStory}
+				<button
+					type="button"
+					class="toolbar-button"
+					aria-label="Add image"
+					title="Add image"
+					disabled={!editor}
+					onclick={addImage}><ImageIcon /></button
+				>
+				<button
+					type="button"
+					class="toolbar-button"
+					aria-label="Embed video"
+					title="Embed video"
+					disabled={!editor}
+					onclick={addVideo}><VideoIcon /></button
+				>
+				<button
+					type="button"
+					class="toolbar-button"
+					aria-label="Insert table"
+					title="Insert table"
+					disabled={!editor}
+					onclick={() =>
+						editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+					><TableIcon /></button
+				>
+			{/if}
 			<button
 				type="button"
 				class="toolbar-button"
@@ -1032,7 +1074,7 @@
 				><SeparatorHorizontalIcon /></button
 			>
 		</div>
-		{#if cmsComponents}
+		{#if cmsComponents && !localStory}
 			<span class="toolbar-divider" aria-hidden="true"></span>
 			<div class="cms-toolbar-group">
 				<details bind:this={insertMenu} class="dropdown relative">
@@ -1174,6 +1216,7 @@
 			</div>
 		{/if}
 	</div>
+	{#if linkError}<p class="px-4 pt-2 text-sm text-error" role="alert">{linkError}</p>{/if}
 	{#if editionPickerOpen}
 		<div class="space-y-3 border-b border-base-300 p-3">
 			<p class="text-sm">
@@ -1826,8 +1869,10 @@
 		background: var(--color-primary);
 		box-shadow: 0 0 0 1px var(--color-base-100);
 	}
-	.editor-wrapper :global(.ProseMirror-selectednode > .cms-image-resize-frame > .cms-image-resize-grip),
-	.editor-wrapper :global(.ProseMirror-selectednode > figure > .cms-image-resize-frame > .cms-image-resize-grip) {
+	.editor-wrapper
+		:global(.ProseMirror-selectednode > .cms-image-resize-frame > .cms-image-resize-grip),
+	.editor-wrapper
+		:global(.ProseMirror-selectednode > figure > .cms-image-resize-frame > .cms-image-resize-grip) {
 		display: block;
 	}
 	.editor-wrapper :global(.cms-component-controls) {
@@ -2046,6 +2091,19 @@
 	.editor-wrapper :global(.tiptap) {
 		min-height: var(--editor-min-h, 200px);
 		outline: none;
+	}
+	.local-story .editor-wrapper :global(.tiptap) {
+		overflow-wrap: anywhere;
+	}
+	.local-story .editor-wrapper :global(.tiptap:focus-visible) {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 0.25rem;
+	}
+	.local-story .toolbar-button:focus-visible {
+		outline-color: var(--color-accent);
+	}
+	.local-story .toolbar-button.is-active {
+		color: var(--color-accent);
 	}
 	.editor-wrapper :global([data-cms-callout]) {
 		margin: 1rem 0;

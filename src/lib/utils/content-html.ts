@@ -17,6 +17,56 @@ import {
 } from './content-components';
 
 const purifier = typeof window !== 'undefined' ? createDOMPurify(window) : null;
+const studioPurifier = typeof window !== 'undefined' ? createDOMPurify(window) : null;
+studioPurifier?.addHook('afterSanitizeAttributes', (node) => {
+	if (node.tagName !== 'A') return;
+	const href = safeContentUrl(node.getAttribute('href') || '');
+	if (!href) {
+		node.removeAttribute('href');
+		return;
+	}
+	node.setAttribute('href', href);
+	node.setAttribute('target', '_blank');
+	node.setAttribute('rel', 'noopener noreferrer');
+});
+
+export function cleanStudioStory(html: string): string {
+	// Match the local editor schema, not the public CMS's live components or remote media.
+	const cleaned = studioPurifier?.sanitize(normaliseFormattingTags(html), {
+		ALLOWED_TAGS: [
+			'p',
+			'br',
+			'h2',
+			'h3',
+			'h4',
+			'blockquote',
+			'strong',
+			'em',
+			'u',
+			's',
+			'ul',
+			'ol',
+			'li',
+			'a',
+			'hr',
+			'pre',
+			'code'
+		],
+		ALLOWED_ATTR: ['href', 'title', 'start'],
+		ALLOW_DATA_ATTR: false,
+		ALLOW_ARIA_ATTR: false
+	});
+	return cleaned === '<p></p>' ? '' : (cleaned ?? '');
+}
+
+function normaliseFormattingTags(html: string): string {
+	return html.replace(
+		/<(\/?)(h1|b|i)(?=[\s>])/g,
+		(_, closing, tag) =>
+			`<${closing}${({ h1: 'h2', b: 'strong', i: 'em' } as Record<string, string>)[tag]}`
+	);
+}
+
 purifier?.addHook('afterSanitizeAttributes', (node) => {
 	if (node.tagName === 'A') node.setAttribute('rel', 'noopener noreferrer');
 	if (node.tagName === 'IMG' && node.hasAttribute('src'))
@@ -233,11 +283,7 @@ export function contentText(html: string): string {
 export function cleanContent(html: string, voyagerMedia = false): string {
 	// The application is an SPA; never emit unsanitised HTML during server evaluation.
 	if (!purifier) return '';
-	const normalised = normaliseContentHtml(html).replace(
-		/<(\/?)(h1|b|i)(?=[\s>])/g,
-		(_, closing, tag) =>
-			`<${closing}${({ h1: 'h2', b: 'strong', i: 'em' } as Record<string, string>)[tag]}`
-	);
+	const normalised = normaliseFormattingTags(normaliseContentHtml(html));
 	return purifier.sanitize(normalised, {
 		ALLOWED_TAGS: contentTags,
 		...(voyagerMedia && {

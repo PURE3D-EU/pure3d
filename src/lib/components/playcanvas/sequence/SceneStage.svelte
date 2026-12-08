@@ -1,0 +1,368 @@
+<script lang="ts">
+	import { onMount, untrack, type Snippet } from 'svelte';
+	import { createStage } from './stage-engine';
+	import { PRESENTATION_ASPECT, type StageProjectedMarker, type StageProps } from './stage-types';
+
+	let {
+		assets,
+		frame,
+		selectedId = null,
+		tool = 'select',
+		readonly = false,
+		presentation = false,
+		overlay,
+		surfacePick,
+		onsurfacepick,
+		onsurfacecancel,
+		tapeStart,
+		markers,
+		onmarkerselect,
+		onprojectmarkers,
+		onselect,
+		ontransform,
+		onmeasure,
+		onasset,
+		oncamera
+	}: StageProps & {
+		overlay?: Snippet<[readonly StageProjectedMarker[], readonly StageProjectedMarker[]]>;
+	} = $props();
+	const uid = $props.id();
+	let host: HTMLDivElement;
+	let canvas: HTMLCanvasElement;
+	let mounted = $state(false);
+	let attempt = $state(0);
+	let stage = $state.raw<Awaited<ReturnType<typeof createStage>>>();
+	let status = $state.raw({ loading: 0, failed: [] as { id: string; label: string }[] });
+	let pins = $state.raw<StageProjectedMarker[]>([]);
+	let projectedMarkers = $state.raw<StageProjectedMarker[]>([]);
+	let projectedTapes = $state.raw<StageProjectedMarker[]>([]);
+	let hint = $state('');
+	let error = $state('');
+	let sizingHelp = $derived(
+		!readonly && surfacePick
+			? 'Click a visible mesh surface. Press Escape to cancel.'
+			: !readonly && tool === 'calibrate'
+				? 'Choose two points on the selected object. Use the calibration fields to enter a known distance.'
+				: !readonly && (tool === 'move' || tool === 'rotate' || tool === 'scale')
+					? 'Drag the selected object’s handles or use the object’s numeric fields.'
+					: 'Drag to orbit · Shift-drag to pan · Scroll to zoom'
+	);
+
+	onMount(() => {
+		mounted = true;
+	});
+	$effect(() => {
+		if (!mounted) return;
+		void attempt;
+		const abort = new AbortController();
+		stage = undefined;
+		error = '';
+		hint = '';
+		pins = [];
+		projectedMarkers = [];
+		projectedTapes = [];
+		status = { loading: 0, failed: [] };
+		void createStage(
+			canvas,
+			host,
+			abort.signal,
+			(value) => {
+				status = value;
+			},
+			(value) => {
+				hint = value;
+			},
+			({ story, markers, tapes }) => {
+				pins = story;
+				projectedMarkers = markers;
+				projectedTapes = tapes;
+			},
+			(message) => {
+				error = message;
+				stage = undefined;
+			}
+		)
+			.then((value) => {
+				if (abort.signal.aborted) value.destroy();
+				else stage = value;
+			})
+			.catch(() => {
+				if (!abort.signal.aborted) error = 'The 3D stage could not start.';
+			});
+		return () => abort.abort();
+	});
+
+	$effect(() => {
+		const current = stage;
+		if (!current) return;
+		const next = {
+			assets,
+			frame,
+			selectedId,
+			tool,
+			readonly,
+			presentation,
+			surfacePick,
+			onsurfacepick,
+			onsurfacecancel,
+			tapeStart,
+			markers,
+			onselect,
+			ontransform,
+			onmeasure,
+			onasset,
+			oncamera
+		};
+		// Track inputs to the scene, not writes inside the parent notification callbacks.
+		untrack(() => current.sync(next));
+	});
+
+	$effect(() => {
+		const callback = onprojectmarkers;
+		const projected = projectedMarkers;
+		untrack(() => callback?.(projected));
+	});
+
+	export function frameSelection() {
+		stage?.frameSelection();
+	}
+	export function frameScene() {
+		stage?.frameScene();
+	}
+	export function captureCamera() {
+		return stage?.captureCamera() ?? null;
+	}
+	export function restoreCamera() {
+		stage?.restoreCamera();
+	}
+
+	function keydown(event: KeyboardEvent) {
+		if (!stage) return;
+		switch (event.key) {
+			case 'Escape':
+				if (readonly) return;
+				stage.cancel();
+				break;
+			case 'ArrowLeft':
+			case 'ArrowRight':
+			case 'ArrowUp':
+			case 'ArrowDown': {
+				const x = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+				const y = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+				if (event.shiftKey) stage.pan(x * 24, y * 24);
+				else stage.orbit(x * 0.1, y * 0.1);
+				break;
+			}
+			case '+':
+			case '=':
+				stage.orbit(0, 0, 0.85);
+				break;
+			case '-':
+				stage.orbit(0, 0, 1.18);
+				break;
+			default:
+				return;
+		}
+		event.preventDefault();
+	}
+</script>
+
+<div id="scene-stage" class:presentation style:--aspect={PRESENTATION_ASPECT}>
+	<div class="aperture" bind:this={host}>
+		<canvas
+			bind:this={canvas}
+			class:surface-picking={!readonly && !!surfacePick}
+			tabindex="0"
+			aria-label="Interactive 3D scene"
+			aria-describedby={`${uid}-help`}
+			onkeydown={keydown}
+		>
+			3D scene. Use the object or camera controls to change the view.
+		</canvas>
+		<p id={`${uid}-help`} class="stage-help" class:sr-only={!!overlay}>
+			{sizingHelp}<span class="sr-only"
+				>. Use arrow keys to orbit, Shift and the arrow keys to pan, and plus or minus to zoom.</span
+			>
+		</p>
+		{#if overlay}
+			{@render overlay(pins, projectedMarkers)}
+		{:else}
+			{#each pins as pin (pin.id)}
+				<div
+					class="stage-pin"
+					style:left={`${pin.x}px`}
+					style:top={`${pin.y}px`}
+					aria-hidden="true"
+				>
+					{pin.label}
+				</div>
+			{/each}
+			{#if !onprojectmarkers}
+				{#each projectedMarkers as pin (pin.id)}
+					{#if onmarkerselect && (readonly || !surfacePick)}
+						<button
+							type="button"
+							class="stage-pin stage-pin-action"
+							style:left={`${pin.x}px`}
+							style:top={`${pin.y}px`}
+							style:border-block-end-color={pin.colour}
+							onclick={() => onmarkerselect?.(pin.id)}>{pin.label}</button
+						>
+					{:else}
+						<div
+							class="stage-pin"
+							style:left={`${pin.x}px`}
+							style:top={`${pin.y}px`}
+							style:border-block-end-color={pin.colour}
+						>
+							{pin.label}
+						</div>
+					{/if}
+				{/each}
+			{/if}
+		{/if}
+		{#each projectedTapes as tape (tape.id)}
+			<p class="stage-pin stage-tape" style:left={`${tape.x}px`} style:top={`${tape.y}px`}>
+				{tape.label}
+			</p>
+		{/each}
+		<div class="stage-status">
+			<p role="status">{hint}</p>
+			{#if error}
+				<p role="status">{error}</p>
+				<button
+					type="button"
+					class="btn btn-sm"
+					onclick={() => {
+						attempt += 1;
+					}}>Retry stage</button
+				>
+			{:else if status.failed.length}
+				<p role="status">Could not load {status.failed.map(({ label }) => label).join(', ')}.</p>
+				<button type="button" class="btn btn-sm" onclick={() => stage?.retry()}>Retry assets</button>
+			{/if}
+			{#if !error && (!stage || status.loading)}
+				<p>
+					{!stage
+						? 'Starting 3D stage…'
+						: `Loading ${status.loading} ${status.loading === 1 ? 'object' : 'objects'}…`}
+				</p>
+			{/if}
+		</div>
+	</div>
+</div>
+
+<style>
+	#scene-stage {
+		position: relative;
+		inline-size: 100%;
+		block-size: 100%;
+		min-block-size: 15rem;
+		background: #e5e5e5;
+	}
+
+	#scene-stage.presentation {
+		--reading-shelf: clamp(5.5rem, 14cqh, 8rem);
+		display: grid;
+		place-items: center;
+		container-type: size;
+		background: #181818;
+	}
+
+	.aperture {
+		position: relative;
+		inline-size: 100%;
+		block-size: 100%;
+		overflow: hidden;
+		background: #272727;
+	}
+
+	.presentation .aperture {
+		inline-size: min(100%, max(1px, calc((100cqh - var(--reading-shelf)) * var(--aspect))));
+		block-size: auto;
+		aspect-ratio: var(--aspect);
+		margin-block-end: var(--reading-shelf);
+		container-type: inline-size;
+		overflow: visible;
+	}
+
+	canvas {
+		position: absolute;
+		inset: 0;
+		display: block;
+		inline-size: 100%;
+		block-size: 100%;
+		touch-action: none;
+	}
+
+	canvas:focus-visible {
+		outline: 2px solid #18583d;
+		outline-offset: -3px;
+	}
+	canvas.surface-picking {
+		cursor: crosshair;
+	}
+
+	.stage-help,
+	.stage-status,
+	.stage-pin {
+		position: absolute;
+		margin: 0;
+		font-size: 0.75rem;
+		pointer-events: none;
+	}
+	.stage-pin-action {
+		pointer-events: auto;
+		cursor: pointer;
+	}
+	.stage-pin-action:focus-visible {
+		outline: 2px solid #fff;
+		outline-offset: 2px;
+	}
+	.stage-tape {
+		border-block-end-color: #ffcf46;
+	}
+
+	.stage-help,
+	.stage-pin,
+	.stage-status p:not(:empty) {
+		border-radius: 0.375rem;
+		padding: 0.35rem 0.6rem;
+		color: #fff;
+		background: #172521f2;
+		overflow-wrap: anywhere;
+	}
+
+	.stage-help:not(.sr-only) {
+		inset-block-start: 0.625rem;
+		inset-inline-end: 0.625rem;
+		max-inline-size: min(26rem, calc(100% - 7rem));
+	}
+
+	.stage-pin {
+		max-inline-size: min(12rem, 55%);
+		transform: translate(-50%, calc(-100% - 0.375rem));
+		border-block-end: 2px solid #b1e0c6;
+		text-align: center;
+	}
+
+	.stage-status {
+		display: grid;
+		justify-items: start;
+		gap: 0.375rem;
+		inset-inline: 0.625rem;
+		inset-block-end: 0.625rem;
+	}
+
+	.stage-status button {
+		pointer-events: auto;
+	}
+
+	.presentation .stage-status {
+		inset-block: 0.625rem auto;
+		inset-inline: auto 0.625rem;
+		max-inline-size: 55%;
+		justify-items: end;
+		z-index: 4;
+	}
+</style>

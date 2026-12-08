@@ -1,0 +1,68 @@
+.geo-placement {
+	display: grid;
+	gap: 0.75rem;
+	min-width: 0;
+	font-size: 0.875rem;
+}
+.geo-placement .geo-help {
+	margin: 0;
+	color: inherit;
+	opacity: 0.75;
+	line-height: 1.5;
+	text-wrap: pretty;
+}
+.geo-placement .geo-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.geo-placement .geo-map-canvas {
+	height: 20rem;
+	width: 100%;
+	min-width: 0;
+	border-radius: 0.5rem;
+	background: #181818;
+}
+.geo-placement .geo-fields {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+	gap: 0.75rem;
+	min-width: 0;
+}
+.geo-placement legend {
+	margin-bottom: 0.5rem;
+	font-weight: 600;
+}
+.geo-placement label {
+	display: grid;
+	gap: 0.25rem;
+	min-width: 0;
+}
+.geo-placement input {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	min-height: 3rem;
+	padding: 0.5rem;
+	border: 1px solid #767676;
+	border-radius: 0.25rem;
+	background: #181818;
+	color: #fff;
+	font: inherit;
+	font-size: 1rem;
+}
+.geo-placement :where(button, input, a):focus-visible {
+	outline: 2px solid #c4e3bf;
+	outline-offset: 2px;
+}
+.geo-placement .geo-error {
+	margin: 0;
+	color: #ffb4ab;
+}
+.geo-placement .maplibregl-ctrl-attrib {
+	font-size: 0.75rem;
+	color: #181818;
+}
+.geo-placement .maplibregl-ctrl-attrib a {
+	color: #181818;
+}

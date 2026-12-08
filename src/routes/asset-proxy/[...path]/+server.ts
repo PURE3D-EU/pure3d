@@ -16,7 +16,16 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 	if (!assetPath || assetPath.includes('..')) throw error(400, 'Invalid asset path.');
 
 	const upstreamUrl = `${getUpstreamBaseUrl()}/${assetPath}`;
-	const upstream = await fetch(upstreamUrl);
+	let upstream: Response;
+	try {
+		upstream = await fetch(upstreamUrl, {
+			redirect: 'error',
+			credentials: 'omit',
+			referrerPolicy: 'no-referrer'
+		});
+	} catch {
+		throw error(502, 'The public asset could not be retrieved.');
+	}
 
 	if (!upstream.ok || !upstream.body) {
 		throw error(upstream.status, `Asset not found: ${assetPath}`);

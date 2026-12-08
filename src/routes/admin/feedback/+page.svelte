@@ -279,6 +279,14 @@
 		return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
 	}
 
+	function feedbackReplyHref(email: string) {
+		const address = email.trim();
+		if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(address))
+			return null;
+		const recipient = encodeURIComponent(address).replace('%40', '@');
+		return `mailto:${recipient}?subject=${encodeURIComponent('Your PURE3D feedback')}`;
+	}
+
 	async function toggleFeedback(item: FeedbackEntry) {
 		expandedId = expandedId === item.id ? null : item.id;
 		imageToken = '';
@@ -502,6 +510,7 @@
 					</button>
 
 					{#if expandedId === item.id}
+						{@const replyHref = feedbackReplyHref(item.participantEmail)}
 						<div class="border-t border-base-300 p-4">
 							<div class="mb-4 flex flex-wrap gap-2">
 								{#if item.editionId}
@@ -572,7 +581,23 @@
 								<dl class="space-y-3 rounded-box bg-base-200 p-4 text-sm">
 									<div>
 										<dt class="font-semibold">Email</dt>
-										<dd class="break-words text-base-content/70">{item.participantEmail || '—'}</dd>
+										<dd class="break-words text-base-content/70">
+											{item.participantEmail || 'No email address provided'}
+											{#if replyHref}
+												<div class="mt-2">
+													<a
+														class="btn btn-outline btn-sm"
+														href={replyHref}
+														aria-describedby={`feedback-reply-hint-${item.id}`}
+													>
+														Reply by email
+													</a>
+													<p id={`feedback-reply-hint-${item.id}`} class="mt-1 text-xs">
+														Opens your email app.
+													</p>
+												</div>
+											{/if}
+										</dd>
 									</div>
 									<div>
 										<dt class="font-semibold">Page URL</dt>

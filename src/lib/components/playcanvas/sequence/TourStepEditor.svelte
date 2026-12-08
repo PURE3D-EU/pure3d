@@ -1,0 +1,229 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import type { SequenceDocument, SequenceStop } from './sequence-model';
+
+	let {
+		doc,
+		steps,
+		step,
+		canCapture,
+		onselect,
+		oncreate,
+		onrecapture,
+		onrestore,
+		onupdate,
+		onmove,
+		onduplicate,
+		ondelete,
+		details
+	}: {
+		doc: SequenceDocument;
+		steps: SequenceStop[];
+		step?: SequenceStop;
+		canCapture: boolean;
+		onselect: (stop: SequenceStop) => void;
+		oncreate: () => void;
+		onrecapture: (stop: SequenceStop) => void;
+		onrestore: () => void;
+		onupdate: (stop: SequenceStop, next: SequenceStop) => boolean;
+		onmove: (stop: SequenceStop, direction: -1 | 1) => void;
+		onduplicate: (stop: SequenceStop) => void;
+		ondelete: (stop: SequenceStop) => void;
+		details?: Snippet<[SequenceStop]>;
+	} = $props();
+	const index = $derived(step ? steps.findIndex(({ id }) => id === step.id) : -1);
+	const sameClock = (a: SequenceStop, b?: SequenceStop) =>
+		b && (a.time === null) === (b.time === null);
+
+	function clockMode(target: SequenceStop, value: string) {
+		if (value === 'manual') {
+			return onupdate(target, { ...target, time: null, mode: 'wait' });
+		}
+		let time = target.time ?? 0;
+		for (
+			let index = 1;
+			doc.stops.some((stop) => stop.id !== target.id && stop.time === time);
+			index++
+		)
+			time = index / 10;
+		return onupdate(target, {
+			...target,
+			time,
+			mode: value === 'wait' ? 'wait' : 'continue'
+		});
+	}
+</script>
+
+<section id="tour-step-editor" class="studio-group">
+	<h3>Tour steps</h3>
+	<p class="studio-hint">
+		Orbit to compose a shot. Capture it as a new step or update the selected view.
+	</p>
+	<button
+		type="button"
+		class="studio-button btn-primary"
+		disabled={!canCapture || steps.length >= 100}
+		onclick={oncreate}>Create step from stage</button
+	>
+	{#if steps.length}
+		<ol class="outline-list" aria-label="Tour step order">
+			{#each steps as item, i (item.id)}
+				<li>
+					<button
+						type="button"
+						class="studio-button root-row"
+						aria-current={item.id === step?.id ? 'step' : undefined}
+						aria-pressed={item.id === step?.id}
+						onclick={() => onselect(item)}
+					>
+						<small>{i + 1}</small><span>{item.label}</span>
+						<small>{item.time === null ? 'Manual' : `${item.time.toFixed(1)} s`}</small>
+					</button>
+				</li>
+			{/each}
+		</ol>
+	{:else}
+		<p class="studio-hint">There are no steps yet. Frame a loaded model to create the first one.</p>
+	{/if}
+
+	{#if step}
+		{@const item = step}
+		{#key item.id}
+			<label class="studio-field"
+				><span>Step title</span>
+				<input
+					value={item.label}
+					maxlength="200"
+					onchange={(event) => {
+						const label = event.currentTarget.value.trim();
+						if (!label || !onupdate(item, { ...item, label }))
+							event.currentTarget.value = item.label;
+					}}
+				/>
+			</label>
+			<div class="studio-actions">
+				<button
+					type="button"
+					class="studio-button"
+					disabled={!canCapture}
+					onclick={() => onrecapture(item)}>Recapture view</button
+				>
+				<button
+					type="button"
+					class="studio-button"
+					disabled={!item.camera && !doc.inspection?.byStop?.[item.id]?.camera}
+					onclick={onrestore}>Restore view</button
+				>
+			</div>
+			<p class="studio-hint">
+				{item.camera ? 'Camera captured' : 'Uses timeline camera'} ·
+				{item.objects
+					? `${Object.keys(item.objects).length} model overrides`
+					: 'Follows model tracks'}
+			</p>
+			<label class="studio-field"
+				><span>Advance</span>
+				<select
+					value={item.time === null ? 'manual' : item.mode}
+					onchange={(event) => {
+						if (!clockMode(item, event.currentTarget.value))
+							event.currentTarget.value = item.time === null ? 'manual' : item.mode;
+					}}
+				>
+					<option value="manual">Manual · reader chooses Next</option>
+					<option value="wait">Timed · pause here</option>
+					<option value="continue">Timed · keep playing</option>
+				</select>
+			</label>
+			{#if item.time !== null}
+				<label class="studio-field"
+					><span>Time on ruler (s)</span>
+					<input
+						type="number"
+						min="0"
+						max={doc.duration}
+						step="0.001"
+						value={item.time}
+						onchange={(event) => {
+							if (!onupdate(item, { ...item, time: event.currentTarget.valueAsNumber }))
+								event.currentTarget.value = String(item.time);
+						}}
+					/>
+				</label>
+				{#if item.camera}
+					<label class="studio-field"
+						><span>Camera transition into this step</span>
+						<select
+							value={item.cameraEasing === undefined || item.cameraEasing === 'cut'
+								? 'cut'
+								: 'glide'}
+							onchange={(event) =>
+								onupdate(item, {
+									...item,
+									cameraEasing: event.currentTarget.value === 'cut' ? 'cut' : 'ease-in-out'
+								})}
+						>
+							<option value="cut">Cut</option>
+							<option value="glide">Glide</option>
+						</select>
+					</label>
+				{/if}
+			{/if}
+			{#if doc.instances.length}
+				<details>
+					<summary>Model visibility at this step</summary>
+					{#each doc.instances as model (model.id)}
+						<label class="studio-field"
+							><span>{model.label}</span>
+							<select
+								value={String(item.objects?.[model.id]?.visible ?? 'track')}
+								onchange={(event) => {
+									const value = event.currentTarget.value;
+									const objects = { ...item.objects };
+									const { visible: _, ...other } = objects[model.id] ?? {};
+									if (value === 'track' && !Object.keys(other).length) delete objects[model.id];
+									else
+										objects[model.id] =
+											value === 'track' ? other : { ...other, visible: value === 'true' };
+									onupdate(item, {
+										...item,
+										objects: Object.keys(objects).length ? objects : undefined
+									});
+								}}
+							>
+								<option value="track">Follow model track</option>
+								<option value="true">Show</option>
+								<option value="false">Hide</option>
+							</select>
+						</label>
+					{/each}
+				</details>
+			{/if}
+			<div class="studio-actions">
+				<button
+					type="button"
+					class="studio-button"
+					disabled={!sameClock(item, steps[index - 1])}
+					onclick={() => onmove(item, -1)}>Move up</button
+				>
+				<button
+					type="button"
+					class="studio-button"
+					disabled={!sameClock(item, steps[index + 1])}
+					onclick={() => onmove(item, 1)}>Move down</button
+				>
+				<button
+					type="button"
+					class="studio-button"
+					disabled={steps.length >= 100}
+					onclick={() => onduplicate(item)}
+					>{item.time === null ? 'Duplicate' : 'Duplicate as manual'}</button
+				>
+				<button type="button" class="studio-button" onclick={() => ondelete(item)}
+					>Delete step</button
+				>
+			</div>
+			{@render details?.(item)}
+		{/key}
+	{/if}
+</section>

@@ -1,0 +1,997 @@
+<script lang="ts">
+	import StudioContentField from '$lib/components/playcanvas/content/StudioContentField.svelte';
+	import { sequenceEase } from './sequence-evaluate';
+	import {
+		MAX_SEQUENCE_SECONDS,
+		type SequenceAnimation,
+		type SequenceAudioClip,
+		type SequenceAudioSource,
+		type SequenceDocument,
+		type SequenceEasing,
+		type SequenceInstance,
+		type SequencePoint,
+		type SequenceStop,
+		type SequenceStoryClip
+	} from './sequence-model';
+	import { numeric, rounded, timecode } from './timeline-ui';
+	import type { ItemId, TimelineItem, TimelineKey, TimelineTrack } from './timeline-ui-tracks';
+
+	let {
+		doc,
+		cursor,
+		mainTime,
+		selection,
+		selectedStop,
+		selectedItem,
+		selectedCue,
+		selectedModel,
+		manualId,
+		pending,
+		moveLinked,
+		label,
+		animationChoices,
+		onadd,
+		oncancel,
+		onseek,
+		onmanual,
+		onmanualorder,
+		onmoveLinked,
+		onstop,
+		oncue,
+		onkey,
+		onretime,
+		onanimation,
+		onremove,
+		onreorder,
+		onerror
+	}: {
+		doc: SequenceDocument;
+		cursor: number;
+		mainTime: number;
+		selection: { track: TimelineTrack; id?: ItemId };
+		selectedStop?: SequenceStop;
+		selectedItem?: TimelineItem;
+		selectedCue?: SequenceAudioClip | SequenceStoryClip;
+		selectedModel?: SequenceInstance;
+		manualId: string | null;
+		pending: { track: TimelineTrack; at: number } | null;
+		moveLinked: boolean;
+		label: string;
+		animationChoices: readonly { name: string; duration: number }[];
+		onadd: () => void;
+		oncancel: () => void;
+		onseek: (seconds: number) => void;
+		onmanual: () => void;
+		onmanualorder: (slot: number) => void;
+		onmoveLinked: (value: boolean) => void;
+		onstop: (stop: SequenceStop, updated: SequenceStop) => void;
+		oncue: (cue: SequenceAudioClip | SequenceStoryClip) => void;
+		onkey: (key: TimelineKey) => void;
+		onretime: (start: number, end?: number) => void;
+		onanimation: (start: number, end: number, value: SequenceAnimation) => void;
+		onremove: () => void;
+		onreorder: (delta: number) => void;
+		onerror: (message: string) => void;
+	} = $props();
+
+	const ui = $props.id();
+	const easingOptions = [
+		['cut', 'Cut'],
+		['linear', 'Linear'],
+		['ease-in', 'Ease in'],
+		['ease-out', 'Ease out'],
+		['ease-in-out', 'Ease in and out'],
+		['cubic-bezier', 'Custom Bézier']
+	] as const;
+	const numberBounds = {
+		opacity: [0, 1],
+		ambient: [0, 5],
+		keyIntensity: [0, 10],
+		keyAzimuth: [-360, 360],
+		keyElevation: [-90, 90],
+		exposure: [0.01, 16],
+		north: [-360, 360]
+	} as const;
+	let title = $state('');
+	let url = $state('');
+	let transcript = $state('');
+	let credit = $state('');
+	let clipName = $state('');
+	let key = $derived(selectedItem?.key);
+	let stop = $derived(selectedStop);
+	let item = $derived(selectedItem);
+	let cue = $derived(selectedCue);
+	let kind = $derived(selection.track.kind);
+	let field = $derived('field' in selection.track ? selection.track.field : undefined);
+	let limit = $derived(manualId ? MAX_SEQUENCE_SECONDS : doc.duration);
+	let animation = $derived(item?.animation);
+	let modelIndex = $derived(doc.instances.findIndex(({ id }) => id === selectedModel?.id));
+	let manualStops = $derived(doc.stops.filter(({ time }) => time === null));
+
+	$effect(() => {
+		if (!pending) return;
+		title = '';
+		url = '';
+		transcript = '';
+		credit = '';
+		clipName = '';
+	});
+
+	function startRange(length = 3) {
+		const start = Math.max(0, Math.min(pending?.at ?? cursor, limit - 0.001));
+		return { start, end: rounded(Math.min(start + length, limit)) };
+	}
+
+	function source(): SequenceAudioSource | undefined {
+		const sourceUrl = url.trim();
+		try {
+			const parsed = new URL(sourceUrl);
+			if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new Error();
+		} catch {
+			onerror('Enter a public HTTPS audio URL without credentials.');
+			return;
+		}
+		if (!transcript.trim()) {
+			onerror('Enter a transcript for this audio.');
+			return;
+		}
+		return {
+			url: sourceUrl,
+			transcript: transcript.trim(),
+			credit: credit.trim(),
+			volume: 1,
+			loop: false
+		};
+	}
+
+	function addAudio() {
+		const content = source();
+		if (!content) return;
+		oncue({
+			...startRange(),
+			...content,
+			id: crypto.randomUUID(),
+			stopId: manualId ?? undefined,
+			mode: 'narration'
+		});
+	}
+
+	function addAnimation() {
+		const name = clipName.trim() || animationChoices[0]?.name;
+		if (!name) {
+			onerror('Enter the exact name of an embedded animation.');
+			return;
+		}
+		const range = startRange(
+			animationChoices.find((choice) => choice.name === name)?.duration || 2
+		);
+		const nextStart = selectedModel?.tracks.animation?.find(
+			(key) => key.value && key.time > range.start
+		)?.time;
+		onanimation(range.start, Math.min(nextStart ?? range.end, range.end), {
+			clip: name,
+			speed: 1,
+			loop: false,
+			offset: 0
+		});
+	}
+
+	function setValue(value: TimelineKey['value']) {
+		if (key) onkey({ ...key, value });
+	}
+
+	function setEasing(easing: SequenceEasing) {
+		if (key) onkey({ ...key, easing });
+	}
+
+	function rangeStart(value: number) {
+		if (!item) return;
+		onretime(value, item.end === undefined ? undefined : rounded(value + item.end - item.start));
+	}
+
+	function numberKey(event: KeyboardEvent) {
+		if (event.key === 'Enter' && !event.isComposing) {
+			event.preventDefault();
+			(event.currentTarget as HTMLInputElement).blur();
+		}
+	}
+</script>
+
+{#snippet number(
+	name: string,
+	value: number,
+	onchange: (value: number) => void,
+	min?: number,
+	max?: number,
+	step: number | 'any' = 'any'
+)}
+	<label>
+		{name}
+		<input
+			type="number"
+			{value}
+			{min}
+			{max}
+			{step}
+			onchange={(event) => numeric(event.currentTarget, value, onchange)}
+			onkeydown={numberKey}
+		/>
+	</label>
+{/snippet}
+
+{#snippet vector(
+	name: string,
+	values: SequencePoint,
+	onchange: (value: SequencePoint) => void,
+	min = -1e9,
+	max = 1e9
+)}
+	<fieldset>
+		<legend>{name}</legend>
+		<div class="three">
+			{#each ['X', 'Y', 'Z'] as axis, index (axis)}
+				{@render number(
+					axis,
+					values[index],
+					(value) => {
+						const next: SequencePoint = [...values];
+						next[index] = value;
+						onchange(next);
+					},
+					min,
+					max
+				)}
+			{/each}
+		</div>
+	</fieldset>
+{/snippet}
+
+{#snippet easer(easing: SequenceEasing)}
+	{@const mode = typeof easing === 'string' ? easing : easing.type}
+	{@const points = typeof easing === 'string' ? null : easing.points}
+	<fieldset>
+		<legend>Incoming motion</legend>
+		<label for={`${ui}-easing`}
+			>Easing
+			<select
+				id={`${ui}-easing`}
+				value={mode}
+				onchange={(event) => {
+					const value = event.currentTarget.value as (typeof easingOptions)[number][0];
+					setEasing(value === 'cubic-bezier' ? { type: value, points: [0.42, 0, 0.58, 1] } : value);
+				}}
+			>
+				{#each easingOptions as [value, name] (value)}<option {value}>{name}</option>{/each}
+			</select>
+		</label>
+		<svg
+			class="curve"
+			role="img"
+			aria-label={`${easingOptions.find(([value]) => value === mode)?.[1]} curve, time to progress`}
+			viewBox="0 0 124 76"
+			preserveAspectRatio="xMidYMid meet"
+		>
+			<path class="axis" d="M12 12 V64 H112 M12 38 H112 M62 12 V64" />
+			{#if mode === 'cut'}
+				<path class="plot" d="M12 64 H112 V12" />
+			{:else}
+				<path
+					class="plot"
+					d={'M12 64' +
+						Array.from({ length: 32 }, (_, index) => {
+							const progress = (index + 1) / 32;
+							return ` L${12 + 100 * progress} ${64 - 52 * sequenceEase(easing, progress)}`;
+						}).join('')}
+				/>
+				{#if points}
+					<path
+						class="handles"
+						d={`M12 64 L${12 + points[0] * 100} ${64 - points[1] * 52} M112 12 L${12 + points[2] * 100} ${64 - points[3] * 52}`}
+					/>
+					<circle cx={12 + points[0] * 100} cy={64 - points[1] * 52} r="3" />
+					<circle cx={12 + points[2] * 100} cy={64 - points[3] * 52} r="3" />
+				{/if}
+			{/if}
+		</svg>
+		{#if typeof easing !== 'string'}
+			<div class="two">
+				{#each ['Handle 1 X', 'Handle 1 Y', 'Handle 2 X', 'Handle 2 Y'] as axis, index (axis)}
+					{@render number(
+						axis,
+						easing.points[index],
+						(value) => {
+							const next: typeof easing.points = [...easing.points];
+							next[index] = value;
+							setEasing({ type: 'cubic-bezier', points: next });
+						},
+						0,
+						1
+					)}
+				{/each}
+			</div>
+		{/if}
+		<p class="hint">
+			This curve controls the segment entering this key. It does not change scene defaults.
+		</p>
+	</fieldset>
+{/snippet}
+
+{#snippet audioFields()}
+	<label
+		>Public audio URL <input
+			type="url"
+			bind:value={url}
+			maxlength="2048"
+			placeholder="https://"
+		/></label
+	>
+	<label>Transcript <textarea rows="3" bind:value={transcript} maxlength="20000"></textarea></label>
+	<label>Credit <input bind:value={credit} maxlength="4000" /></label>
+{/snippet}
+
+<aside id="timeline-ui-inspector" aria-label="Timeline inspector">
+	<header>
+		<h3>{label}</h3>
+		<span>{selectedModel?.label ?? (manualId ? 'Stop local' : 'Sequence')}</span>
+	</header>
+	<div class="body">
+		{#if stop}
+			<label
+				>Marker label
+				<input
+					value={stop.label}
+					maxlength="200"
+					onchange={(event) => {
+						if (stop) onstop(stop, { ...stop, label: event.currentTarget.value.trim() });
+					}}
+				/>
+			</label>
+			<div class="two">
+				<label
+					>Timing
+					<select
+						value={stop.time === null ? 'manual' : 'timed'}
+						onchange={(event) => {
+							if (stop)
+								onstop(stop, {
+									...stop,
+									time: event.currentTarget.value === 'manual' ? null : rounded(mainTime)
+								});
+						}}
+					>
+						<option value="timed">At timeline time</option><option value="manual"
+							>Manual stop</option
+						>
+					</select>
+				</label>
+				<label
+					>Playback
+					<select
+						value={stop.mode}
+						onchange={(event) => {
+							if (stop)
+								onstop(stop, {
+									...stop,
+									mode: event.currentTarget.value === 'wait' ? 'wait' : 'continue'
+								});
+						}}
+					>
+						<option value="wait">Wait for Next</option><option value="continue">Continue</option>
+					</select>
+				</label>
+			</div>
+			{#if stop.time !== null}
+				{@render number(
+					'Time (s)',
+					stop.time,
+					(value) => stop && onstop(stop, { ...stop, time: value }),
+					0,
+					doc.duration
+				)}
+				<label class="check"
+					><input
+						type="checkbox"
+						checked={moveLinked}
+						onchange={(event) => onmoveLinked(event.currentTarget.checked)}
+					/> Move linked story and audio cues with marker</label
+				>
+				<p class="hint">
+					The reader pauses here only when Wait for Next is selected. Linked cues can move as one
+					edit.
+				</p>
+			{:else}
+				<p class="hint">
+					Manual stops have no marker on the main ruler. Their linked cues use their own clock.
+				</p>
+				{#if manualStops.length > 1}
+					{@render number(
+						'Manual stop order',
+						manualStops.findIndex(({ id }) => id === stop?.id) + 1,
+						(value) => onmanualorder(Math.round(value) - 1),
+						1,
+						manualStops.length,
+						1
+					)}
+				{/if}
+				<button onclick={onmanual}>Open stop clock</button>
+			{/if}
+		{:else if pending}
+			{#key pending}
+				<p class="hint">
+					Place at {timecode(pending.at)} on the {manualId ? 'stop local' : 'main'} clock.
+				</p>
+				{#if pending.track.kind === 'audio'}
+					{@render audioFields()}
+					<button class="primary" onclick={addAudio}>Place audio clip</button>
+				{:else if pending.track.kind === 'story'}
+					<label>Story title <input maxlength="200" bind:value={title} /></label>
+					<button
+						class="primary"
+						onclick={() => {
+							if (!title.trim()) {
+								onerror('Enter a title for this story cue.');
+								return;
+							}
+							oncue({
+								...startRange(),
+								id: crypto.randomUUID(),
+								stopId: manualId ?? undefined,
+								title: title.trim(),
+								text: ''
+							});
+							title = '';
+						}}>Place story cue</button
+					>
+				{:else if pending.track.kind === 'animation'}
+					{#if animationChoices.length}
+						<label
+							>Embedded clip
+							<select bind:value={clipName}>
+								<option value="">Use the first clip</option>
+								{#each animationChoices as choice (choice.name)}<option value={choice.name}
+										>{choice.name}</option
+									>{/each}
+							</select>
+						</label>
+					{:else}
+						<label>Embedded clip name <input bind:value={clipName} maxlength="300" /></label>
+					{/if}
+					<button class="primary" onclick={addAnimation}>Place animation</button>
+					<p class="hint">
+						Only embedded animation in the selected model can play. Other models are unaffected.
+					</p>
+				{/if}
+			{/key}
+		{:else if item}
+			<div class="two">
+				{@render number(
+					item.end === undefined ? 'Time (s)' : 'Start (s)',
+					item.start,
+					rangeStart,
+					0,
+					item.end === undefined ? limit : rounded(limit - (item.end - item.start))
+				)}
+				{#if item.end !== undefined}
+					{@render number(
+						'End (s)',
+						item.end,
+						(value) => item && onretime(item.start, value),
+						item.start + 0.001,
+						limit
+					)}
+				{/if}
+			</div>
+			{#if animation && item.end !== undefined}
+				{@const update = (value: SequenceAnimation) =>
+					item?.end !== undefined && onanimation(item.start, item.end, value)}
+				<label
+					>Embedded clip
+					{#if animationChoices.length}
+						<select
+							value={animation.clip}
+							onchange={(event) => update({ ...animation!, clip: event.currentTarget.value })}
+						>
+							{#if !animationChoices.some(({ name }) => name === animation?.clip)}<option
+									value={animation.clip}>{animation.clip}</option
+								>{/if}
+							{#each animationChoices as choice (choice.name)}<option value={choice.name}
+									>{choice.name}</option
+								>{/each}
+						</select>
+					{:else}
+						<input
+							value={animation.clip}
+							maxlength="300"
+							onchange={(event) =>
+								update({ ...animation!, clip: event.currentTarget.value.trim() })}
+						/>
+					{/if}
+				</label>
+				<div class="two">
+					{@render number(
+						'Speed',
+						animation.speed,
+						(speed) => update({ ...animation!, speed }),
+						0.01,
+						100
+					)}
+					{@render number(
+						'Source offset (s)',
+						animation.offset,
+						(offset) => update({ ...animation!, offset }),
+						0,
+						MAX_SEQUENCE_SECONDS
+					)}
+				</div>
+				<label class="check"
+					><input
+						type="checkbox"
+						checked={animation.loop}
+						onchange={(event) => update({ ...animation!, loop: event.currentTarget.checked })}
+					/> Loop inside range</label
+				>
+			{:else if cue}
+				{#if !manualId}
+					<label
+						>Link to marker
+						<select
+							value={cue.stopId ?? ''}
+							onchange={(event) =>
+								cue && oncue({ ...cue, stopId: event.currentTarget.value || undefined })}
+						>
+							<option value="">None</option>
+							{#each doc.stops.filter(({ time }) => time !== null) as marker (marker.id)}
+								<option value={marker.id}>{marker.label} · {timecode(marker.time!)}</option>
+							{/each}
+						</select>
+					</label>
+				{/if}
+				{#if 'title' in cue}
+					{@const story = cue}
+					<label
+						>Story title <input
+							value={story.title}
+							maxlength="200"
+							onchange={(event) => oncue({ ...story, title: event.currentTarget.value.trim() })}
+						/></label
+					>
+					{#key story.id}
+						<StudioContentField
+							text={story.text}
+							html={story.html}
+							label="Story body"
+							onchange={({ text, html }) => {
+								if (text !== story.text || html !== (story.html ?? ''))
+									oncue({ ...story, text, html: html || undefined });
+							}}
+						/>
+					{/key}
+				{:else}
+					{@const audio = cue}
+					<label
+						>Public audio URL <input
+							type="url"
+							value={audio.url}
+							maxlength="2048"
+							onchange={(event) => oncue({ ...audio, url: event.currentTarget.value.trim() })}
+						/></label
+					>
+					<label
+						>Transcript <textarea
+							value={audio.transcript}
+							rows="3"
+							maxlength="20000"
+							onchange={(event) => oncue({ ...audio, transcript: event.currentTarget.value })}
+						></textarea></label
+					>
+					<label
+						>Credit <input
+							value={audio.credit}
+							maxlength="4000"
+							onchange={(event) => oncue({ ...audio, credit: event.currentTarget.value })}
+						/></label
+					>
+					<div class="two">
+						{@render number('Volume', audio.volume, (volume) => oncue({ ...audio, volume }), 0, 1)}
+						<label
+							>Mode
+							<select
+								value={audio.mode ?? 'narration'}
+								onchange={(event) =>
+									oncue({
+										...audio,
+										mode: event.currentTarget.value === 'spatial' ? 'spatial' : 'narration',
+										position: audio.position ?? [0, 0, 0]
+									})}
+							>
+								<option value="narration">Narration</option><option value="spatial">Spatial</option>
+							</select>
+						</label>
+					</div>
+					{#if audio.mode === 'spatial'}
+						{@render vector('Audio position (m)', audio.position ?? [0, 0, 0], (position) =>
+							oncue({ ...audio, position })
+						)}
+						{@render number(
+							'Reference distance (m)',
+							audio.radius ?? 1,
+							(radius) => oncue({ ...audio, radius }),
+							0.0001,
+							1e7
+						)}
+					{/if}
+					<label class="check"
+						><input
+							type="checkbox"
+							checked={audio.loop}
+							onchange={(event) => oncue({ ...audio, loop: event.currentTarget.checked })}
+						/> Loop inside range</label
+					>
+				{/if}
+			{:else if key}
+				{@const value = key.value}
+				{#if typeof value === 'boolean'}
+					<label class="check"
+						><input
+							type="checkbox"
+							checked={value}
+							onchange={(event) => setValue(event.currentTarget.checked)}
+						/>
+						{label} on</label
+					>
+				{:else if typeof value === 'number'}
+					{@const bounds =
+						field && field in numberBounds
+							? numberBounds[field as keyof typeof numberBounds]
+							: undefined}
+					{@render number(label, value, setValue, bounds?.[0], bounds?.[1])}
+					{@render easer(key.easing ?? 'linear')}
+				{:else if Array.isArray(value)}
+					{@render vector(
+						field === 'position' ? 'Position (m)' : field === 'rotation' ? 'Rotation (°)' : 'Scale',
+						value,
+						setValue,
+						field === 'scale' ? 0.000001 : field === 'rotation' ? -36000 : -1e9,
+						field === 'scale' ? 10_000 : field === 'rotation' ? 36000 : 1e9
+					)}
+					{@render easer(key.easing ?? 'linear')}
+				{:else if value && typeof value === 'object' && 'target' in value}
+					{@render vector('Camera position (m)', value.position, (position) =>
+						setValue({ ...value, position })
+					)}
+					{@render vector('Look at (m)', value.target, (target) => setValue({ ...value, target }))}
+					{@render number(
+						'Field of view (°)',
+						value.fov ?? 45,
+						(fov) => setValue({ ...value, fov }),
+						1,
+						150
+					)}
+					{@render easer(key.easing ?? 'linear')}
+				{:else if typeof value === 'string'}
+					<label
+						>Colour <input
+							type="color"
+							{value}
+							onchange={(event) => setValue(event.currentTarget.value)}
+						/></label
+					>
+					{@render easer(key.easing ?? 'linear')}
+				{:else if field === 'location'}
+					{#if value && 'latitude' in value}
+						<div class="two">
+							{@render number(
+								'Latitude',
+								value.latitude,
+								(latitude) => setValue({ ...value, latitude }),
+								-90,
+								90
+							)}
+							{@render number(
+								'Longitude',
+								value.longitude,
+								(longitude) => setValue({ ...value, longitude }),
+								-180,
+								180
+							)}
+						</div>
+						<button onclick={() => setValue(null)}>Clear location at key</button>
+					{:else}
+						<button onclick={() => setValue({ latitude: 0, longitude: 0 })}
+							>Set location at key</button
+						>
+					{/if}
+				{:else if field === 'sun'}
+					{#if value && 'minutesUTC' in value}
+						<label class="check"
+							><input
+								type="checkbox"
+								checked={value.enabled}
+								onchange={(event) => setValue({ ...value, enabled: event.currentTarget.checked })}
+							/> Simulated sun on</label
+						>
+						<label
+							>Simulated date <input
+								type="date"
+								value={value.date}
+								onchange={(event) => setValue({ ...value, date: event.currentTarget.value })}
+							/></label
+						>
+						{@render number(
+							'UTC minute of day',
+							value.minutesUTC,
+							(minutesUTC) => setValue({ ...value, minutesUTC: Math.round(minutesUTC) }),
+							0,
+							1439,
+							1
+						)}
+						<button onclick={() => setValue(null)}>Use key light at key</button>
+					{:else}
+						<button
+							onclick={() =>
+								setValue({
+									enabled: true,
+									date: new Date().toISOString().slice(0, 10),
+									minutesUTC: 720
+								})}>Use simulated sun at key</button
+						>
+					{/if}
+				{:else if field === 'soundtrack'}
+					{#if value && 'url' in value}
+						<label
+							>Audio URL <input
+								type="url"
+								value={value.url}
+								onchange={(event) => setValue({ ...value, url: event.currentTarget.value.trim() })}
+							/></label
+						>
+						<label
+							>Transcript <textarea
+								rows="3"
+								value={value.transcript}
+								onchange={(event) => setValue({ ...value, transcript: event.currentTarget.value })}
+							></textarea></label
+						>
+						<label
+							>Credit <input
+								value={value.credit}
+								onchange={(event) => setValue({ ...value, credit: event.currentTarget.value })}
+							/></label
+						>
+						{@render number(
+							'Volume',
+							value.volume,
+							(volume) => setValue({ ...value, volume }),
+							0,
+							1
+						)}
+						<label class="check"
+							><input
+								type="checkbox"
+								checked={value.loop}
+								onchange={(event) => setValue({ ...value, loop: event.currentTarget.checked })}
+							/> Loop soundtrack</label
+						>
+						<button onclick={() => setValue(null)}>Mute soundtrack at key</button>
+					{:else}
+						{@render audioFields()}
+						<button
+							onclick={() => {
+								const value = source();
+								if (value) setValue(value);
+							}}>Set soundtrack at key</button
+						>
+					{/if}
+				{/if}
+			{/if}
+		{:else if !(manualId && kind === 'stops')}
+			<p class="hint">
+				{#if kind === 'stops'}Add a marker to pause or continue through the sequence.
+				{:else if kind === 'camera'}Frame the scene, then capture the viewport camera at the
+					playhead.
+				{:else if kind === 'animation'}Place an embedded animation from this model on the ruler.
+				{:else if kind === 'audio' || kind === 'story'}Place a ranged cue at the playhead, then trim
+					its start and end.
+				{:else if kind === 'model'}This track changes the selected model during playback. Its scene
+					setup remains the baseline.
+				{:else}This track overrides the scene environment during playback. Global settings remain
+					the baseline.{/if}
+			</p>
+		{/if}
+
+		<div class="actions">
+			{#if pending}
+				<button onclick={oncancel}>Cancel placement</button>
+			{:else if !(manualId && kind === 'stops')}
+				<button class="primary" onclick={onadd}
+					>{kind === 'camera'
+						? 'Capture camera'
+						: kind === 'stops'
+							? 'Add marker'
+							: ['animation', 'audio', 'story'].includes(kind)
+								? 'Add clip'
+								: 'Add keyframe'}</button
+				>
+			{/if}
+			{#if item}
+				<button onclick={() => item && onseek(item.start)}>Go to</button>
+			{/if}
+			{#if item || stop}
+				<button class="danger" onclick={onremove}>Remove</button>
+			{/if}
+		</div>
+		{#if selectedModel && doc.instances.length > 1}
+			<div class="actions">
+				<button disabled={modelIndex <= 0} onclick={() => onreorder(-1)}>Move model up</button>
+				<button disabled={modelIndex >= doc.instances.length - 1} onclick={() => onreorder(1)}
+					>Move model down</button
+				>
+			</div>
+		{/if}
+	</div>
+</aside>
+
+<style>
+	aside {
+		display: grid;
+		grid-template-rows: auto minmax(0, 1fr);
+		min-inline-size: 0;
+		min-block-size: 0;
+		background: #1f1f1f;
+		border-inline-start: 1px solid #404040;
+	}
+	header {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 4px 8px;
+		padding: 8px 12px;
+		background: #272727;
+		border-block-end: 1px solid #404040;
+	}
+	h3 {
+		color: #f0f0f0;
+		font-size: 0.875rem;
+		font-weight: 650;
+	}
+	header span {
+		color: var(--accent);
+		overflow-wrap: anywhere;
+	}
+	.body {
+		display: grid;
+		align-content: start;
+		gap: 8px;
+		padding: 8px 12px;
+		overflow: auto;
+	}
+	.two,
+	.three {
+		display: grid;
+		gap: 8px;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.three {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	label {
+		display: grid;
+		gap: 4px;
+		min-inline-size: 0;
+		color: #d3d3d3;
+	}
+	.check {
+		display: flex;
+		align-items: start;
+		gap: 8px;
+	}
+	.check input {
+		inline-size: 16px;
+		block-size: 16px;
+		flex: none;
+		accent-color: var(--accent);
+	}
+	fieldset {
+		min-inline-size: 0;
+		border: 0;
+		padding: 0;
+	}
+	legend {
+		margin-block-end: 4px;
+		font-weight: 650;
+	}
+	input:not([type='checkbox']),
+	textarea,
+	select,
+	button {
+		min-inline-size: 0;
+		min-block-size: 30px;
+		border: 1px solid #525252;
+		border-radius: 4px;
+		background: #181818;
+		color: #f0f0f0;
+		padding: 4px 8px;
+	}
+	label :is(input:not([type='checkbox']), textarea, select) {
+		inline-size: 100%;
+	}
+	input[type='number'] {
+		font-variant-numeric: tabular-nums;
+	}
+	textarea {
+		resize: vertical;
+	}
+	button {
+		background: #272727;
+		text-align: center;
+		cursor: pointer;
+	}
+	button:hover:not(:disabled) {
+		background: #3a3a3a;
+	}
+	button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	.primary {
+		border-color: #537862;
+		background: #304d3c;
+	}
+	.danger {
+		color: #ffb8b8;
+	}
+	:where(button, input, select, textarea):focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+	.hint {
+		color: #c3c3c3;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+	.curve {
+		display: block;
+		inline-size: 100%;
+		block-size: 80px;
+		margin-block: 4px;
+		background: #181818;
+	}
+	.axis,
+	.plot,
+	.handles {
+		fill: none;
+		stroke-width: 1;
+	}
+	.axis {
+		stroke: #626262;
+	}
+	.plot {
+		stroke: var(--accent);
+		stroke-width: 2;
+	}
+	.handles {
+		stroke: #dbb977;
+		stroke-dasharray: 3 2;
+	}
+	circle {
+		fill: #dbb977;
+	}
+	@media (max-width: 850px) {
+		aside {
+			border-inline-start: 0;
+			border-block-start: 1px solid #404040;
+		}
+	}
+	@media (pointer: coarse) {
+		input:not([type='checkbox']),
+		textarea,
+		select,
+		button {
+			min-block-size: 40px;
+		}
+	}
+</style>

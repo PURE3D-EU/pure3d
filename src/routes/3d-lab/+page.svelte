@@ -55,6 +55,7 @@
 			A space to explore our 3D viewers. Compare PURE3D mesh assets in Voyager, Kompakkt and
 			PlayCanvas, or open a Gaussian splat reference.
 		</p>
+		<a href={resolve('/3d-lab/authoring')} class="btn btn-outline">Open scene and tour Studio</a>
 	</header>
 
 	<div role="tablist" aria-label="3D viewers" class="tabs-box tabs w-fit max-w-full bg-base-200">

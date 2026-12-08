@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 224" role="img" aria-labelledby="title description">
+  <title id="title">From the whole strip to a fold</title>
+  <desc id="description">An abstract diagram of a folded strip and a detail of one fold. Not to scale.</desc>
+  <rect width="640" height="224" fill="#242b24"/>
+  <g fill="#e7e2ca" font-family="system-ui, sans-serif" font-size="16">
+    <text x="32" y="46">01 / THE WHOLE STRIP</text>
+    <text x="32" y="169">02 / ONE FOLD</text>
+  </g>
+  <path d="M37 69 L121 61 L202 70 L285 61 L368 70 L448 61 L531 70 L603 62 V108 L531 116 L448 107 L368 116 L285 107 L202 116 L121 107 L37 115 Z" fill="#cfad78" stroke="#f4d7a4" stroke-width="2"/>
+  <path d="M121 61 V107 M202 70 V116 M285 61 V107 M368 70 V116 M448 61 V107 M531 70 V116" stroke="#7b654b" stroke-width="2"/>
+  <path d="M112 54 H215 V125 H112 Z M163 125 L242 181" fill="none" stroke="#a9d8b8" stroke-width="2" stroke-dasharray="6 4"/>
+  <path d="M242 181 L354 155 L463 181 L574 155 V187 L463 208 L354 184 L242 211 Z" fill="#cfad78" stroke="#f4d7a4" stroke-width="2"/>
+  <path d="M354 155 V184 M463 181 V208" stroke="#7b654b" stroke-width="2"/>
+</svg>

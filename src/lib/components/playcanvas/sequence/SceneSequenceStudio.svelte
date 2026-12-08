@@ -1,0 +1,1807 @@
+<script lang="ts">
+	import { onMount, tick, untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { innerHeight } from 'svelte/reactivity/window';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import Cube from '~icons/ph/cube';
+	import Sun from '~icons/ph/sun';
+	import Plus from '~icons/ph/plus';
+	import ArrowBendUpLeft from '~icons/ph/arrow-bend-up-left';
+	import ArrowBendUpRight from '~icons/ph/arrow-bend-up-right';
+	import Cursor from '~icons/ph/cursor';
+	import ArrowsOutCardinal from '~icons/ph/arrows-out-cardinal';
+	import ArrowsClockwise from '~icons/ph/arrows-clockwise';
+	import ArrowsOut from '~icons/ph/arrows-out';
+	import Hand from '~icons/ph/hand';
+	import SceneStage from './SceneStage.svelte';
+	import SceneSetupInspector from './SceneSetupInspector.svelte';
+	import SceneEnvironmentInspector from './SceneEnvironmentInspector.svelte';
+	import TimelineEditor from './TimelineEditor.svelte';
+	import TourStepEditor from './TourStepEditor.svelte';
+	import TourLibraryEditor from './library/TourLibraryEditor.svelte';
+	import TourLibraryReader from './library/TourLibraryReader.svelte';
+	import { annotationMarkers } from './library/tour-library';
+	import { TourMediaRegistry } from './library/tour-media';
+	import InspectionInspector from './inspection/InspectionInspector.svelte';
+	import { evaluateInspection, type StepInspection } from './inspection/inspection';
+	import { codexTutorial } from './codex-tour';
+	import { partnerShowcase } from './partner-showcase';
+	import {
+		duplicateTourStep,
+		orderedTourSteps,
+		pruneTourReferences,
+		reorderTourStep,
+		updateTourStep
+	} from './tour-steps';
+	import StudioSplitter from './StudioSplitter.svelte';
+	import { StudioPane } from './studio-pane.svelte';
+	import { activeSequenceStop, evaluateSequence } from './sequence-evaluate';
+	import {
+		MAX_SEQUENCE_BYTES,
+		createSequence,
+		createSequenceInstance,
+		sequenceFromTour,
+		validateSequence,
+		type SequenceDocument,
+		type SequenceInstance,
+		type SequenceStop,
+		type SequenceTransform
+	} from './sequence-model';
+	import type {
+		StageAsset,
+		StageAssetInfo,
+		StageMeasurement,
+		StageProjectedMarker,
+		StageSurfaceHit,
+		StageTool
+	} from './stage-types';
+	import {
+		inspectStudioFile,
+		LOCAL_FILE_ACCEPT,
+		LOCAL_FILE_TOTAL
+	} from '../authoring/studio-assets';
+	import {
+		catalogue,
+		catalogueAsset,
+		currentStudioDraft,
+		exportStudioArchive,
+		parseStudioArchive,
+		saveStudioDraft,
+		sourceOrientation,
+		studioArchive,
+		type StudioArchive
+	} from './studio-document';
+	import { studioAudio } from './studio-audio';
+	import type { Tour } from '../authoring/tour-model';
+	import './studio-interface.css';
+
+	let {
+		active = true,
+		legacyOpen = false,
+		draftDirty = $bindable(false),
+		legacyCopy,
+		onlegacy
+	}: {
+		active?: boolean;
+		legacyOpen?: boolean;
+		draftDirty?: boolean;
+		legacyCopy?: { tour: Tour; sourceMedia: StudioArchive['sourceMedia']; file?: File };
+		onlegacy: () => void;
+	} = $props();
+
+	type Mode = 'setup' | 'timeline' | 'reader';
+	let mode = $state<Mode>('reader');
+	let stepPanel = $state(false);
+	const compact = new MediaQuery('(max-width: 48rem)');
+	const outlineWidth = new StudioPane('outline-width');
+	const outlineHeight = new StudioPane('outline-height');
+	const stageHeight = new StudioPane('stage-height');
+	const sideWidths = {
+		setup: new StudioPane('properties-width'),
+		timeline: new StudioPane('preview-width'),
+		reader: new StudioPane('reader-width')
+	};
+	const sideHeights = {
+		setup: new StudioPane('properties-height'),
+		timeline: new StudioPane('preview-height'),
+		reader: new StudioPane('reader-height')
+	};
+	const timelinePanes = {
+		height: new StudioPane('timeline-height'),
+		inspectorWidth: new StudioPane('timeline-inspector-width'),
+		inspectorHeight: new StudioPane('timeline-inspector-height'),
+		labelWidth: new StudioPane('timeline-label-width')
+	};
+	let workspaceWidth = $state(1200);
+	const outlinePane = $derived(compact.current ? outlineHeight : outlineWidth);
+	const sidePane = $derived(compact.current ? sideHeights[mode] : sideWidths[mode]);
+	const outlineMin = $derived(compact.current ? 144 : 160);
+	const sideMin = $derived(compact.current ? 160 : 224);
+	const stackMax = $derived(
+		Math.min(620, Math.max(360, Math.floor((innerHeight.current ?? 800) * 0.85)))
+	);
+	const outlineMax = $derived(
+		compact.current ? stackMax : Math.min(480, Math.floor(workspaceWidth * 0.3))
+	);
+	const sideMax = $derived(
+		compact.current
+			? stackMax
+			: Math.min(640, Math.floor(workspaceWidth * (mode === 'reader' ? 0.55 : 0.36)))
+	);
+	const outlineSize = $derived(
+		outlinePane.size(outlineMin, outlineMax, compact.current || workspaceWidth < 992 ? 208 : 240)
+	);
+	const sideSize = $derived(
+		sidePane.size(
+			sideMin,
+			sideMax,
+			compact.current || workspaceWidth < 992 ? 256 : mode === 'reader' ? 368 : 320
+		)
+	);
+	const stageSize = $derived(
+		stageHeight.size(288, stackMax, Math.max(384, (innerHeight.current ?? 800) * 0.65))
+	);
+	const sideLabel = $derived(
+		mode === 'setup' ? 'Scene properties' : mode === 'timeline' ? 'Tour controls' : 'Tour reader'
+	);
+	let archive = $state.raw<StudioArchive>(studioArchive(validateSequence(partnerShowcase())));
+	const doc = $derived(archive.sequence);
+	let baseline = $state('');
+	const dirty = $derived(!!baseline && JSON.stringify(archive) !== baseline);
+	$effect(() => {
+		draftDirty = dirty;
+	});
+	let stored: string | null;
+	let corrupt = false;
+	let ready = $state(false);
+	let saving = $state(false);
+	let error = $state('');
+	let status = $state('Partner showcase · local only');
+	let leaving = false;
+	let past = $state.raw<StudioArchive[]>([]);
+	let future = $state.raw<StudioArchive[]>([]);
+	let stage = $state.raw<ReturnType<typeof SceneStage>>();
+	let stageRevision = $state(0);
+	let selectedId = $state<string | null>('codex');
+	const instance = $derived(doc.instances.find((entry) => entry.id === selectedId));
+	let tool = $state<StageTool>('select');
+	let measurement = $state.raw<StageMeasurement | null>(null);
+	let infos = $state.raw<Record<string, StageAssetInfo | null>>({});
+	const clips = $derived(
+		Object.fromEntries(Object.entries(infos).map(([id, info]) => [id, info?.clips ?? []]))
+	);
+	let picker: HTMLDialogElement;
+	let confirmation: HTMLDialogElement;
+	let filePane: HTMLDetailsElement;
+	let question = $state('');
+	let confirmed: (() => void) | null = null;
+	let localBusy = $state(false);
+	let localPicker: HTMLInputElement;
+	let expectedFile: string | undefined;
+	let lifetime: AbortController;
+	let localFiles = $state.raw<Record<string, StageAsset & { size: number }>>({});
+	let remoteFiles = $state.raw<Record<string, StageAsset>>({});
+	let resolving = new Set<string>();
+	let resolveErrors = $state.raw<Record<string, string>>({});
+	const assets = $derived(
+		Object.fromEntries(
+			doc.instances.map(({ id, asset }) => [
+				id,
+				asset.kind === 'local' ? localFiles[asset.id] : remoteFiles[asset.id]
+			])
+		)
+	);
+	const missingFiles = $derived(
+		doc.instances.filter(
+			({ asset }, i, list) =>
+				asset.kind === 'local' &&
+				!localFiles[asset.id] &&
+				list.findIndex((entry) => entry.asset.id === asset.id) === i
+		)
+	);
+
+	let time = $state(0);
+	let playing = $state(false);
+	let manualStopId = $state<string | null>(null);
+	let manualTime = $state(0);
+	let waitId = $state<string | null>(null);
+	const readerStops = $derived(orderedTourSteps(doc));
+	const readStop = $derived(activeSequenceStop(doc, time, manualStopId ?? undefined));
+	let editStopId = $state<string | null>(null);
+	const editStop = $derived(doc.stops.find(({ id }) => id === editStopId) ?? readStop);
+	const registry = new TourMediaRegistry();
+	let libraryEditor: ReturnType<typeof TourLibraryEditor> | undefined = $state();
+	let guide: HTMLDialogElement;
+	let surfacePick = $state.raw<{ id: string; instanceId?: string } | null>(null);
+	let tapeStart = $state.raw<StageSurfaceHit>();
+	let pickingTape = $state(false);
+	const inspectionOpen = $derived(mode === 'timeline' && stepPanel && !playing);
+	const libraryOpen = $derived(inspectionOpen);
+	let editAnchors = $state(false);
+	let readingRevision = $state(0);
+	const presentation = $derived(mode !== 'setup');
+	const anchorTools = $derived(inspectionOpen && (editAnchors || !!surfacePick));
+	const setupDoc = $derived<SequenceDocument>({
+		...doc,
+		instances: doc.instances.map((item) => ({ ...item, tracks: {} })),
+		cameraKeys: [],
+		environmentTracks: {},
+		audio: [],
+		story: [],
+		stops: [],
+		inspection: undefined
+	});
+	const frame = $derived(
+		mode === 'setup'
+			? evaluateSequence(setupDoc, 0)
+			: evaluateSequence(doc, time, { manualStopId: manualStopId ?? undefined, manualTime })
+	);
+	const markers = $derived(
+		anchorTools
+			? annotationMarkers(doc.library)
+			: presentation
+				? annotationMarkers(doc.library, frame.activeStopId)
+				: []
+	);
+	let audioEnabled = $state(false);
+	let audioError = $state('');
+	let captions = $state(true);
+	let audio: ReturnType<typeof studioAudio> | undefined;
+	let seenCopy: typeof legacyCopy;
+	const tools = [
+		{ id: 'select', label: 'Select', icon: Cursor },
+		{ id: 'move', label: 'Move', icon: ArrowsOutCardinal },
+		{ id: 'rotate', label: 'Rotate', icon: ArrowsClockwise },
+		{ id: 'scale', label: 'Scale', icon: ArrowsOut },
+		{ id: 'navigate', label: 'Orbit', icon: Hand }
+	] as const;
+	const clock = (seconds: number) => `${seconds.toFixed(2)} s`;
+	const instanceLimit = 32;
+
+	onMount(() => {
+		lifetime = new AbortController();
+		audio = studioAudio((message) => {
+			if (!audioError) audioError = message;
+		});
+		baseline = JSON.stringify(archive);
+		try {
+			stored = currentStudioDraft();
+			if (stored) {
+				const saved = parseStudioArchive(stored);
+				useArchive(saved, true);
+				mode = 'setup';
+				status = 'Saved local scene reopened.';
+			}
+		} catch (reason) {
+			corrupt = !!stored;
+			fail(reason, 'The saved scene could not reopen. Nothing was overwritten.');
+		}
+		ready = true;
+		const protect = (event: BeforeUnloadEvent) => {
+			if (!dirty) return;
+			event.preventDefault();
+			event.returnValue = '';
+		};
+		window.addEventListener('beforeunload', protect);
+		const pauseWhenHidden = () => {
+			if (document.hidden) playing = false;
+		};
+		document.addEventListener('visibilitychange', pauseWhenHidden);
+		return () => {
+			lifetime.abort();
+			audio?.dispose();
+			registry.dispose();
+			for (const source of Object.values(localFiles)) URL.revokeObjectURL(source.url);
+			window.removeEventListener('beforeunload', protect);
+			document.removeEventListener('visibilitychange', pauseWhenHidden);
+		};
+	});
+
+	beforeNavigate((navigation) => {
+		if (!active || !(dirty || legacyOpen) || leaving || navigation.willUnload) return;
+		const destination = navigation.to?.url;
+		if (!destination) return;
+		navigation.cancel();
+		ask(
+			'Leave Studio?',
+			'Save or export before leaving to keep unsaved changes in either workspace.',
+			() => {
+				leaving = true;
+				void goto(destination.href).catch((reason) => {
+					leaving = false;
+					fail(reason);
+				});
+			}
+		);
+	});
+
+	$effect(() => {
+		if (!active || !ready || !legacyCopy || seenCopy === legacyCopy) return;
+		seenCopy = legacyCopy;
+		const copy = legacyCopy;
+		untrack(() => {
+			const apply = async () => {
+				try {
+					const sequence = sequenceFromTour(copy.tour);
+					const item = sequence.instances[0];
+					item.label = catalogueAsset(copy.tour.assetId)?.name ?? copy.file?.name ?? item.label;
+					if (copy.file) {
+						const candidate = await registerFile(copy.file, copy.tour.assetId);
+						item.asset = { kind: 'local', id: candidate.id };
+					}
+					if (lifetime.signal.aborted) return;
+					const imported = parseStudioArchive(
+						JSON.stringify(studioArchive(sequence, copy.sourceMedia))
+					);
+					useArchive(imported);
+					mode = 'timeline';
+					seekManual(sequence.stops[0]?.id ?? null);
+					status =
+						'Tour copied. Original stops are manual; ruler lengths are editing ranges, not source timings.';
+				} catch (reason) {
+					fail(reason, 'The original tour remains open and unchanged.');
+				}
+			};
+			if (dirty || stored)
+				ask(
+					'Open the original tour as a copy?',
+					'This replaces the open scene, not its saved draft or the original tour. Save or export any edits you want to keep.',
+					() => void apply()
+				);
+			else void apply();
+		});
+	});
+
+	$effect(() => {
+		if (!ready || !active) return;
+		const ids = new Set(
+			doc.instances.filter(({ asset }) => asset.kind === 'catalogue').map(({ asset }) => asset.id)
+		);
+		untrack(() => {
+			for (const id of ids) void resolveAsset(id);
+		});
+	});
+	$effect(() => {
+		if (!active) {
+			playing = false;
+			audioEnabled = false;
+			untrack(cancelSurfacePick);
+		}
+	});
+	$effect(() => {
+		const scope = [editStop?.id, selectedId, inspectionOpen, stageRevision, tool];
+		void scope;
+		untrack(cancelSurfacePick);
+	});
+	$effect(() => {
+		if (!ready) return;
+		const audioFrame = frame;
+		const enabled = active && mode !== 'setup' && audioEnabled;
+		const running = playing;
+		untrack(() => audio?.sync(audioFrame, enabled, running));
+	});
+	$effect(() => {
+		if (!active || !playing || mode === 'setup') return;
+		let handle: number;
+		const origin = performance.now();
+		const manualOrigin = untrack(() => manualTime);
+		const timelineOrigin = untrack(() => time);
+		const advance = (now: number) => {
+			const elapsed = Math.max(0, (now - origin) / 1000);
+			if (manualStopId) {
+				const end = manualEnd(manualStopId);
+				manualTime = Math.min(manualOrigin + elapsed, Math.max(0, end - 0.0001));
+				if (manualTime >= end - 0.0001) playing = false;
+			} else {
+				const next = Math.min(doc.duration, timelineOrigin + elapsed);
+				const wait = readerStops.find(
+					(stop) =>
+						stop.mode === 'wait' && stop.time !== null && stop.time > time && stop.time <= next
+				);
+				time = wait?.time ?? next;
+				if (wait || time >= doc.duration) {
+					waitId = wait?.id ?? null;
+					playing = false;
+				}
+			}
+			if (playing) handle = requestAnimationFrame(advance);
+		};
+		handle = requestAnimationFrame(advance);
+		return () => cancelAnimationFrame(handle);
+	});
+
+	function fail(reason: unknown, lead = '') {
+		error = [lead, reason instanceof Error ? reason.message : String(reason)]
+			.filter(Boolean)
+			.join(' ');
+	}
+	function ask(title: string, text: string, action: () => void) {
+		question = `${title}\n${text}`;
+		confirmed = action;
+		confirmation.returnValue = '';
+		confirmation.showModal();
+		confirmation.querySelector<HTMLButtonElement>('[value=cancel]')?.focus();
+	}
+	function useArchive(next: StudioArchive, saved = false) {
+		cancelSurfacePick();
+		archive = next;
+		if (saved) baseline = JSON.stringify(next);
+		past = [];
+		future = [];
+		selectedId = next.sequence.instances[0]?.id ?? null;
+		measurement = null;
+		editStopId = null;
+		waitId = null;
+		seek(0);
+		tool = 'select';
+		infos = {};
+		stageRevision++;
+	}
+	function change(next: SequenceDocument) {
+		try {
+			if (
+				doc.stops.some(({ id }) => !next.stops.some((stop) => stop.id === id)) ||
+				doc.instances.some(({ id }) => !next.instances.some((item) => item.id === id))
+			)
+				next = pruneTourReferences(next);
+			const checked = validateSequence(next);
+			if (JSON.stringify(checked) === JSON.stringify(doc)) return true;
+			past = [...past.slice(-39), archive];
+			future = [];
+			archive = studioArchive(checked, archive.sourceMedia);
+			if (!archive.sequence.instances.find(({ id }) => id === selectedId)) selectedId = null;
+			if (!archive.sequence.stops.find(({ id }) => id === manualStopId)) manualStopId = null;
+			if (!archive.sequence.stops.find(({ id }) => id === waitId)) waitId = null;
+			if (time > doc.duration) seek(doc.duration);
+			error = '';
+			return true;
+		} catch (reason) {
+			fail(reason);
+			return false;
+		}
+	}
+	function undo(redo = false) {
+		const stack = redo ? future : past;
+		const next = stack.at(-1);
+		if (!next) return;
+		if (redo) {
+			future = stack.slice(0, -1);
+			past = [...past, archive];
+		} else {
+			past = stack.slice(0, -1);
+			future = [...future, archive];
+		}
+		archive = next;
+		if (!archive.sequence.instances.some(({ id }) => id === selectedId)) selectedId = null;
+		if (!archive.sequence.stops.some(({ id }) => id === manualStopId)) manualStopId = null;
+		if (!archive.sequence.stops.some(({ id }) => id === waitId)) waitId = null;
+		playing = false;
+		measurement = null;
+		time = Math.min(time, next.sequence.duration);
+	}
+	function select(id: string | null) {
+		if (selectedId === id) return;
+		selectedId = id;
+		measurement = null;
+		if (tool === 'calibrate') tool = 'select';
+	}
+	function updateInstance(id: string, patch: Partial<SequenceInstance>) {
+		measurement = null;
+		if (tool === 'calibrate') tool = 'select';
+		change({
+			...doc,
+			instances: doc.instances.map((item) => (item.id === id ? { ...item, ...patch } : item))
+		});
+	}
+	function transform(id: string, patch: Partial<SequenceTransform>) {
+		if (mode !== 'setup') return;
+		const item = doc.instances.find((entry) => entry.id === id);
+		if (item) updateInstance(id, { baseline: { ...item.baseline, ...patch } });
+	}
+	function ground() {
+		if (!instance) return;
+		const bounds = infos[instance.id];
+		if (!bounds) return;
+		const [x, y, z] = instance.baseline.position;
+		transform(instance.id, { position: [x, y - bounds.minimumY, z] });
+		status = 'Instance placed on Y = 0.';
+	}
+	function remove() {
+		if (!instance) return;
+		const id = instance.id;
+		const removeIt = () => {
+			change({ ...doc, instances: doc.instances.filter((item) => item.id !== id) });
+			measurement = null;
+			if (tool === 'calibrate') tool = 'select';
+		};
+		if (
+			Object.values(instance.tracks).some((track) => track?.length) ||
+			doc.stops.some((stop) => stop.objects && Object.hasOwn(stop.objects, id)) ||
+			Object.values(doc.inspection?.byStop ?? {}).some(
+				(step) => step.objects && Object.hasOwn(step.objects, id)
+			) ||
+			doc.library?.annotations.some(({ anchor }) => anchor.instanceId === id)
+		)
+			ask(
+				'Remove this instance?',
+				'Any timeline keys, step overrides and annotations on this model will be removed. Shared articles and media stay in the library. You can undo this action.',
+				removeIt
+			);
+		else removeIt();
+	}
+	function measure() {
+		measurement = null;
+		tool = tool === 'calibrate' ? 'select' : 'calibrate';
+		if (tool === 'calibrate') status = 'Pick two points on the selected instance.';
+	}
+	async function resolveAsset(id: string, retry = false) {
+		if (remoteFiles[id] || resolving.has(id) || (resolveErrors[id] && !retry)) return;
+		const entry = catalogueAsset(id);
+		if (!entry) return;
+		resolving.add(id);
+		if (retry) {
+			const { [id]: _, ...rest } = resolveErrors;
+			resolveErrors = rest;
+		}
+		try {
+			const source = await entry.resolve();
+			if (!lifetime.signal.aborted)
+				remoteFiles = {
+					...remoteFiles,
+					[id]: {
+						kind: entry.kind,
+						name: entry.name,
+						...source,
+						initialRotation: sourceOrientation(id)
+					}
+				};
+		} catch (reason) {
+			if (!lifetime.signal.aborted)
+				resolveErrors = {
+					...resolveErrors,
+					[id]: reason instanceof Error ? reason.message : 'Asset resolution failed.'
+				};
+		} finally {
+			resolving.delete(id);
+		}
+	}
+	function addAsset(asset: SequenceInstance['asset'], label: string) {
+		if (doc.instances.length >= instanceLimit) {
+			error = 'A scene can contain up to 32 instances.';
+			return;
+		}
+		const item = createSequenceInstance(crypto.randomUUID(), asset, label.trim() || 'Local model');
+		if (doc.instances.length) {
+			const previous = doc.instances.at(-1)!;
+			const width = infos[previous.id]?.dimensionsMetres[0] ?? 2;
+			item.baseline.position = [previous.baseline.position[0] + width * 1.15, 0, 0];
+		}
+		change({ ...doc, instances: [...doc.instances, item] });
+		select(item.id);
+		picker.close();
+		status = 'Model instance added. Frame it after its geometry loads.';
+	}
+	async function registerFile(file: File, expected?: string) {
+		const metadata = await inspectStudioFile(file, lifetime.signal);
+		if (expected && metadata.id !== expected)
+			throw new Error(
+				'That file does not match the saved asset’s fingerprint. Choose the exact original file.'
+			);
+		if (!localFiles[metadata.id]) {
+			if (
+				Object.values(localFiles).reduce((sum, asset) => sum + asset.size, 0) + metadata.size >
+				LOCAL_FILE_TOTAL
+			)
+				throw new Error(
+					'Local assets exceed the 250 MiB session budget. Reload the workspace to release unused files.'
+				);
+			localFiles = {
+				...localFiles,
+				[metadata.id]: {
+					url: URL.createObjectURL(file),
+					filename: file.name,
+					size: metadata.size,
+					name: metadata.name,
+					kind: metadata.kind
+				}
+			};
+		}
+		return metadata;
+	}
+	async function chooseLocal(input: HTMLInputElement) {
+		const file = input.files?.[0];
+		const expected = expectedFile;
+		input.value = '';
+		if (!file) return;
+		localBusy = true;
+		error = '';
+		try {
+			const local = await registerFile(file, expected);
+			if (lifetime.signal.aborted) return;
+			if (expected) status = 'Original local asset reconnected.';
+			else addAsset({ kind: 'local', id: local.id }, local.name);
+		} catch (reason) {
+			if (!lifetime.signal.aborted) fail(reason);
+		} finally {
+			localBusy = false;
+		}
+	}
+	function openLocal(expected?: string) {
+		expectedFile = expected;
+		localPicker.click();
+	}
+	async function save(replace = false) {
+		if (saving) return;
+		if (corrupt && !replace) {
+			ask(
+				'Replace the unreadable draft?',
+				'Studio could not reopen the saved data. Replacing it cannot be undone. Export the open scene first if needed.',
+				() => void save(true)
+			);
+			return;
+		}
+		saving = true;
+		error = '';
+		try {
+			stored = await saveStudioDraft(archive, stored);
+			baseline = stored;
+			corrupt = false;
+			status = 'Draft saved in this browser. Nothing was published.';
+		} catch (reason) {
+			fail(reason);
+		} finally {
+			saving = false;
+		}
+	}
+	function reopen() {
+		try {
+			const raw = currentStudioDraft();
+			if (!raw) throw new Error('There is no saved Studio draft on this device yet.');
+			const reopened = parseStudioArchive(raw);
+			const apply = () => {
+				stored = raw;
+				corrupt = false;
+				useArchive(reopened, true);
+				mode = 'setup';
+				status = 'Saved scene reopened. Reselect any local files to view them.';
+				error = '';
+			};
+			if (dirty)
+				ask('Reopen the saved draft?', 'Edits made since your last save will be discarded.', apply);
+			else apply();
+		} catch (reason) {
+			fail(reason);
+		}
+	}
+	async function importArchive(input: HTMLInputElement) {
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		try {
+			if (file.size > MAX_SEQUENCE_BYTES) throw new Error('Choose a JSON file smaller than 2 MB.');
+			const next = parseStudioArchive(await file.text());
+			if (lifetime.signal.aborted) return;
+			ask(
+				'Open this JSON copy?',
+				'This replaces the open scene. Your saved draft stays unchanged until you save.',
+				() => {
+					useArchive(next);
+					mode = 'setup';
+					status = 'JSON opened. Reselect local files by identity; no media files were imported.';
+					error = '';
+				}
+			);
+		} catch (reason) {
+			fail(reason);
+		}
+	}
+	function openNew(sample: 'blank' | 'tutorial' | 'showcase') {
+		const apply = () => {
+			const next = sample === 'showcase'
+				? validateSequence(partnerShowcase())
+				: sample === 'tutorial' ? validateSequence(codexTutorial()) : createSequence();
+			if (sample === 'blank') next.environment.background = '#202329';
+			useArchive(studioArchive(next));
+			mode = sample === 'showcase' ? 'reader' : sample === 'tutorial' ? 'timeline' : 'setup';
+			stepPanel = sample === 'tutorial';
+			if (sample === 'tutorial' && next.stops[0]) selectStep(next.stops[0]);
+			status = sample === 'showcase'
+				? 'Partner showcase · local only'
+				: sample === 'tutorial'
+					? 'The worked tutorial is open for editing. Choose Read tour to follow it.'
+					: 'Add a model to begin scene setup.';
+			error = '';
+		};
+		if (dirty || stored)
+			ask(
+				sample === 'showcase' ? 'Open the partner showcase?' :
+					sample === 'tutorial' ? 'Open the worked tutorial?' : 'Start a new scene?',
+				'This replaces the open scene. Your saved draft remains untouched until you save.',
+				apply
+			);
+		else apply();
+	}
+	function seek(seconds: number) {
+		playing = false;
+		waitId = null;
+		manualStopId = null;
+		manualTime = 0;
+		time = Math.max(0, Math.min(doc.duration, seconds));
+		restoreAfterSeek();
+	}
+	function restoreAfterSeek() {
+		readingRevision++;
+		void tick().then(() => stage?.restoreCamera());
+	}
+	function manualEnd(id: string) {
+		return Math.max(
+			0,
+			...[...doc.audio, ...doc.story].filter((cue) => cue.stopId === id).map((cue) => cue.end)
+		);
+	}
+	function seekManual(id: string | null, seconds = 0) {
+		playing = false;
+		waitId = null;
+		manualStopId = id;
+		const end = id ? manualEnd(id) : 0;
+		manualTime = Math.min(Math.max(0, seconds), Math.max(0, end - 0.0001));
+		restoreAfterSeek();
+	}
+	function openStop(stop: SequenceStop) {
+		if (stop.time === null) seekManual(stop.id);
+		else {
+			seek(stop.time);
+			if (stop.mode === 'wait') waitId = stop.id;
+		}
+	}
+	function navigateReader(direction: -1 | 1) {
+		if (direction === 1 && waitId) {
+			waitId = null;
+			if (time < doc.duration) startPlayback();
+			else {
+				const firstManual = readerStops.find((stop) => stop.time === null);
+				if (firstManual) openStop(firstManual);
+			}
+			return;
+		}
+		const index = readStop ? readerStops.indexOf(readStop) : -1;
+		const target = readerStops[index + direction];
+		if (target) openStop(target);
+	}
+	function startPlayback() {
+		if (audioEnabled) audio?.unlock();
+		playing = true;
+		audio?.sync(frame, audioEnabled, true);
+	}
+	function togglePlay() {
+		if (playing) {
+			playing = false;
+			return;
+		}
+		if (waitId) {
+			navigateReader(1);
+			return;
+		}
+		if (manualStopId) {
+			if (manualTime >= manualEnd(manualStopId) - 0.0001) manualTime = 0;
+		} else if (time >= doc.duration) seek(0);
+		startPlayback();
+	}
+	function resetPanelSizes() {
+		for (const pane of [
+			outlineWidth,
+			outlineHeight,
+			stageHeight,
+			...Object.values(sideWidths),
+			...Object.values(sideHeights),
+			...Object.values(timelinePanes)
+		]) {
+			pane.reset();
+		}
+		filePane.open = false;
+		filePane.querySelector('summary')?.focus();
+		status = 'Panel sizes reset.';
+	}
+
+	function switchMode(next: Mode) {
+		if (mode === next) return;
+		playing = false;
+		audioEnabled = false;
+		measurement = null;
+		editAnchors = false;
+		if (tool === 'calibrate') tool = 'select';
+		mode = next;
+		if (next === 'reader') {
+			// Switching presentation hosts should keep the selected stop and exact playhead.
+			if (!readStop && time === 0 && readerStops[0]) openStop(readerStops[0]);
+			else {
+				if (readStop?.mode === 'wait' && readStop.time === time) waitId = readStop.id;
+				void tick().then(() => stage?.restoreCamera());
+			}
+		}
+	}
+	function selectStep(stop: SequenceStop) {
+		editStopId = stop.id;
+		openStop(stop);
+	}
+	function showSteps(edit: boolean) {
+		stepPanel = edit;
+		switchMode('timeline');
+		if (edit) {
+			editStopId = readStop?.id ?? null;
+			if (!readStop && time === 0 && readerStops[0]) selectStep(readerStops[0]);
+		}
+	}
+	function edit(action: () => SequenceDocument, selectId?: string) {
+		try {
+			if (!change(action())) return false;
+			if (selectId) {
+				const stop = doc.stops.find(({ id }) => id === selectId);
+				if (stop) selectStep(stop);
+			}
+			return true;
+		} catch (reason) {
+			fail(reason);
+			return false;
+		}
+	}
+	function captureStep(step?: SequenceStop) {
+		const camera = stage?.captureCamera();
+		if (!camera) return;
+		const snapshot = {
+			camera,
+			environment: frame.environment,
+			objects: Object.fromEntries(
+				frame.instances.map(
+					({ id, position, rotation, scale, opacity, visible }) =>
+						[id, { position, rotation, scale, opacity, visible }] as const
+				)
+			)
+		};
+		if (step) {
+			const inspection = evaluateInspection(doc.inspection, step.id);
+			edit(
+				() => ({
+					...updateTourStep(doc, step, { ...step, ...snapshot }),
+					inspection: inspection?.camera
+						? {
+								byStop: {
+									...doc.inspection?.byStop,
+									[step.id]: { ...inspection, camera: undefined }
+								}
+							}
+						: doc.inspection
+				}),
+				step.id
+			);
+		} else {
+			const id = crypto.randomUUID();
+			edit(
+				() => ({
+					...doc,
+					stops: [
+						...doc.stops,
+						{
+							id,
+							label: `Step ${doc.stops.length + 1}`,
+							time: null,
+							mode: 'wait',
+							...snapshot
+						}
+					]
+				}),
+				id
+			);
+		}
+	}
+	function deleteStep(step: SequenceStop) {
+		ask(
+			'Delete this step?',
+			'Its linked timeline cues and step settings will be removed. Shared articles and media are kept. You can undo this action.',
+			() => {
+				const next =
+					readerStops[readerStops.indexOf(step) + 1] ?? readerStops[readerStops.indexOf(step) - 1];
+				edit(
+					() => ({
+						...doc,
+						stops: doc.stops.filter(({ id }) => id !== step.id),
+						story: doc.story.filter(({ stopId }) => stopId !== step.id),
+						audio: doc.audio.filter(({ stopId }) => stopId !== step.id)
+					}),
+					next?.id
+				);
+			}
+		);
+	}
+	function cancelSurfacePick() {
+		surfacePick = null;
+		tapeStart = undefined;
+		pickingTape = false;
+		libraryEditor?.cancelPick();
+	}
+	function setInspection(stopId: string, inspection: StepInspection) {
+		if (doc.stops.some(({ id }) => id === stopId))
+			change({
+				...doc,
+				inspection: { byStop: { ...doc.inspection?.byStop, [stopId]: inspection } }
+			});
+	}
+	function pickTape(instanceId: string | null) {
+		cancelSurfacePick();
+		if (!instanceId || !inspectionOpen) return;
+		pickingTape = true;
+		surfacePick = { id: crypto.randomUUID(), instanceId };
+	}
+	function receiveSurfaceHit(hit: StageSurfaceHit) {
+		if (!surfacePick) return;
+		if (!pickingTape) {
+			if (libraryOpen) libraryEditor?.acceptPick(hit);
+			return;
+		}
+		const stopId = editStop?.id;
+		if (!inspectionOpen || !stopId || hit.instanceId !== surfacePick.instanceId) return;
+		if (!tapeStart) {
+			tapeStart = hit;
+			return;
+		}
+		if (Math.hypot(...hit.point.map((value, i) => value - tapeStart!.point[i])) < 1e-8) return;
+		const step = evaluateInspection(doc.inspection, stopId);
+		const object = step?.objects?.[hit.instanceId];
+		setInspection(stopId, {
+			...step,
+			objects: {
+				...step?.objects,
+				[hit.instanceId]: { ...object, tape: [tapeStart.point, hit.point] }
+			}
+		});
+		cancelSurfacePick();
+	}
+	function captureCamera(seconds?: number) {
+		const camera = stage?.captureCamera();
+		if (!camera) return;
+		if (seconds === undefined) {
+			change({ ...doc, camera });
+			status = 'Starting camera saved to the scene baseline.';
+			return;
+		}
+		const keys = [
+			...doc.cameraKeys.filter((key) => key.time !== seconds),
+			{ time: seconds, value: camera, easing: 'ease-in-out' as const }
+		];
+		change({ ...doc, cameraKeys: keys.sort((a, b) => a.time - b.time) });
+		status = `Camera key recorded at ${clock(seconds)}.`;
+	}
+	function reportAsset(id: string, info: StageAssetInfo | null) {
+		if (JSON.stringify(infos[id]) !== JSON.stringify(info)) infos = { ...infos, [id]: info };
+	}
+	function toggleAudio() {
+		audioEnabled = !audioEnabled;
+		audioError = '';
+		if (audioEnabled) audio?.unlock();
+		audio?.sync(frame, audioEnabled, playing);
+	}
+	const canReadMedia = $derived(
+		!!(
+			doc.audio.length ||
+			doc.environment.soundtrack ||
+			doc.environmentTracks.soundtrack?.some((key) => key.value) ||
+			doc.stops.some((stop) => stop.environment?.soundtrack)
+		)
+	);
+</script>
+
+<div
+	id="scene-sequence-studio"
+	hidden={!active}
+	class:with-timeline={mode === 'timeline' && !stepPanel}
+>
+	<header class="studio-top">
+		<div class="studio-brand">
+			<a href={resolve('/3d-lab')} class="studio-button" aria-label="Back to 3D Lab">←</a>
+			<div>
+				<h1>PURE3D <span>Studio</span></h1>
+				<p class="overline">Scene authoring / local</p>
+			</div>
+		</div>
+		<nav aria-label="Studio workspaces" class="studio-switch">
+			<button
+				class="studio-button"
+				aria-pressed={mode === 'setup'}
+				onclick={() => switchMode('setup')}>Scene setup</button
+			>
+			<button
+				class="studio-button"
+				aria-pressed={mode === 'timeline' && stepPanel}
+				onclick={() => showSteps(true)}>Tour steps</button
+			>
+			<button
+				class="studio-button"
+				aria-pressed={mode === 'timeline' && !stepPanel}
+				onclick={() => showSteps(false)}>Tour timeline</button
+			>
+			<button
+				class="studio-button"
+				aria-pressed={mode === 'reader'}
+				onclick={() => switchMode('reader')}>Read tour</button
+			>
+		</nav>
+		<div class="studio-actions studio-top-actions">
+			<span class="draft-marker" class:changed={dirty}
+				>{dirty ? 'Unsaved changes' : 'Local draft'}</span
+			>
+			<button class="studio-button" onclick={() => guide.showModal()}>Tutorial</button>
+			<details class="studio-file" bind:this={filePane}>
+				<summary class="studio-button">File <span aria-hidden="true">⌄</span></summary>
+				<div class="studio-menu">
+					<button type="button" class="studio-button" onclick={resetPanelSizes}
+						>Reset panel sizes</button
+					>
+					<button
+						class="studio-button"
+						onclick={() => {
+							filePane.open = false;
+							openNew('blank');
+						}}>New scene</button
+					>
+					<button
+						class="studio-button"
+						onclick={() => {
+							filePane.open = false;
+							openNew('showcase');
+						}}>Open partner showcase</button
+					>
+					<button
+						class="studio-button"
+						onclick={() => {
+							filePane.open = false;
+							openNew('tutorial');
+						}}>Open worked tutorial</button
+					>
+					<button
+						class="studio-button"
+						onclick={() => {
+							filePane.open = false;
+							reopen();
+						}}>Reopen saved draft</button
+					>
+					<button
+						class="studio-button"
+						onclick={() => {
+							filePane.open = false;
+							try {
+								exportStudioArchive(archive);
+								status = 'JSON exported. Source assets are not included.';
+							} catch (reason) {
+								fail(reason);
+							}
+						}}>Export scene JSON</button
+					>
+					<label class="studio-button studio-import"
+						>Import scene JSON<input
+							type="file"
+							accept=".json,application/json"
+							class="sr-only"
+							onchange={(event) => {
+								filePane.open = false;
+								void importArchive(event.currentTarget);
+							}}
+						/></label
+					>
+					<button
+						class="studio-button"
+						onclick={() => {
+							filePane.open = false;
+							onlegacy();
+						}}>Original editor, World and Voyager</button
+					>
+				</div>
+			</details>
+			<button
+				type="button"
+				class="studio-button btn-primary"
+				disabled={saving || !ready}
+				onclick={() => void save()}>{saving ? 'Saving…' : 'Save draft'}</button
+			>
+		</div>
+	</header>
+
+	{#if error}<div class="studio-banner" role="alert">
+			<p>{error}</p>
+			<button class="studio-button" onclick={() => (error = '')}>Dismiss</button>
+		</div>{/if}
+
+	<div
+		class="studio-workspace"
+		class:reader={mode === 'reader'}
+		bind:clientWidth={workspaceWidth}
+		style:--outline-size={`${outlineSize}px`}
+		style:--side-size={`${sideSize}px`}
+		style:--stage-size={`${stageSize}px`}
+	>
+		{#if mode !== 'reader' && !compact.current}{@render outlineDock()}{/if}
+		{#snippet outlineDock()}
+			<aside id="studio-scene-outline" class="studio-outline" aria-label="Scene outline">
+				<div class="studio-panel">
+					<header>
+						<span class="overline">Scene / 01</span>
+						<h2>{doc.title}</h2>
+					</header>
+					<label class="studio-field"
+						><span>Scene title</span><input
+							value={doc.title}
+							maxlength="200"
+							onchange={(event) => {
+								const title = event.currentTarget.value.trim();
+								if (title) change({ ...doc, title });
+								else event.currentTarget.value = doc.title;
+							}}
+						/></label
+					>
+					<div class="outline-label">
+						<span class="overline">Outline</span><span
+							>{doc.instances.length} / {instanceLimit}</span
+						>
+					</div>
+					<ul class="outline-list" role="list">
+						<li>
+							<button
+								class="studio-button root-row"
+								aria-pressed={selectedId === null}
+								onclick={() => select(null)}
+								><Sun aria-hidden="true" /> Environment <small>Scene</small></button
+							>
+						</li>
+						{#each doc.instances as object, index (object.id)}
+							<li>
+								<button
+									class="studio-button root-row"
+									aria-pressed={selectedId === object.id}
+									onclick={() => select(object.id)}
+									><Cube aria-hidden="true" /> <span>{object.label}</span><small
+										>{String(index + 1).padStart(2, '0')}</small
+									></button
+								>
+							</li>
+						{/each}
+					</ul>
+					<button
+						class="studio-button wide"
+						onclick={() => picker.showModal()}
+						disabled={doc.instances.length >= instanceLimit}
+						><Plus aria-hidden="true" /> Add model</button
+					>
+					{#if missingFiles.length}
+						<section class="studio-group">
+							<h3>Reconnect local files</h3>
+							<p class="studio-hint">Only the exact original file can restore each model.</p>
+							{#each missingFiles as missing (missing.asset.id)}
+								<button
+									class="studio-button"
+									title={missing.asset.id}
+									disabled={localBusy}
+									onclick={() => openLocal(missing.asset.id)}>Reselect {missing.label}</button
+								>
+							{/each}
+						</section>
+					{/if}
+					{#each doc.instances.filter(({ asset }) => resolveErrors[asset.id]) as item (item.id)}
+						<p class="studio-error">{item.label}: {resolveErrors[item.asset.id]}</p>
+						<button class="studio-button" onclick={() => void resolveAsset(item.asset.id, true)}
+							>Retry {item.label}</button
+						>
+					{/each}
+					{#if archive.sourceMedia.length}
+						<button
+							class="studio-button"
+							onclick={() =>
+								document.querySelector<HTMLDialogElement>('#original-edition-media')?.showModal()}
+							>Original media ({archive.sourceMedia.length})</button
+						>
+					{/if}
+				</div>
+			</aside>
+			<StudioSplitter
+				class="outline-split"
+				label="Resize scene outline"
+				controls="studio-scene-outline"
+				axis={compact.current ? 'y' : 'x'}
+				value={outlineSize}
+				min={outlineMin}
+				max={Math.max(outlineMin, outlineMax)}
+				onresize={outlinePane.resize}
+			/>
+		{/snippet}
+
+		<section id="studio-scene-viewport" class="studio-viewport" aria-label="3D stage">
+			<header class="stage-head">
+				<div>
+					<span class="overline">{presentation ? 'Tour stage · 16:9' : 'Object stage'}</span>
+					<p>
+						{mode === 'setup'
+							? 'Scene baseline'
+							: anchorTools
+								? 'Anchor editing'
+								: 'Reader composition'}
+					</p>
+				</div>
+				<div class="studio-actions">
+					{#if inspectionOpen}
+						<button
+							type="button"
+							class="studio-button"
+							aria-pressed={editAnchors}
+							disabled={!!surfacePick}
+							onclick={() => (editAnchors = !editAnchors)}>Edit anchors</button
+						>
+					{/if}
+					{#if presentation}
+						<button
+							type="button"
+							class="studio-button"
+							onclick={() => stage?.restoreCamera()}>Restore tour view</button
+						>
+					{/if}
+					<button
+						class="studio-button"
+						onclick={() => stage?.frameScene()}
+						disabled={!Object.values(infos).some(Boolean)}>Frame all</button
+					>
+					{#if mode === 'setup'}
+						<button
+							class="studio-button"
+							onclick={() => stage?.frameSelection()}
+							disabled={!instance || !infos[instance.id]}>Frame selected</button
+						>
+					{/if}
+				</div>
+			</header>
+			<div class="stage-space">
+				{#if active}
+					{#key stageRevision}
+						{#snippet readingOverlay(
+							storyPins: readonly StageProjectedMarker[],
+							annotationPins: readonly StageProjectedMarker[]
+						)}
+							{#key frame.activeStopId}
+								<TourLibraryReader
+									library={doc.library}
+									{frame}
+									{storyPins}
+									{annotationPins}
+									{registry}
+									{playing}
+									reset={readingRevision}
+									manualTime={manualStopId ? manualTime : undefined}
+									oninspect={() => (playing = false)}
+								/>
+							{/key}
+						{/snippet}
+						<SceneStage
+							bind:this={stage}
+							{assets}
+							{frame}
+							{presentation}
+							overlay={presentation && !anchorTools ? readingOverlay : undefined}
+							selectedId={!presentation || anchorTools ? selectedId : null}
+							tool={mode === 'setup' ? tool : 'navigate'}
+							readonly={presentation && !anchorTools}
+							{surfacePick}
+							{tapeStart}
+							{markers}
+							onsurfacepick={receiveSurfaceHit}
+							onsurfacecancel={cancelSurfacePick}
+							onmarkerselect={(id) => {
+								if (anchorTools) {
+									libraryEditor?.openAnnotation(id);
+									document
+										.getElementById('tour-library-editor')
+										?.scrollIntoView({ block: 'nearest' });
+								}
+							}}
+							onselect={(id) => {
+								if (mode === 'setup') select(id);
+							}}
+							ontransform={transform}
+							onasset={reportAsset}
+							oncamera={(camera) => audio?.pose(camera)}
+							onmeasure={(result) => {
+								if (mode !== 'setup' || result.id !== selectedId) return;
+								measurement = result;
+								tool = 'select';
+								status = 'Two points picked. Enter their known distance and confirm calibration.';
+							}}
+						/>
+					{/key}
+				{/if}
+				{#if pickingTape}<p class="measure-prompt">
+						{tapeStart
+							? 'Pick the second point on the same model.'
+							: 'Pick the first point on the model.'}
+						<button type="button" class="studio-button" onclick={cancelSurfacePick}>Cancel</button>
+					</p>{/if}
+				{#if !doc.instances.length}
+					<div class="stage-empty">
+						<Cube aria-hidden="true" />
+						<h2>Add your first model</h2>
+						<p>Choose an existing asset or open a self-contained file from this device.</p>
+						{#if mode !== 'reader'}<button
+								class="studio-button btn-primary"
+								onclick={() => picker.showModal()}>Add model</button
+							>{/if}
+					</div>
+				{:else if !Object.values(assets).some(Boolean) && !missingFiles.length}
+					<div class="stage-empty">
+						<p>
+							{Object.keys(resolveErrors).length
+								? 'No model could be resolved.'
+								: 'Resolving scene assets…'}
+						</p>
+					</div>
+				{/if}
+				{#if mode === 'setup' && doc.instances.length}
+					<div class="stage-tools" role="group" aria-label="Stage tools">
+						{#each tools as item (item.id)}
+							<button
+								class="studio-button"
+								title={item.label}
+								aria-label={item.label}
+								aria-pressed={tool === item.id}
+								disabled={['move', 'rotate', 'scale'].includes(item.id) && !instance}
+								onclick={() => {
+									tool = item.id;
+									measurement = null;
+								}}><item.icon aria-hidden="true" /><span>{item.label}</span></button
+							>
+						{/each}
+					</div>
+					{#if tool === 'calibrate'}<p class="measure-prompt">
+							Pick two points on {instance?.label}. Orbit first if you need a clearer angle.
+						</p>{/if}
+				{/if}
+			</div>
+			<footer class="stage-foot">
+				{#if mode === 'setup'}
+					<p class="studio-hint">Stage in metres · Y up</p>
+					<button
+						class="studio-button"
+						onclick={() => captureCamera()}
+						disabled={!Object.values(infos).some(Boolean)}>Use as starting view</button
+					>
+				{:else}
+					<p class="studio-hint">
+						{manualStopId
+							? 'Manual stop · no authored duration'
+							: `${clock(time)} / ${clock(doc.duration)}`}
+					</p>
+					<p class="studio-hint">Orbit to explore · Restore for the authored view</p>
+					{#if mode === 'timeline' && canReadMedia}<button
+							class="studio-button"
+							aria-pressed={audioEnabled}
+							onclick={toggleAudio}>{audioEnabled ? 'Mute audio' : 'Enable audio'}</button
+						>{/if}
+				{/if}
+			</footer>
+		</section>
+
+		{#if compact.current}
+			<StudioSplitter
+				class="stage-split"
+				label="Resize 3D stage"
+				controls="studio-scene-viewport"
+				axis="y"
+				value={stageSize}
+				min={288}
+				max={stackMax}
+				onresize={stageHeight.resize}
+			/>
+			{#if mode !== 'reader'}{@render outlineDock()}{/if}
+		{:else}
+			{@render sideSplitter()}
+		{/if}
+		{#if mode === 'setup'}
+			<aside id="studio-scene-sidebar" class="studio-inspector" aria-label="Scene inspector">
+				{#if instance}
+					{#key instance.id}
+						<SceneSetupInspector
+							{instance}
+							info={infos[instance.id]}
+							{measurement}
+							measuring={tool === 'calibrate'}
+							credit={instance.asset.kind === 'catalogue'
+								? catalogueAsset(instance.asset.id)?.credit
+								: 'Local file. Not uploaded or included in exported JSON.'}
+							onupdate={(patch) => updateInstance(instance.id, patch)}
+							onground={ground}
+							onmeasure={measure}
+							oncalibrate={(metresPerUnit) => {
+								updateInstance(instance.id, { metresPerUnit, calibrated: true });
+								status = 'Calibration applied to this instance. Check the fit and save the draft.';
+							}}
+							onremove={remove}
+						/>
+					{/key}
+				{:else}
+					<SceneEnvironmentInspector
+						environment={doc.environment}
+						onupdate={(patch) => change({ ...doc, environment: { ...doc.environment, ...patch } })}
+					/>
+				{/if}
+			</aside>
+		{:else}
+			<aside
+				id="studio-scene-sidebar"
+				class="studio-inspector"
+				aria-label={mode === 'reader' ? 'Tour reading panel' : 'Tour controls'}
+			>
+				<div class="studio-panel">
+					<header>
+						<span class="overline"
+							>{mode === 'reader'
+								? 'Read / tour'
+								: stepPanel
+									? 'Author / tour'
+									: 'Timed preview'}</span
+						>
+						<h2>{doc.title}</h2>
+					</header>
+					{#if mode === 'reader'}
+						{#if readerStops.length}
+							<p class="overline" aria-live="polite">
+								{readStop
+									? `Step ${readerStops.indexOf(readStop) + 1} of ${readerStops.length}`
+									: `${readerStops.length} steps`}
+							</p>
+							{#if readStop}<h3>{readStop.label}</h3>{/if}
+						{/if}
+						<div class="studio-actions">
+							<button
+								class="studio-button"
+								disabled={!readStop || readerStops.indexOf(readStop) < 1}
+								onclick={() => navigateReader(-1)}>Previous</button
+							>
+							{#if !manualStopId || manualEnd(manualStopId) > 0}
+								<button class="studio-button" disabled={!!waitId} onclick={togglePlay}
+									>{playing ? 'Pause' : manualStopId ? 'Play this stop' : 'Play tour'}</button
+								>
+							{/if}
+							<button
+								class="studio-button btn-primary"
+								disabled={waitId
+									? time >= doc.duration && !readerStops.some((stop) => stop.time === null)
+									: !readerStops.length || readStop?.id === readerStops.at(-1)?.id}
+								onclick={() => navigateReader(1)}>Next</button
+							>
+						</div>
+						{#if waitId}<p class="studio-hint">Paused at this stop. Select Next to continue.</p>
+						{:else if manualStopId}<p class="studio-hint">
+								This stop has no authored duration. Read at your pace, then select Next.
+							</p>{/if}
+						{#if readerStops.length}
+							<details>
+								<summary>All tour steps</summary>
+								<ol class="outline-list" aria-label="Tour step list">
+									{#each readerStops as stop, i (stop.id)}
+										<li>
+											<button
+												type="button"
+												class="studio-button root-row"
+												aria-current={stop.id === readStop?.id ? 'step' : undefined}
+												aria-pressed={stop.id === readStop?.id}
+												onclick={() => openStop(stop)}
+											>
+												<small>{i + 1}</small><span>{stop.label}</span>
+											</button>
+										</li>
+									{/each}
+								</ol>
+							</details>
+						{/if}
+					{/if}
+					{#if mode === 'timeline' && !stepPanel}
+						<p class="studio-hint">Scrub the timeline to see the reader composition on the stage.</p>
+					{/if}
+					{#if mode === 'timeline' && stepPanel}
+						<TourStepEditor
+							{doc}
+							steps={readerStops}
+							step={editStop}
+							canCapture={!playing && Object.values(infos).some(Boolean)}
+							onselect={selectStep}
+							oncreate={() => captureStep()}
+							onrecapture={captureStep}
+							onrestore={() => stage?.restoreCamera()}
+							onupdate={(stop, next) =>
+								edit(
+									() => updateTourStep(doc, stop, next),
+									stop.time === next.time ? undefined : next.id
+								)}
+							onmove={(stop, direction) =>
+								edit(() => reorderTourStep(doc, stop, direction), stop.id)}
+							onduplicate={(stop) => {
+								const id = crypto.randomUUID();
+								edit(() => duplicateTourStep(doc, stop, id), id);
+							}}
+							ondelete={deleteStep}
+						>
+							{#snippet details(item)}
+								<InspectionInspector
+									stopId={item.id}
+									instances={doc.instances.map(({ id, label, asset }) => ({
+										id,
+										label,
+										kind:
+											assets[id]?.kind ??
+											(asset.kind === 'catalogue' ? catalogueAsset(asset.id)?.kind : undefined)
+									}))}
+									{selectedId}
+									inspection={evaluateInspection(doc.inspection, item.id)}
+									tapePicking={pickingTape}
+									onchange={(next) => setInspection(item.id, next)}
+									onpicktape={pickTape}
+									oncapturecamera={() => stage?.captureCamera() ?? null}
+									onrestorecamera={() => stage?.restoreCamera()}
+								/>
+							{/snippet}
+						</TourStepEditor>
+						{#if libraryOpen}
+							{#key stageRevision}
+								<TourLibraryEditor
+									bind:this={libraryEditor}
+									library={doc.library}
+									stopId={editStop?.id}
+									instances={doc.instances}
+									{registry}
+									onchange={(library) => change({ ...doc, library })}
+									onpick={(request) => {
+										if (request) {
+											if (request.instanceId && assets[request.instanceId]?.kind !== 'mesh') {
+												error =
+													'Surface annotations need a loaded mesh. Gaussian splats have no pickable mesh surface.';
+												void tick().then(() => libraryEditor?.cancelPick());
+												return;
+											}
+											pickingTape = false;
+											tapeStart = undefined;
+										}
+										if (!pickingTape) surfacePick = request;
+									}}
+								/>
+							{/key}
+						{/if}
+					{/if}
+					{#if canReadMedia}
+						<section class="studio-group">
+							<h3>Sound and captions</h3>
+							{#if mode === 'reader'}<button
+									class="studio-button"
+									aria-pressed={audioEnabled}
+									onclick={toggleAudio}>{audioEnabled ? 'Mute audio' : 'Enable audio'}</button
+								>{/if}
+							<label class="studio-check"
+								><input type="checkbox" bind:checked={captions} /> Show captions</label
+							>
+							<p class="studio-hint">
+								Enabling audio allows playback to connect to the recording hosts. Captions are
+								available without audio.
+							</p>
+							{#if audioError}<p class="studio-error" role="status">{audioError}</p>{/if}
+							{#if captions}
+								{#each frame.activeAudio as cue (cue.id)}
+									<figure class="captions">
+										<figcaption>
+											{cue.mode === 'spatial' ? 'Spatial audio' : 'Narration'}{cue.credit
+												? ` · ${cue.credit}`
+												: ''}
+										</figcaption>
+										<p>{cue.transcript}</p>
+									</figure>
+								{/each}
+								{#if frame.soundtrack}<figure class="captions">
+										<figcaption>
+											Soundtrack{frame.soundtrack.credit ? ` · ${frame.soundtrack.credit}` : ''}
+										</figcaption>
+										<p>{frame.soundtrack.transcript}</p>
+									</figure>{/if}
+							{/if}
+						</section>
+					{/if}
+				</div>
+			</aside>
+		{/if}
+		{#if compact.current}{@render sideSplitter()}{/if}
+	</div>
+
+	{#snippet sideSplitter()}
+		<StudioSplitter
+			class="side-split"
+			label={`Resize ${sideLabel.toLowerCase()}`}
+			controls="studio-scene-sidebar"
+			axis={compact.current ? 'y' : 'x'}
+			reverse={!compact.current}
+			value={sideSize}
+			min={sideMin}
+			max={Math.max(sideMin, sideMax)}
+			onresize={sidePane.resize}
+		/>
+	{/snippet}
+
+	{#if mode === 'timeline' && !stepPanel}
+		<div class="studio-timeline">
+			<TimelineEditor
+				layoutPanes={timelinePanes}
+				{doc}
+				{time}
+				{playing}
+				waiting={!!waitId}
+				selectedInstanceId={selectedId}
+				onchange={change}
+				onseek={(seconds) => {
+					editStopId = null;
+					seek(seconds);
+				}}
+				ontoggleplay={togglePlay}
+				oncapturecamera={captureCamera}
+				onselectinstance={select}
+				animationClips={clips}
+				{manualStopId}
+				{manualTime}
+				onmanualseek={(id, seconds) => {
+					editStopId = null;
+					seekManual(id, seconds);
+				}}
+			/>
+		</div>
+	{/if}
+
+	<footer class="studio-status">
+		<div class="studio-actions">
+			<button
+				class="studio-button"
+				aria-label="Undo scene change"
+				title="Undo"
+				disabled={!past.length}
+				onclick={() => undo()}><ArrowBendUpLeft aria-hidden="true" /> Undo</button
+			>
+			<button
+				class="studio-button"
+				aria-label="Redo scene change"
+				title="Redo"
+				disabled={!future.length}
+				onclick={() => undo(true)}><ArrowBendUpRight aria-hidden="true" /> Redo</button
+			>
+		</div>
+		<p role="status">{status}</p>
+		<button class="studio-button" onclick={onlegacy}>Original editor ↗</button>
+	</footer>
+
+	<input
+		type="file"
+		accept={LOCAL_FILE_ACCEPT}
+		hidden
+		bind:this={localPicker}
+		onchange={(event) => void chooseLocal(event.currentTarget)}
+	/>
+	<dialog bind:this={picker} aria-labelledby="add-studio-model">
+		<div class="modal-body">
+			<header>
+				<span class="overline">Source library</span>
+				<h2 id="add-studio-model">Add model</h2>
+			</header>
+			<p class="studio-hint">
+				Each choice adds another instance. The scene keeps asset references, not copies of published
+				models.
+			</p>
+			<div class="catalogue">
+				{#each catalogue as entry (entry.id)}
+					<button
+						class="studio-button"
+						onclick={() => addAsset({ kind: 'catalogue', id: entry.id }, entry.name)}
+					>
+						<Cube aria-hidden="true" /> <span>{entry.name}</span>
+						<small>{entry.kind === 'mesh' ? 'Mesh' : 'Splat'}</small>
+					</button>
+				{/each}
+			</div>
+			<div class="studio-actions">
+				<button class="studio-button btn-primary" disabled={localBusy} onclick={() => openLocal()}
+					>{localBusy ? 'Inspecting file…' : 'Open local GLB or PLY'}</button
+				>
+				<form method="dialog"><button class="studio-button" value="cancel">Close</button></form>
+			</div>
+			{#if error}<p class="studio-error" role="alert">{error}</p>{/if}
+			<p class="studio-hint">
+				Up to 100 MiB per file. Local files stay on this device and must be reselected after reload.
+			</p>
+		</div>
+	</dialog>
+	<dialog
+		bind:this={confirmation}
+		aria-labelledby="studio-confirm-title"
+		aria-describedby="studio-confirm-text"
+		onclose={() => {
+			const action = confirmation.returnValue === 'ok' ? confirmed : null;
+			confirmed = null;
+			confirmation.returnValue = '';
+			action?.();
+		}}
+	>
+		<div class="modal-body">
+			<h2 id="studio-confirm-title">{question.split('\n')[0]}</h2>
+			<p id="studio-confirm-text">{question.split('\n')[1]}</p>
+			<form method="dialog" class="studio-actions">
+				<button class="studio-button" value="cancel">Cancel</button>
+				<button class="studio-button btn-primary" value="ok">Continue</button>
+			</form>
+		</div>
+	</dialog>
+	<dialog bind:this={guide} aria-labelledby="studio-tutorial-title">
+		<div class="modal-body">
+			<h2 id="studio-tutorial-title">Reading the Codex Cospi</h2>
+			<p>
+				A seven step, editable adaptation of the Voyager Story exercise. Follow the published
+				manuscript from its overall shape to a fold, a side by side reading and three inspection
+				views.
+			</p>
+			<ol class="list-decimal space-y-2 pl-5">
+				<li>
+					Open the worked tutorial, then choose <strong>Read tour</strong>. Play the first sequence
+					and use Next at each pause; later steps advance manually.
+				</li>
+				<li>
+					Choose <strong>Tour steps</strong> to change the order, orbit and recapture a view, or create
+					a step from the stage.
+				</li>
+				<li>
+					Use the shared library to connect articles, attach your own accessible media and place
+					annotations. Use the inspection controls for material, slice and tape.
+				</li>
+				<li>
+					Save a local draft or export JSON from File. Neither action publishes or bundles models or
+					local media.
+				</li>
+			</ol>
+			<p class="studio-hint">
+				Adapted to the Codex Cospi by Alice Bordignon and Davide Domenici, University of Bologna.
+				The Northumberland Road tutorial packet is not included.
+			</p>
+			<form method="dialog" class="studio-actions">
+				<button class="studio-button" value="cancel">Close</button>
+				<button
+					class="studio-button btn-primary"
+					type="button"
+					onclick={() => {
+						guide.close();
+						openNew('tutorial');
+					}}>Open worked tutorial</button
+				>
+			</form>
+		</div>
+	</dialog>
+	{#if archive.sourceMedia.length}
+		<dialog id="original-edition-media" aria-labelledby="original-media-title">
+			<div class="modal-body">
+				<h2 id="original-media-title">Original edition media</h2>
+				<p class="studio-hint">
+					These original references remain associated with their articles and languages. They are
+					not new timeline audio cues or transcripts.
+				</p>
+				<ul class="source-media">
+					{#each archive.sourceMedia as media, i}
+						<li>
+							{media.language} ·
+							<a href={media.articleUrl} target="_blank" rel="noopener noreferrer"
+								>Source article ↗</a
+							>
+							·
+							<a href={media.url} target="_blank" rel="noopener noreferrer"
+								>Original {media.kind} {i + 1} ↗</a
+							>
+						</li>
+					{/each}
+				</ul>
+				<form method="dialog"><button class="studio-button" value="cancel">Close</button></form>
+			</div>
+		</dialog>
+	{/if}
+</div>
