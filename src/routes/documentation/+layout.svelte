@@ -7,7 +7,11 @@
 	let { data, children }: { data: LayoutData; children: Snippet } = $props();
 
 	let pages = $derived(data.pages);
-	let currentSlug = $derived($page.params.slug || '');
+	let currentSlug = $derived(
+		$page.route.id === '/documentation/authoring-drafts'
+			? 'authoring-drafts'
+			: $page.params.slug || ''
+	);
 </script>
 
 <div id="documentation-layout" class="container mx-auto max-w-7xl px-4 py-8">
@@ -28,6 +32,13 @@
 					class:border-base-300={!!currentSlug}
 				>
 					Get started
+				</a>
+				<a
+					href={resolve('/documentation/authoring-drafts')}
+					aria-current={currentSlug === 'authoring-drafts' ? 'page' : undefined}
+					class="rounded-full border border-base-300 px-4 py-2 text-sm font-semibold whitespace-nowrap hover:border-base-content"
+				>
+					Authoring drafts
 				</a>
 				{#each pages as p (p.id)}
 					<a
@@ -57,6 +68,17 @@
 							class:bg-base-200={!currentSlug}
 						>
 							<span class:font-bold={!currentSlug}>Get started</span>
+						</a>
+					</li>
+					<li class="border-b border-base-300">
+						<a
+							href={resolve('/documentation/authoring-drafts')}
+							aria-current={currentSlug === 'authoring-drafts' ? 'page' : undefined}
+							class="block border-l-2 border-transparent px-3 py-3 text-sm hover:bg-base-200/60"
+							class:border-l-vermillion={currentSlug === 'authoring-drafts'}
+							class:bg-base-200={currentSlug === 'authoring-drafts'}
+						>
+							Authoring drafts
 						</a>
 					</li>
 					{#each pages as p (p.id)}

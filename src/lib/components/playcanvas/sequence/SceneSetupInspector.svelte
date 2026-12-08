@@ -14,6 +14,7 @@
 		type SequencePoint
 	} from './sequence-model';
 	import type { StageAssetInfo, StageMeasurement } from './stage-types';
+	import { scaleScrubRate, scrubDraft, studioFields } from './studio-fields.svelte';
 
 	let {
 		instance,
@@ -32,7 +33,7 @@
 		measurement?: StageMeasurement | null;
 		measuring: boolean;
 		credit?: string;
-		onupdate: (patch: Partial<SequenceInstance>) => void;
+		onupdate: (patch: Partial<SequenceInstance>, input?: HTMLInputElement) => void;
 		onground: () => void;
 		onmeasure: () => void;
 		oncalibrate: (metres: number) => void;
@@ -51,29 +52,21 @@
 		factor !== null && Number.isFinite(factor) && factor >= 1e-6 && factor <= 10000
 	);
 	const groups = [
-		{ key: 'position', name: 'Position', unit: 'm', min: -1e9, max: 1e9 },
-		{ key: 'rotation', name: 'Rotation', unit: '°', min: -36000, max: 36000 },
-		{ key: 'scale', name: 'Scale', unit: '×', min: 0.000001, max: 10000 }
+		{ key: 'position', name: 'Position', unit: 'm', min: -1e9, max: 1e9, rate: 0.01 },
+		{ key: 'rotation', name: 'Rotation', unit: '°', min: -36000, max: 36000, rate: 0.25 },
+		{ key: 'scale', name: 'Scale', unit: '×', min: 0.000001, max: 10000, rate: scaleScrubRate }
 	] as const;
 	const compact = (value: number) => String(Number(value.toPrecision(4)));
-	function editNumber(event: FocusEvent, value: number) {
-		(event.currentTarget as HTMLInputElement).value = String(value);
-	}
-	function displayNumber(event: FocusEvent) {
-		const input = event.currentTarget as HTMLInputElement;
-		if (Number.isFinite(input.valueAsNumber)) input.value = compact(input.valueAsNumber);
-	}
-	function updateAxis(key: (typeof groups)[number]['key'], index: number, event: Event) {
-		const input = event.currentTarget as HTMLInputElement;
-		const value = input.valueAsNumber;
-		const group = groups.find((entry) => entry.key === key)!;
-		if (!Number.isFinite(value) || value < group.min || value > group.max) {
-			input.value = String(instance.baseline[key][index]);
-			return;
-		}
+	const fields = studioFields();
+	function updateAxis(
+		key: (typeof groups)[number]['key'],
+		index: number,
+		value: number,
+		input: HTMLInputElement
+	) {
 		const next = [...instance.baseline[key]] as SequencePoint;
 		next[index] = value;
-		onupdate({ baseline: { ...instance.baseline, [key]: next } });
+		onupdate({ baseline: { ...instance.baseline, [key]: next } }, input);
 	}
 </script>
 
@@ -133,17 +126,21 @@
 								min={group.min}
 								max={group.max}
 								step="any"
-								value={compact(instance.baseline[group.key][index])}
-								onfocus={(event) => editNumber(event, instance.baseline[group.key][index])}
-								onblur={displayNumber}
-								onchange={(event) => updateAxis(group.key, index, event)}
+								{@attach fields.number(
+									() => instance.baseline[group.key][index],
+									(value, input) => updateAxis(group.key, index, value, input),
+									{ compact, rate: group.rate, prefix: true }
+								)}
 							/>
 						</label>
 					{/each}
 				</div>
 			</fieldset>
 		{/each}
-		<p class="studio-hint">Timeline keys can override this starting pose.</p>
+		<p class="studio-hint">
+			Drag the axis or value sideways. Hold Shift for finer changes. Timeline keys can override
+			this starting pose.
+		</p>
 	</div>
 
 	<div class="property-section">
@@ -159,15 +156,12 @@
 						min="0"
 						max="100"
 						step="any"
-						value={compact(instance.baseline.opacity * 100)}
-						onfocus={(event) => editNumber(event, instance.baseline.opacity * 100)}
-						onblur={displayNumber}
-						onchange={(event) => {
-							const n = event.currentTarget.valueAsNumber;
-							if (Number.isFinite(n) && n >= 0 && n <= 100)
-								onupdate({ baseline: { ...instance.baseline, opacity: n / 100 } });
-							else event.currentTarget.value = String(instance.baseline.opacity * 100);
-						}}
+						{@attach fields.number(
+							() => instance.baseline.opacity * 100,
+							(value, input) =>
+								onupdate({ baseline: { ...instance.baseline, opacity: value / 100 } }, input),
+							{ compact, rate: 0.5, prefix: true }
+						)}
 					/>
 				</span>
 			</label>
@@ -255,7 +249,7 @@
 					</p>
 					<label class="studio-field"
 						><span>Known distance (m)</span>
-						<input type="number" min="0.00000001" step="any" bind:value={known} />
+						<input type="number" min="0.00000001" step="any" bind:value={known} {@attach scrubDraft(0.01)} />
 					</label>
 					<button
 						class="studio-button btn-primary"
@@ -430,7 +424,6 @@
 		font: 0.6875rem var(--studio-mono);
 	}
 	#scene-setup-inspector .number-field input {
-		appearance: textfield;
 		min-width: 0;
 		width: 100%;
 		padding: 0.125rem 0.25rem;
@@ -439,11 +432,6 @@
 		color: #eeeeee;
 		text-align: end;
 		font: 0.75rem var(--studio-mono);
-	}
-	.number-field input::-webkit-inner-spin-button,
-	.number-field input::-webkit-outer-spin-button {
-		appearance: none;
-		margin: 0;
 	}
 	#scene-setup-inspector .number-field input:focus-visible {
 		outline-offset: -2px;

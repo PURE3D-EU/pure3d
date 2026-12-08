@@ -2,6 +2,8 @@ import { validSolarDate, type SunSettings } from '../authoring/solar';
 import { publicUrl, type Tour } from '../authoring/tour-model';
 import { MAX_STUDIO_CONTENT_HTML_LENGTH, sanitizeStudioContent } from '../content/studio-content';
 import { readTourLibrary, type TourLibrary } from './library/tour-library';
+import { validateSequenceVisual, type SequenceVisual } from './svx-visual';
+import { readSvxTransition, type SvxTransition } from './svx-reading';
 import {
 	validateInspection,
 	type SequenceInspection,
@@ -14,8 +16,8 @@ export const MAX_SEQUENCE_BYTES = 2_000_000;
 
 export type SequencePoint = [number, number, number];
 export type SequenceCamera = { position: SequencePoint; target: SequencePoint; fov?: number };
-/** Resolve only through the application's catalogue or local upload registry, never as a URL. */
-export type SequenceAssetRef = { kind: 'catalogue' | 'local'; id: string };
+/** Resolve only through the active workspace's asset registry, never as a URL. */
+export type SequenceAssetRef = { kind: 'catalogue' | 'local' | 'edition'; id: string };
 export type SequenceEasing =
 	| 'linear'
 	| 'cut'
@@ -76,6 +78,8 @@ export type SequenceStop = {
 	mode: 'wait' | 'continue';
 	camera?: SequenceCamera | null;
 	cameraEasing?: SequenceEasing;
+	transition?: SvxTransition;
+	visual?: SequenceVisual;
 	environment?: Partial<SequenceEnvironment>;
 	/** Optional per-step overrides. Instances missing from a snapshot follow their tracks. */
 	objects?: Record<string, Partial<SequenceTransform>>;
@@ -116,6 +120,7 @@ export type SequenceDocument = {
 	cameraKeys: SequenceKey<SequenceCamera>[];
 	environment: SequenceEnvironment;
 	environmentTracks: SequenceTracks<SequenceEnvironment>;
+	visual?: SequenceVisual;
 	stops: SequenceStop[];
 	audio: SequenceAudioClip[];
 	story: SequenceStoryClip[];
@@ -126,7 +131,12 @@ export type SequenceDocument = {
 /** Evaluator contract: evaluateSequence(document, seconds, { manualStopId?, manualTime? })
  * returns a new scene snapshot. Transport owns pausing/continuing at wait markers.
  */
-export type SequenceEvaluationOptions = { manualStopId?: string; manualTime?: number };
+export type SequenceEvaluationOptions = {
+	manualStopId?: string;
+	manualTime?: number;
+	transitionFrom?: EvaluatedSequence;
+	transitionSeconds?: number;
+};
 export type EvaluatedAnimation = SequenceAnimation & { time: number };
 export type EvaluatedInstance = Omit<SequenceInstance, 'baseline' | 'tracks'> &
 	SequenceTransform & { animation: EvaluatedAnimation | null };
@@ -134,6 +144,7 @@ export type EvaluatedSequence = {
 	time: number;
 	camera: SequenceCamera | null;
 	environment: SequenceEnvironment;
+	visual?: SequenceVisual;
 	sunDirection: SequencePoint | null;
 	instances: EvaluatedInstance[];
 	stops: SequenceStop[];
@@ -405,6 +416,8 @@ export function validateSequence(value: unknown): SequenceDocument {
 		mode: choices('wait', 'continue'),
 		camera: optional(nullable(camera)),
 		cameraEasing: optional(easing),
+		transition: optional((value, path) => readSvxTransition(value) ?? invalid(path, 'expected a Voyager transition')),
+		visual: optional(validateSequenceVisual),
 		environment: optional((value, path) =>
 			shape<SequenceEnvironment>(value, path, environmentReaders, true)
 		),
@@ -457,7 +470,7 @@ export function validateSequence(value: unknown): SequenceDocument {
 						label: text(200, true),
 						asset: (value, path) =>
 							shape<SequenceAssetRef>(value, path, {
-								kind: choices('catalogue', 'local'),
+								kind: choices('catalogue', 'local', 'edition'),
 								id: identifier
 							}),
 						baseline: (value, path) => shape(value, path, transformReaders),
@@ -476,6 +489,7 @@ export function validateSequence(value: unknown): SequenceDocument {
 		cameraKeys: keys(duration, camera),
 		environment: (value, path) => shape(value, path, environmentReaders),
 		environmentTracks: tracks(duration, environmentReaders),
+		visual: optional(validateSequenceVisual),
 		stops: () => stops,
 		audio: (value, path) =>
 			clips(value, path, (value, path) => {

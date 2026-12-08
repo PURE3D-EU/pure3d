@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { SequenceDocument, SequenceStop } from './sequence-model';
+	import { studioFields } from './studio-fields.svelte';
 
 	let {
 		doc,
@@ -25,13 +26,14 @@
 		oncreate: () => void;
 		onrecapture: (stop: SequenceStop) => void;
 		onrestore: () => void;
-		onupdate: (stop: SequenceStop, next: SequenceStop) => boolean;
+		onupdate: (stop: SequenceStop, next: SequenceStop, input?: HTMLInputElement) => boolean;
 		onmove: (stop: SequenceStop, direction: -1 | 1) => void;
 		onduplicate: (stop: SequenceStop) => void;
 		ondelete: (stop: SequenceStop) => void;
 		details?: Snippet<[SequenceStop]>;
 	} = $props();
 	const index = $derived(step ? steps.findIndex(({ id }) => id === step.id) : -1);
+	const fields = studioFields();
 	const sameClock = (a: SequenceStop, b?: SequenceStop) =>
 		b && (a.time === null) === (b.time === null);
 
@@ -143,11 +145,11 @@
 						min="0"
 						max={doc.duration}
 						step="0.001"
-						value={item.time}
-						onchange={(event) => {
-							if (!onupdate(item, { ...item, time: event.currentTarget.valueAsNumber }))
-								event.currentTarget.value = String(item.time);
-						}}
+						{@attach fields.number(
+							() => item.time!,
+							(time, input) => onupdate(item, { ...item, time }, input),
+							{ rate: 0.025 }
+						)}
 					/>
 				</label>
 				{#if item.camera}

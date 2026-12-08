@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { AudioNarration } from './tour-model';
 	import type { Snippet } from 'svelte';
+	import { scrubDraft } from '../sequence/studio-fields.svelte';
 	let {
 		audio,
 		onchange,
@@ -63,6 +64,7 @@
 				name="audio-radius"
 				class="input w-full"
 				value={audio.radius ?? 1}
+				{@attach scrubDraft(0.025)}
 				oninput={(event) => update('radius', event.currentTarget.valueAsNumber)}
 			/>
 		</label>

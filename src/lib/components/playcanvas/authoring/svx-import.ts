@@ -57,6 +57,17 @@ export async function loadPublishedSvxTour(
 		throw new Error('The edition root does not match the publication coordinates.');
 	const url = editionUrl(sample.edition.document, root.href, root);
 	const source = object(JSON.parse(await boundedText(url, signal, MAX_SOURCE_BYTES)));
+	return projectSvxTour(source, sample, signal, { url, root });
+}
+
+/** Project an already-authorised scene. Without a public location, never follow SVX URIs. */
+export async function projectSvxTour(
+	source: Record<string, unknown>,
+	sample: { id: string; name: string },
+	signal: AbortSignal,
+	publicSource?: { url: URL; root: URL },
+	spatial = true
+): Promise<PublishedSvxImport> {
 	const scenes = array(source.scenes);
 	const sceneIndex = Number.isInteger(source.scene) ? Number(source.scene) : 0;
 	if (!scenes[sceneIndex]) throw new Error('The published scene index is invalid.');
@@ -94,7 +105,13 @@ export async function loadPublishedSvxTour(
 		parsed.defaultLanguage,
 		...languages.filter((language) => language !== parsed.defaultLanguage)
 	];
-	const provenance: string[] = [`Published SVX: ${url.href}`];
+	const safeText = (value: string) =>
+		publicSource
+			? value
+			: value.replace(/(?:[\w+.-]+:)?\/\/[^\s"'<>]+|\/api\/files\/[^\s"'<>]+|eyJ[\w-]+\.[\w-]+\.[\w-]+/gi, '[link omitted]');
+	const provenance: string[] = [
+		publicSource ? `Published SVX: ${publicSource.url.href}` : 'Source: this edition’s Voyager SVX (active scene)'
+	];
 	const metadata = [object(source.asset), ...array(source.metas).map(object)];
 	for (const [index, meta] of metadata.entries()) {
 		for (const field of [
@@ -114,7 +131,7 @@ export async function loadPublishedSvxTour(
 		]) {
 			if (meta[field] !== undefined)
 				provenance.push(
-					`Source ${index === 0 ? 'asset' : `metadata ${index - 1}`} ${field}: ${JSON.stringify(meta[field])}`
+					`Source ${index === 0 ? 'asset' : `metadata ${index - 1}`} ${field}: ${safeText(JSON.stringify(meta[field]))}`
 				);
 		}
 	}
@@ -136,6 +153,14 @@ export async function loadPublishedSvxTour(
 	const requestArticle = async (id: string, language: string): Promise<ArticleText> => {
 		const article = articleMap.get(id);
 		if (!article) return { story: '', image: '', alt: '', notices: [] };
+		if (!publicSource)
+			return {
+				story: local(article, 'lead', 'leads', language),
+				image: '',
+				alt: '',
+				notices: ['Original article and media remain in Voyager.']
+			};
+		const { root } = publicSource;
 		const uri = local(article, 'uri', 'uris', language);
 		if (!uri)
 			return {
@@ -218,7 +243,7 @@ export async function loadPublishedSvxTour(
 		}
 		if (part.length) parts.push(part);
 		for (const [index, entries] of parts.entries()) {
-			const title = parts.length > 1 ? `${name} · part ${index + 1}` : name;
+			const title = safeText(parts.length > 1 ? `${name} · part ${index + 1}` : name);
 			projection.push({
 				name: title,
 				tour: validateTour({ version: 1, assetId: sample.id, title, stops: entries }, sample.id)
@@ -256,9 +281,9 @@ export async function loadPublishedSvxTour(
 		const annotationLead = annotation ? local(annotation.value, 'lead', 'leads', language) : '';
 		const imageUri = text(annotation?.value.imageUri);
 		let annotationImage = '';
-		if (imageUri) {
+		if (imageUri && publicSource) {
 			try {
-				annotationImage = editionUrl(imageUri, root.href, root).href;
+				annotationImage = editionUrl(imageUri, publicSource.root.href, publicSource.root).href;
 			} catch {
 				failures.add(`Annotation ${annotationId}: unsafe or out-of-edition image omitted.`);
 			}
@@ -269,7 +294,7 @@ export async function loadPublishedSvxTour(
 		const annotationCredit = annotation
 			? local(annotation.value, 'imageCredit', 'imageCredit', language)
 			: '';
-		const story = [
+		const story = safeText([
 			lead,
 			annotationLead,
 			annotationImage ? `Annotation image: ${annotationImage}` : '',
@@ -281,7 +306,7 @@ export async function loadPublishedSvxTour(
 			...article.notices.map((notice) => `Import note: ${notice}`)
 		]
 			.filter(Boolean)
-			.join('\n\n');
+			.join('\n\n'));
 		// Keep every character of long articles, with clearly named continuation stops.
 		const pieces: string[] = [];
 		for (let start = 0; start < story.length; ) {
@@ -294,18 +319,18 @@ export async function loadPublishedSvxTour(
 		return pieces.map((piece, index) => {
 			const stop = newStop(1);
 			stop.id = `svx-${key}-${language}-${index}`;
-			stop.title = index ? `${title} · continued ${index + 1}` : title;
+			stop.title = safeText(index ? `${title} · continued ${index + 1}` : title);
 			stop.story = piece;
-			stop.source = url.href;
-			stop.citation = `${citation}\nSource item: ${key} [${language}]${annotationId ? `\nAnnotation ID: ${annotationId}` : ''}${articleId ? `\nArticle ID: ${articleId}` : ''}`;
+			stop.source = publicSource?.url.href ?? '';
+			stop.citation = safeText(`${citation}\nSource item: ${key} [${language}]${annotationId ? `\nAnnotation ID: ${annotationId}` : ''}${articleId ? `\nArticle ID: ${articleId}` : ''}`);
 			stop.image = index ? '' : annotationImage && annotationAlt ? annotationImage : article.image;
 			stop.alt = index ? '' : annotationImage && annotationAlt ? annotationAlt : article.alt;
-			stop.label = annotation ? local(annotation.value, 'title', 'titles', language) : '';
+			stop.label = annotation ? safeText(local(annotation.value, 'title', 'titles', language)) : '';
 			stop.anchor =
-				annotation?.modelIndex === frame.modelIndex
+				spatial && annotation?.modelIndex === frame.modelIndex
 					? frame.anchor(annotation.value.position)
 					: null;
-			stop.camera = state ? frame.camera(state, setup) : null;
+			stop.camera = spatial && state ? frame.camera(state, setup) : null;
 			if (stop.camera) cameras++;
 			if (stop.anchor) anchors++;
 			const exposure = state?.get(`scenes/${sceneIndex}/setup/viewer/exposure`);
@@ -381,6 +406,10 @@ export async function loadPublishedSvxTour(
 	signal.throwIfAborted();
 	if (!projection.length)
 		throw new Error('No authored tour stops, annotations or articles are available. Use Voyager.');
+	if (!publicSource) {
+		coverage.summary = `Projected ${projection.length} reading lists. ${cameras} orbit views and ${anchors} anchors could be mapped to the native model frame.`;
+		return { tour: projection[0].tour, coverage, relatedTours: projection.slice(1) };
+	}
 	report(
 		'Authored reading order',
 		`${parsed.tours.length} tours, ${sourceSteps} language-specific source steps. Null snapshot values inherit preceding state within each tour; each tour starts from the published setup.`,

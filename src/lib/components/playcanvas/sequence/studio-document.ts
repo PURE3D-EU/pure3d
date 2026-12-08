@@ -4,14 +4,23 @@ import { publicUrl } from '../authoring/tour-model';
 import { MAX_SEQUENCE_BYTES, validateSequence, type SequenceDocument } from './sequence-model';
 
 type SourceMedia = NonNullable<PublishedSvxImport['sourceMedia']>;
+export type StudioReading = {
+	id: string;
+	kind: 'tour' | 'annotations' | 'articles';
+	language: string;
+};
 export type StudioArchive = {
 	format: 'pure3d-scene-sequence';
 	version: 1;
 	sequence: SequenceDocument;
 	sourceMedia: SourceMedia;
+	reading?: StudioReading;
+	relatedSequences?: (StudioReading & { sequence: SequenceDocument })[];
+	edition?: string;
 };
 
 const STORAGE_KEY = 'pure3d:studio:sequence:v1';
+export type EditionDraftScope = { key: string; identity: string; assertSession: () => void };
 export const catalogue = studioAssets;
 export function catalogueAsset(id: string) {
 	return catalogue.find((entry) => entry.id === id);
@@ -29,12 +38,12 @@ export function studioArchive(
 	return { format: 'pure3d-scene-sequence', version: 1, sequence, sourceMedia };
 }
 
-export function parseStudioArchive(raw: string): StudioArchive {
+export function parseStudioArchive(raw: string, scope?: EditionDraftScope): StudioArchive {
 	if (new TextEncoder().encode(raw).byteLength > MAX_SEQUENCE_BYTES)
 		throw new Error('The Studio archive exceeds the 2 MB limit.');
 	const input: unknown = JSON.parse(raw);
 	if (!input || typeof input !== 'object' || !('format' in input))
-		return checkArchive(studioArchive(validateSequence(input)));
+		return checkArchive(studioArchive(validateSequence(input)), scope);
 	if (
 		input.format !== 'pure3d-scene-sequence' ||
 		!('version' in input) ||
@@ -66,41 +75,90 @@ export function parseStudioArchive(raw: string): StudioArchive {
 			throw new Error('An original media reference in the archive is invalid.');
 		return { url: item.url, articleUrl: item.articleUrl, language: item.language, kind: item.kind };
 	});
-	return checkArchive(studioArchive(validateSequence(input.sequence), media));
+	const archive = studioArchive(validateSequence(input.sequence), media);
+	if ('reading' in input || 'relatedSequences' in input) {
+		const read = (value: unknown): StudioReading => {
+			if (!value || typeof value !== 'object' ||
+				!('id' in value) || typeof value.id !== 'string' || !/^[a-z0-9-]{1,100}$/.test(value.id) ||
+				!('kind' in value) || !['tour', 'annotations', 'articles'].includes(String(value.kind)) ||
+				!('language' in value) || typeof value.language !== 'string' ||
+				!/^[a-z0-9-]{1,35}$/i.test(value.language))
+				throw new Error('The Studio reading list is invalid.');
+			return { id: value.id, kind: value.kind as StudioReading['kind'], language: value.language };
+		};
+		archive.reading = read('reading' in input ? input.reading : undefined);
+		const related = 'relatedSequences' in input ? input.relatedSequences : undefined;
+		if (!Array.isArray(related) || related.length > 200)
+			throw new Error('The Studio archive must contain at most 201 reading lists.');
+		const seen = new Set([archive.reading.id]);
+		archive.relatedSequences = related.map((value: unknown) => {
+			const metadata = read(value);
+			if (!value || typeof value !== 'object' || !('sequence' in value) || seen.has(metadata.id))
+				throw new Error('A Studio reading list is missing its scene or has a duplicate identity.');
+			seen.add(metadata.id);
+			return { ...metadata, sequence: validateSequence(value.sequence) };
+		});
+	}
+	if ('edition' in input) {
+		if (!scope || input.edition !== scope.identity)
+			throw new Error('This archive belongs to a different edition workspace.');
+		archive.edition = scope.identity;
+	}
+	return checkArchive(archive, scope);
 }
 
-function checkArchive(archive: StudioArchive) {
-	for (const { asset } of archive.sequence.instances) {
-		if (asset.kind === 'local' ? !isLocalAssetId(asset.id) : !catalogueAsset(asset.id))
-			throw new Error(
-				'The scene contains an unavailable asset identity, not a local file or a Studio catalogue entry.'
-			);
+function checkArchive(archive: StudioArchive, scope?: EditionDraftScope) {
+	if (scope) {
+		if (archive.edition !== scope.identity || archive.sourceMedia.length)
+			throw new Error('This is not a browser draft for the current edition.');
+		// Source URLs never enter the archive. Also reject protected URLs pasted into
+		// fields, or transport credentials, rather than silently saving a broken link.
+		const contents = JSON.stringify([archive.sequence, archive.relatedSequences ?? []]);
+		if (/\/api\/files\/|(?:[?&]|&amp;)(?:token|signature|x-amz-[\w-]+|x-goog-[\w-]+)=|\b(?:blob|file):\/|eyJ[\w-]+\.[\w-]+\.[\w-]+/i.test(contents))
+			throw new Error('Remove private file links or signed URLs before saving or exporting.');
+	}
+	const sequences = [archive.sequence, ...(archive.relatedSequences ?? []).map(({ sequence }) => sequence)];
+	for (const { asset } of sequences.flatMap(({ instances }) => instances)) {
+		const valid = scope
+			? asset.kind === 'edition' && /^edition-[0-9a-f]{64}$/.test(asset.id)
+			: asset.kind === 'local'
+				? isLocalAssetId(asset.id)
+				: asset.kind === 'catalogue' && !!catalogueAsset(asset.id);
+		if (!valid) throw new Error('The scene contains an asset outside this workspace.');
 	}
 	return archive;
 }
 
-export function currentStudioDraft() {
-	return localStorage.getItem(STORAGE_KEY);
+export function currentStudioDraft(scope?: EditionDraftScope) {
+	scope?.assertSession();
+	return localStorage.getItem(scope?.key ?? STORAGE_KEY);
 }
 
-export async function saveStudioDraft(archive: StudioArchive, expected: string | null) {
-	const raw = JSON.stringify(parseStudioArchive(JSON.stringify(archive)));
+export async function saveStudioDraft(
+	archive: StudioArchive,
+	expected: string | null,
+	scope?: EditionDraftScope
+) {
+	const key = scope?.key ?? STORAGE_KEY;
+	const raw = JSON.stringify(parseStudioArchive(JSON.stringify(archive), scope));
 	const save = () => {
-		if (currentStudioDraft() !== expected)
+		if (currentStudioDraft(scope) !== expected)
 			throw new Error(
 				'Another tab changed the saved draft. Export your work first, then reopen the saved copy. Nothing was overwritten.'
 			);
-		localStorage.setItem(STORAGE_KEY, raw);
+		localStorage.setItem(key, raw);
 		return raw;
 	};
-	return navigator.locks ? navigator.locks.request(STORAGE_KEY, save) : save();
+	return navigator.locks ? navigator.locks.request(key, save) : save();
 }
 
-export function exportStudioArchive(archive: StudioArchive) {
-	const raw = JSON.stringify(parseStudioArchive(JSON.stringify(archive)), null, '\t');
+export function exportStudioArchive(archive: StudioArchive, scope?: EditionDraftScope) {
+	scope?.assertSession();
+	const clean = parseStudioArchive(JSON.stringify(archive), scope);
+	const raw = JSON.stringify(clean, null, '\t');
 	const compact = new TextEncoder().encode(raw).byteLength > MAX_SEQUENCE_BYTES;
 	const url = URL.createObjectURL(
-		new Blob([compact ? JSON.stringify(parseStudioArchive(JSON.stringify(archive))) : raw], {
+		new Blob([compact ? JSON.stringify(clean) : raw], {
 			type: 'application/json'
 		})
 	);

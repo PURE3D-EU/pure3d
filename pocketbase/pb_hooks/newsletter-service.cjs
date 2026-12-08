@@ -3,6 +3,7 @@
 const subscribers = 'newsletter_subscribers';
 const campaigns = 'newsletter_campaigns';
 const deliveries = 'newsletter_deliveries';
+const htmlPrefix = '<!--pure3d:newsletter-html-->';
 
 function find(app, collection, filter, params) {
 	const rows = app.findRecordsByFilter(collection, filter, '', 1, 0, params);
@@ -27,15 +28,86 @@ function mailSettings(app) {
 		throw new ApiError(503, 'Configure the public application URL before sending newsletters.');
 	return { settings, url };
 }
-function send(app, address, subject, text) {
+function send(app, address, subject, text, html = '') {
 	const { settings } = mailSettings(app);
 	app.newMailClient().send(
 		new MailerMessage({
 			from: { address: settings.meta.senderAddress, name: settings.meta.senderName },
 			to: [{ address }],
 			subject,
-			text
+			text,
+			...(html ? { html } : {})
 		})
+	);
+}
+function escapeHtml(text) {
+	return text
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;');
+}
+function decodeText(text) {
+	const entities = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ', '#39': "'" };
+	return text.replace(/&(amp|lt|gt|quot|nbsp|#39);/g, (_, entity) => entities[entity]);
+}
+function richMessage(html) {
+	// Accept only the email-safe subset of the shared editor's serialised output.
+	// Check nesting as well, so formatting (especially links) cannot leak into the footer.
+	const stack = [];
+	let text = '';
+	let link = '';
+	for (const token of html.split(/(<[^<>]*>)/)) {
+		if (!token.startsWith('<')) {
+			if (token.includes('<')) return null;
+			text += decodeText(token);
+			continue;
+		}
+		if (token === '<br>' || token === '<hr>') {
+			text += token === '<br>' ? '\n' : '\n\n';
+			continue;
+		}
+		const closing = /^<\/([a-z0-9]+)>$/.exec(token);
+		if (closing) {
+			const tag = closing[1];
+			if (stack.pop() !== tag) return null;
+			if (tag === 'a') {
+				text += ' (' + decodeText(link) + ')';
+				link = '';
+			}
+			if (/^(p|h[2-4]|blockquote|pre|ul|ol)$/.test(tag)) text += '\n\n';
+			if (tag === 'li') text += '\n';
+			continue;
+		}
+		const opening = /^<(p|h[2-4]|blockquote|strong|em|u|s|ul|ol|li|pre|code)>$/.exec(token);
+		const anchor =
+			/^<a(?: target="_blank"| rel="noopener noreferrer(?: nofollow)?")* href="((?:https?:\/\/|mailto:)[^"<>\s\\\x00-\x1f\x7f]+)"(?: target="_blank"| rel="noopener noreferrer(?: nofollow)?")*>$/i.exec(
+				token
+			);
+		if (opening) {
+			stack.push(opening[1]);
+			if (opening[1] === 'li') text += '• ';
+		} else if (/^<ol start="-?\d+">$/.test(token)) stack.push('ol');
+		else if (anchor && !link) {
+			stack.push('a');
+			link = anchor[1];
+		} else return null;
+	}
+	text = text.replace(/\n{3,}/g, '\n\n').trim();
+	return stack.length || !text.replace(/[\s\u200b-\u200d]/g, '') ? null : { html, text };
+}
+function sendCampaign(app, address, subject, body, footer, unsubscribe = '') {
+	const rich = body.startsWith(htmlPrefix) ? richMessage(body.slice(htmlPrefix.length)) : null;
+	const text = (rich ? rich.text : body) + '\n\n' + footer;
+	const html = rich ? rich.html + '<hr><p>' + escapeHtml(footer) + '</p>' : '';
+	send(
+		app,
+		address,
+		subject,
+		text + (unsubscribe ? '\nUnsubscribe: ' + unsubscribe : ''),
+		html && unsubscribe
+			? html + '<p><a href="' + escapeHtml(unsubscribe) + '">Unsubscribe</a></p>'
+			: html
 	);
 }
 function limit(event) {
@@ -151,15 +223,24 @@ function saveDraft(event) {
 	admin(event);
 	const body = event.requestInfo().body;
 	const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
-	const text = typeof body.body === 'string' ? body.body.trim() : '';
+	const rich = typeof body.bodyHtml === 'string';
+	const content = rich
+		? htmlPrefix + body.bodyHtml.trim()
+		: typeof body.body === 'string'
+			? body.body.trim()
+			: '';
 	if (
 		!subject ||
 		subject.length > 200 ||
 		/[\x00-\x1f\x7f]/.test(subject) ||
-		!text ||
-		text.length > 20000
+		!content ||
+		content.length > 20000
 	)
 		throw new BadRequestError('Enter a subject and message within the length limits.');
+	if (rich && !richMessage(content.slice(htmlPrefix.length)))
+		throw new BadRequestError(
+			'Enter a non-empty message using the editor’s formatting and full web or email addresses for links.'
+		);
 	let id;
 	event.app.runInTransaction((app) => {
 		const record = body.id
@@ -171,7 +252,7 @@ function saveDraft(event) {
 		)
 			throw new BadRequestError('This newsletter has changed. Reload it before editing.');
 		record.set('subject', subject);
-		record.set('body', text);
+		record.set('body', content);
 		record.set('status', 'draft');
 		app.save(record);
 		id = record.id;
@@ -182,12 +263,12 @@ function testEmail(event) {
 	admin(event);
 	const record = event.app.findRecordById(campaigns, event.request.pathValue('id'));
 	try {
-		send(
+		sendCampaign(
 			event.app,
 			event.auth.getString('email'),
 			'[Test] ' + record.getString('subject'),
-			record.getString('body') +
-				'\n\nTest newsletter. Subscriber emails include an unsubscribe link.'
+			record.getString('body'),
+			'Test newsletter. Subscriber emails include an unsubscribe link.'
 		);
 	} catch {
 		throw new ApiError(503, 'The test email could not be sent. Check PocketBase mail settings.');
@@ -242,15 +323,13 @@ function sendBatch(event) {
 		let status = 'skipped';
 		if (person && person.getString('status') === 'subscribed') {
 			try {
-				send(
+				sendCampaign(
 					event.app,
 					person.getString('email'),
 					campaign.getString('subject'),
-					campaign.getString('body') +
-						'\n\nYou received this because you subscribed to the PURE3D newsletter.\nUnsubscribe: ' +
-						url +
-						'/newsletter#unsubscribe=' +
-						person.getString('unsubscribeToken')
+					campaign.getString('body'),
+					'You received this because you subscribed to the PURE3D newsletter.',
+					url + '/newsletter#unsubscribe=' + person.getString('unsubscribeToken')
 				);
 				status = 'sent';
 			} catch {

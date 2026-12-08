@@ -24,7 +24,7 @@
 		pageUrl: string;
 		browserInfo: Record<string, unknown>;
 		status: string;
-		created: string;
+		created: string | null;
 		record: RecordModel;
 	}
 
@@ -210,7 +210,7 @@
 			pageUrl: record.pageUrl || '',
 			browserInfo: (record.browserInfo as Record<string, unknown>) || {},
 			status: record.status || 'submitted',
-			created: record.created,
+			created: submissionDate(record.created) || submissionDate(record.emailQueuedAt),
 			record
 		};
 	}
@@ -274,9 +274,23 @@
 		}
 	}
 
+	function submissionDate(value: unknown): string | null {
+		if (typeof value !== 'string' || !value.trim()) return null;
+		// PocketBase timestamps use UTC, with a space or T between date and time.
+		const timestamp = value.trim().replace(' ', 'T');
+		if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(timestamp)) return null;
+		const date = new Date(timestamp);
+		return Number.isNaN(date.getTime()) ? null : date.toISOString();
+	}
+
 	function formatDate(dateStr: string) {
-		const date = new Date(dateStr);
-		return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+		return (
+			new Date(dateStr).toLocaleString('en-GB', {
+				dateStyle: 'medium',
+				timeStyle: 'short',
+				timeZone: 'UTC'
+			}) + ' UTC'
+		);
 	}
 
 	function feedbackReplyHref(email: string) {
@@ -367,7 +381,7 @@
 			<div class="mt-4"><span class="loading loading-sm loading-spinner"></span></div>
 		{:else if recipients.length === 0}
 			<div class="mt-4 alert text-sm alert-warning">
-				No recipients configured. Feedback will still be saved, but no email will be sent.
+				No recipients configured. Feedback will still be saved, but no admin alert will be sent.
 			</div>
 		{:else}
 			<ul class="mt-4 divide-y divide-base-300 rounded-box border border-base-300">
@@ -506,7 +520,13 @@
 								{item.editionTitle || item.editionUrl || 'No edition linked'}
 							</p>
 						</div>
-						<div class="text-sm text-base-content/50">{formatDate(item.created)}</div>
+						<div class="text-sm text-base-content/50">
+							{#if item.created}
+								<time datetime={item.created}>{formatDate(item.created)}</time>
+							{:else}
+								Date unavailable
+							{/if}
+						</div>
 					</button>
 
 					{#if expandedId === item.id}

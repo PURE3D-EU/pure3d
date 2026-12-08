@@ -3,7 +3,10 @@
 	import { beforeNavigate } from '$app/navigation';
 	import { pb } from '$lib/database/client';
 	import { authStore } from '$lib/database/stores/auth.svelte';
+	import RichTextEditor from '$lib/components/ui/RichTextEditor.svelte';
+	import { cleanStudioStory } from '$lib/utils/content-html';
 	import type { RecordModel } from 'pocketbase';
+	const htmlPrefix = '<!--pure3d:newsletter-html-->';
 	type Counts = { pending: number; sending: number; sent: number; failed: number; skipped: number };
 	let subscribers = $state<RecordModel[]>([]);
 	let campaigns = $state<RecordModel[]>([]);
@@ -25,6 +28,7 @@
 	let selected = $state<RecordModel | null>(null);
 	let subject = $state('');
 	let body = $state('');
+	let savedBody = $state('');
 	let counts = $state<Counts | null>(null);
 	let busy = $state(false);
 	let loading = $state(true);
@@ -34,7 +38,7 @@
 	let stop = $state(false);
 	let error = $state('');
 	let notice = $state('');
-	let dirty = $derived(subject !== (selected?.subject || '') || body !== (selected?.body || ''));
+	let dirty = $derived(subject !== (selected?.subject || '') || body !== savedBody);
 	let locked = $derived(!!selected && selected.status !== 'draft');
 	let subscriberDirty = $derived(subscriberOpen && !!(subscriberEmail || consentNote || consent));
 	beforeNavigate((navigation) => {
@@ -99,12 +103,18 @@
 		if (dirty && !confirm('Discard unsaved newsletter changes?')) return;
 		selected = campaign;
 		subject = campaign?.subject || '';
-		body = campaign?.body || '';
+		body = savedBody = editorBody(campaign?.body || '');
 		counts = null;
 		editorDialog.showModal();
 		editorOpen = true;
 		if (campaign && campaign.status !== 'draft')
 			counts = await pb.send(`/api/pure3d/newsletter/campaigns/${campaign.id}/progress`, {});
+	}
+	function editorBody(value: string) {
+		if (!value) return '';
+		if (value.startsWith(htmlPrefix)) return cleanStudioStory(value.slice(htmlPrefix.length));
+		const escaped = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+		return `<p>${escaped.replace(/\r\n?|\n/g, '<br>')}</p>`;
 	}
 	function closeEditor() {
 		if (busy && !sending) return;
@@ -112,7 +122,7 @@
 		if (dirty && !confirm('Discard unsaved newsletter changes?')) return;
 		stop = true;
 		subject = selected?.subject || '';
-		body = selected?.body || '';
+		body = savedBody;
 		editorDialog.close();
 	}
 	function openSubscriber() {
@@ -147,12 +157,18 @@
 		await loadSubscribers();
 	}
 	async function save() {
+		if (!dirty || locked) return;
+		const previousBody: string = selected?.body || '';
+		const content =
+			body !== savedBody || previousBody.startsWith(htmlPrefix)
+				? { bodyHtml: body }
+				: { body: previousBody };
 		selected = await pb.send('/api/pure3d/newsletter/drafts', {
 			method: 'POST',
-			body: { id: selected?.id, version: selected?.updated, subject, body }
+			body: { id: selected?.id, version: selected?.updated, subject, ...content }
 		});
 		subject = selected!.subject;
-		body = selected!.body;
+		body = savedBody = editorBody(selected!.body);
 		notice = 'Draft saved.';
 		await loadCampaigns();
 	}
@@ -340,18 +356,32 @@
 								disabled={busy || locked}
 							/></label
 						>
-						<label class="block text-sm font-medium"
-							>Message<textarea
-								class="textarea mt-2 min-h-64 w-full"
-								required
-								maxlength="20000"
-								bind:value={body}
-								disabled={busy || locked}
-							></textarea></label
-						>
+						<div class="min-w-0">
+							<h3 id="newsletter-message-label" class="mb-2 text-sm font-medium">Message</h3>
+							{#if locked}
+								<div
+									class="prose prose-sm max-w-none rounded-box border border-base-300 p-4 wrap-break-word"
+								>
+									<!-- eslint-disable-next-line svelte/no-at-html-tags -- Sanitised in editorBody. -->
+									{@html body}
+								</div>
+							{:else if editorOpen}
+								<div class="newsletter-message-editor" inert={busy}>
+									<RichTextEditor
+										content={body}
+										localStory
+										labelledBy="newsletter-message-label"
+										placeholder="Write your newsletter…"
+										minHeight="16rem"
+										onchange={(html) => (body = html)}
+									/>
+								</div>
+							{/if}
+						</div>
 						<p class="text-xs opacity-60">
-							Plain text keeps things simple. An unsubscribe link is added to every subscriber
-							email. Up to 1,000 subscribed addresses per newsletter.
+							{#if !locked}Use full web or email addresses for links.
+							{/if}An unsubscribe link is added to every subscriber email. Up to 1,000 subscribed
+							addresses per newsletter.
 						</p>
 						{#if !locked}<button class="btn btn-primary" disabled={busy || !dirty}
 								>{busy && !sendingTest ? 'Please wait…' : 'Save draft'}</button
@@ -388,9 +418,6 @@
 									emails. Ask an administrator to investigate before sending another newsletter.
 								</p>{/if}
 						</div>{/if}
-				</div>
-				<div class="modal-backdrop">
-					<button type="button" aria-label="Close newsletter" onclick={closeEditor}>Close</button>
 				</div>
 			</dialog>
 		</div>
@@ -582,3 +609,21 @@
 		</dialog>
 	{:else}<p>Administrator access required.</p>{/if}
 </div>
+
+<style>
+	.newsletter-message-editor :global(.editor-wrapper) {
+		padding: 0;
+	}
+	.newsletter-message-editor :global(.editor-wrapper .tiptap) {
+		padding: 1rem;
+	}
+	.newsletter-message-editor :global(.editor-wrapper .tiptap > :first-child) {
+		margin-block-start: 0;
+	}
+	.newsletter-message-editor :global(.editor-wrapper .tiptap > :last-child) {
+		margin-block-end: 0;
+	}
+	.newsletter-message-editor :global(.editor-wrapper .tiptap:focus-visible) {
+		outline-offset: -2px;
+	}
+</style>

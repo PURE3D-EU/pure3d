@@ -7,7 +7,7 @@
 	--studio-accent: #a7d8bc;
 	--studio-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 	--studio-error: #ffc0ad;
-	--studio-split-size: 24px;
+	--studio-split-size: 8px;
 	height: 100%;
 	min-height: 0;
 	grid-template-rows: auto auto minmax(17rem, 1fr) auto;
@@ -477,6 +477,28 @@
 	}
 }
 
+[data-studio-scrub='field']:not(:focus, :disabled, [readonly]),
+[data-studio-scrub='prefix'],
+[data-studio-scrubbing] {
+	cursor: ew-resize;
+	touch-action: pan-y;
+}
+
+[data-studio-scrub='field']:not(:focus) {
+	appearance: textfield;
+}
+
+[data-studio-scrub='field']:not(:focus)::-webkit-inner-spin-button,
+[data-studio-scrub='field']:not(:focus)::-webkit-outer-spin-button {
+	appearance: none;
+}
+
+[data-studio-scrub='prefix'],
+[data-studio-scrubbing] {
+	-webkit-user-select: none;
+	user-select: none;
+}
+
 @media (max-width: 62rem) {
 	#scene-sequence-studio {
 		.draft-marker {
@@ -535,11 +557,14 @@
 }
 
 @media (pointer: coarse) {
-	#scene-sequence-studio {
-		--studio-split-size: 32px;
-	}
 	#scene-sequence-studio
 		:is(.studio-button, .studio-check, .studio-field input, .studio-field select) {
 		min-block-size: 2.75rem;
+	}
+}
+
+@media (any-pointer: coarse) {
+	#scene-sequence-studio {
+		--studio-split-size: 12px;
 	}
 }

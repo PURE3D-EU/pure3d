@@ -29,12 +29,13 @@
 
 	let activeTab = $state<'reviews' | 'editions' | 'sandboxes'>('editions');
 	let isLoading = $state(true);
+	let loadError = $state(false);
 	let isCreating = $state(false);
 	let isCreatingSandbox = $state(false);
 	let createdDraftId = $state('');
 
 	async function startProposal() {
-		if (isCreating || !authStore.appUserId) return;
+		if (isCreating || isLoading || loadError || !authStore.appUserId) return;
 		isCreating = true;
 		try {
 			if (!createdDraftId) {
@@ -96,6 +97,18 @@
 	// My Editions data
 	let myEditions = $state<DashEdition[]>([]);
 	let mySandboxes = $state<DashEdition[]>([]);
+	let proposalGroups = $derived([
+		{
+			title: 'Draft proposals',
+			editions: myEditions
+				.filter((edition) => edition.status === EditionStatus.Draft)
+				.sort((a, b) => (b.created || '').localeCompare(a.created || ''))
+		},
+		{
+			title: 'Submitted proposals and editions',
+			editions: myEditions.filter((edition) => edition.status !== EditionStatus.Draft)
+		}
+	]);
 	let decliningId = $state('');
 	function matchingReview(assignment: ReviewAssignment) {
 		return myReviews.find(
@@ -151,8 +164,10 @@
 	});
 
 	async function loadData() {
+		if (!authStore.appUserId) return;
 		isLoading = true;
-		const userId = authStore.appUserId!;
+		loadError = false;
+		const userId = authStore.appUserId;
 
 		try {
 			// Load reviewer assignments for this user
@@ -249,6 +264,7 @@
 			myEditions = authoredEditions.filter((edition) => !edition.isSandbox);
 			mySandboxes = authoredEditions.filter((edition) => edition.isSandbox);
 		} catch (error) {
+			loadError = true;
 			console.error('Error loading dashboard data:', error);
 		} finally {
 			isLoading = false;
@@ -349,6 +365,9 @@
 	<div class="mb-6 flex flex-wrap items-start justify-between gap-4">
 		<div>
 			<h2 class="text-2xl font-bold">My Work</h2>
+			<a href={resolve('/documentation/authoring-drafts')} class="link text-sm">
+				Authoring guide
+			</a>
 		</div>
 		<div class="flex flex-wrap gap-2">
 			<button
@@ -363,10 +382,6 @@
 					<SandboxIcon class="size-5" aria-hidden="true" />
 				{/if}
 				{isCreatingSandbox ? 'Creating sandbox…' : 'New private sandbox'}
-			</button>
-			<button type="button" class="btn btn-primary" onclick={startProposal} disabled={isCreating}>
-				{#if isCreating}<span class="loading loading-xs loading-spinner"></span>{/if}
-				{isCreating ? 'Starting proposal…' : 'Start a proposal'}
 			</button>
 		</div>
 	</div>
@@ -411,6 +426,11 @@
 	{#if isLoading}
 		<div class="flex items-center justify-center py-12">
 			<span class="loading loading-lg loading-spinner"></span>
+		</div>
+	{:else if loadError}
+		<div class="flex flex-wrap items-center gap-3">
+			<p role="alert">Could not load My Work. Try again to see and continue your drafts.</p>
+			<button type="button" class="btn btn-outline btn-sm" onclick={loadData}>Try again</button>
 		</div>
 	{:else}
 		<!-- My Reviews Tab -->
@@ -531,114 +551,149 @@
 					>
 				</div>
 			{:else}
-				<div class="grid grid-cols-1 items-start gap-6 sm:grid-cols-2 lg:grid-cols-3">
-					{#each myEditions as edition (edition.id)}
-						<article class="ds-card flex min-w-0 flex-col p-3">
-							<a
-								href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
-								class="relative block aspect-square overflow-hidden rounded-lg bg-base-200"
-								aria-label={`Open workflow for ${edition.title || 'Untitled Proposal'}`}
-							>
-								{#if edition.thumbnail}
-									<img
-										src={edition.thumbnail}
-										alt={edition.title}
-										class="h-full w-full object-cover"
-										loading="lazy"
-									/>
-								{:else}
-									<div class="flex h-full items-center justify-center text-base-content/30">
-										<svg
-											xmlns="http://www.w3.org/2000/svg"
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke-width="1.5"
-											stroke="currentColor"
-											class="size-16"
-											aria-hidden="true"
-										>
-											<path
-												stroke-linecap="round"
-												stroke-linejoin="round"
-												d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"
-											/>
-										</svg>
-									</div>
-								{/if}
-							</a>
-							<div class="mt-3 flex flex-col gap-3 rounded-md bg-base-200 p-3">
+				{#each proposalGroups as group, i (group.title)}
+					{#if i === 0 || group.editions.length}
+						<section class="mb-8 space-y-4">
+							<div class="flex flex-wrap items-start justify-between gap-3">
 								<div>
-									<a
-										class="font-semibold break-words link-hover"
-										href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
-										>{edition.title || 'Untitled Proposal'}</a
-									>
-									{#if edition.collectionTitle}
-										<p class="mt-1 text-sm text-base-content/60">in {edition.collectionTitle}</p>
+									<h3 class="text-lg font-semibold">{group.title}</h3>
+									{#if i === 0}
+										<p class="text-sm text-base-content/70">
+											{group.editions.length
+												? 'Continue an existing draft before starting another. Drafts are not public.'
+												: 'No drafts in progress. Start one when you have a new proposal.'}
+										</p>
 									{/if}
 								</div>
-								<StatusBadge status={edition.status} />
-								<p class="min-h-10 text-sm text-base-content/70">{statusMessage(edition.status)}</p>
-								<div class="flex flex-wrap items-center gap-2">
-									{#if edition.status === EditionStatus.Draft}
-										<button
-											type="button"
-											class="btn text-error btn-ghost btn-sm"
-											disabled={deletingId === edition.id}
-											onclick={() => deleteDraft(edition)}
-											aria-label={`Delete draft ${edition.title || 'Untitled Proposal'}`}
-										>
-											{deletingId === edition.id ? 'Deleting…' : 'Delete'}
-										</button>
-									{/if}
-									<a
-										href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
-										class="btn flex-1 btn-sm btn-primary"
+								{#if i === 0}
+									<button
+										type="button"
+										class="btn btn-outline btn-sm"
+										onclick={startProposal}
+										disabled={isCreating}
 									>
-										{edition.status === EditionStatus.ConceptAccepted
-											? 'Build your edition'
-											: edition.status === EditionStatus.Draft
-												? 'Continue proposal'
-												: [EditionStatus.ConceptSubmitted, EditionStatus.EditorialReview].includes(
-															edition.status
-													  )
-													? 'View proposal'
-													: edition.status === EditionStatus.AlphaReview
-														? 'View edition'
-														: 'View workflow'}
-									</a>
-								</div>
+										{isCreating ? 'Starting proposal…' : 'Start a new proposal'}
+									</button>
+								{/if}
 							</div>
-							<details class="mt-3 rounded-md border border-base-300">
-								<summary
-									class="cursor-pointer rounded-md px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary"
-									>Progress</summary
-								>
-								<div class="px-3 pb-3">
-									<div class="overflow-x-auto pb-2">
-										<div class="min-w-[460px]">
-											<WorkflowTimeline
-												currentStatus={edition.status}
-												showStatusDetails={false}
-												hrefForStatus={(status) => workflowStepHref(edition.id, status)}
-											/>
-										</div>
-									</div>
-									{#if [EditionStatus.FinalReview, EditionStatus.FinalRevisions, EditionStatus.FinalAccepted, EditionStatus.PublicationRequested].includes(edition.status)}<div
-											class="mt-3"
-										>
-											<FinalReviewProgress editionId={edition.id} />
-										</div>{/if}
-									{#if [EditionStatus.AlphaReview, EditionStatus.AlphaRevisions, EditionStatus.AlphaAccepted].includes(edition.status)}<div
-											class="mt-3"
-										>
-											<AlphaReviewProgress editionId={edition.id} />
-										</div>{/if}
+							{#if group.editions.length}
+								<div class="grid grid-cols-1 items-start gap-6 sm:grid-cols-2 lg:grid-cols-3">
+									{#each group.editions as edition (edition.id)}
+										<article class="ds-card flex min-w-0 flex-col p-3">
+											<a
+												href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
+												class="relative block aspect-square overflow-hidden rounded-lg bg-base-200"
+												aria-label={`Open workflow for ${edition.title || 'Untitled Proposal'}`}
+											>
+												{#if edition.thumbnail}
+													<img
+														src={edition.thumbnail}
+														alt={edition.title}
+														class="h-full w-full object-cover"
+														loading="lazy"
+													/>
+												{:else}
+													<div class="flex h-full items-center justify-center text-base-content/30">
+														<svg
+															xmlns="http://www.w3.org/2000/svg"
+															fill="none"
+															viewBox="0 0 24 24"
+															stroke-width="1.5"
+															stroke="currentColor"
+															class="size-16"
+															aria-hidden="true"
+														>
+															<path
+																stroke-linecap="round"
+																stroke-linejoin="round"
+																d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"
+															/>
+														</svg>
+													</div>
+												{/if}
+											</a>
+											<div class="mt-3 flex flex-col gap-3 rounded-md bg-base-200 p-3">
+												<div>
+													<a
+														class="font-semibold break-words link-hover"
+														href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
+														>{edition.title || 'Untitled Proposal'}</a
+													>
+													{#if edition.collectionTitle}
+														<p class="mt-1 text-sm text-base-content/60">
+															in {edition.collectionTitle}
+														</p>
+													{/if}
+												</div>
+												<StatusBadge status={edition.status} />
+												<p class="min-h-10 text-sm text-base-content/70">
+													{statusMessage(edition.status)}
+												</p>
+												<div class="flex flex-wrap items-center gap-2">
+													{#if edition.status === EditionStatus.Draft}
+														<button
+															type="button"
+															class="btn text-error btn-ghost btn-sm"
+															disabled={deletingId === edition.id}
+															onclick={() => deleteDraft(edition)}
+															aria-label={`Delete draft ${edition.title || 'Untitled Proposal'}`}
+														>
+															{deletingId === edition.id ? 'Deleting…' : 'Delete'}
+														</button>
+													{/if}
+													<a
+														href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
+														class="btn flex-1 btn-sm btn-primary"
+													>
+														{edition.status === EditionStatus.ConceptAccepted
+															? 'Build your edition'
+															: edition.status === EditionStatus.Draft
+																? 'Continue proposal'
+																: [
+																			EditionStatus.ConceptSubmitted,
+																			EditionStatus.EditorialReview
+																	  ].includes(edition.status)
+																	? 'View proposal'
+																	: edition.status === EditionStatus.AlphaReview
+																		? 'View edition'
+																		: 'View workflow'}
+													</a>
+												</div>
+											</div>
+											<details class="mt-3 rounded-md border border-base-300">
+												<summary
+													class="cursor-pointer rounded-md px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary"
+													>Progress</summary
+												>
+												<div class="px-3 pb-3">
+													<div class="overflow-x-auto pb-2">
+														<div class="min-w-[460px]">
+															<WorkflowTimeline
+																currentStatus={edition.status}
+																showStatusDetails={false}
+																hrefForStatus={(status) => workflowStepHref(edition.id, status)}
+															/>
+														</div>
+													</div>
+													{#if [EditionStatus.FinalReview, EditionStatus.FinalRevisions, EditionStatus.FinalAccepted, EditionStatus.PublicationRequested].includes(edition.status)}<div
+															class="mt-3"
+														>
+															<FinalReviewProgress editionId={edition.id} />
+														</div>{/if}
+													{#if [EditionStatus.AlphaReview, EditionStatus.AlphaRevisions, EditionStatus.AlphaAccepted].includes(edition.status)}<div
+															class="mt-3"
+														>
+															<AlphaReviewProgress editionId={edition.id} />
+														</div>{/if}
+												</div>
+											</details>
+										</article>
+									{/each}
 								</div>
-							</details>
-						</article>
-					{/each}
-				</div>
+							{/if}
+						</section>
+					{/if}
+				{/each}
 			{/if}
 		{/if}
 

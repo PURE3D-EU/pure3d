@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import StudioContentField from '../../content/StudioContentField.svelte';
 	import { MAX_STUDIO_CONTENT_TEXT_LENGTH } from '../../content/studio-content';
 	import {
@@ -19,6 +19,7 @@
 		type TourMedia
 	} from './tour-library';
 	import { TOUR_MEDIA_ACCEPT, type TourMediaRegistry } from './tour-media';
+	import { scrubDraft } from '../studio-fields.svelte';
 
 	type PickRequest = { id: string; instanceId?: string };
 	type Tab = 'Articles' | 'Media' | 'Annotations';
@@ -31,6 +32,7 @@
 		instances,
 		registry,
 		onchange,
+		onpreview,
 		onpick
 	}: {
 		library?: TourLibrary;
@@ -38,6 +40,7 @@
 		instances: readonly { id: string; label: string }[];
 		registry: TourMediaRegistry;
 		onchange: (library: TourLibrary) => void | boolean;
+		onpreview?: (annotation?: TourAnnotation) => void;
 		onpick?: (request: PickRequest | null) => void;
 	} = $props();
 
@@ -47,6 +50,7 @@
 	let article = $state<TourArticle | null>(null);
 	let media = $state<TourMedia | null>(null);
 	let annotation = $state<TourAnnotation | null>(null);
+	let previewing = $state(false);
 	let pending = $state<PickRequest | null>(null);
 	let busy = $state(false);
 	let destroyed = false;
@@ -60,6 +64,22 @@
 			...new Set([...items.annotations.flatMap(({ tags }) => tags), ...(stop?.visibleTags ?? [])])
 		].sort((a, b) => a.localeCompare(b, 'en-GB'))
 	);
+	$effect(() => {
+		const draft = tab === 'Annotations' && previewing ? annotation : null;
+		const saved = draft && items.annotations.find(({ id }) => id === draft.id);
+		const point = draft?.anchor.localPoint;
+		const valid = point?.every((value) => Number.isFinite(value) && Math.abs(value) <= 1e12);
+		if (draft && !valid) return;
+		const preview =
+			draft && point && valid
+				? {
+						...(saved || { id: draft.id, title: 'Unsaved annotation', description: '', tags: [] }),
+						anchor: { instanceId: draft.anchor.instanceId, localPoint: [...point] as typeof point },
+						colour: draft.colour
+					}
+				: undefined;
+		untrack(() => onpreview?.(preview));
+	});
 
 	function message(exception: unknown) {
 		error = exception instanceof Error ? exception.message : 'The library could not be updated.';
@@ -172,6 +192,7 @@
 
 	function editAnnotation(item: TourAnnotation) {
 		cancelPick();
+		previewing = false;
 		annotation = {
 			...item,
 			anchor: { ...item.anchor, localPoint: [...item.anchor.localPoint] },
@@ -204,6 +225,7 @@
 		if (!annotation || !pending || (pending.instanceId && hit.instanceId !== pending.instanceId))
 			return;
 		annotation.anchor = { instanceId: hit.instanceId, localPoint: [...hit.point] };
+		previewing = true;
 		cancelPick();
 		status = 'Point selected. Apply the annotation to keep it.';
 	}
@@ -211,6 +233,7 @@
 	onDestroy(() => {
 		destroyed = true;
 		cancelPick();
+		onpreview?.();
 	});
 </script>
 
@@ -503,10 +526,12 @@
 									.filter(Boolean)
 							)
 						];
-						change(
-							{ ...items, annotations: upsert(items.annotations, { ...annotation, tags }) },
-							'Annotation applied to the draft.'
-						);
+						if (
+							change(
+								{ ...items, annotations: upsert(items.annotations, { ...annotation, tags }) },
+								'Annotation applied to the draft.'
+							)
+						) previewing = false;
 					}}
 				>
 					<label class="studio-field"
@@ -533,8 +558,11 @@
 						><span>Marker colour</span><input
 							type="color"
 							value={annotation.colour ?? '#a34029'}
-							onchange={(e: InputEvent) => {
-								if (annotation) annotation.colour = e.currentTarget.value;
+							oninput={(e: InputEvent) => {
+								if (annotation) {
+									annotation.colour = e.currentTarget.value;
+									previewing = true;
+								}
 							}}
 						/></label
 					>
@@ -563,7 +591,10 @@
 							value={annotation.anchor.instanceId}
 							onchange={(e: SelectEvent) => {
 								cancelPick();
-								if (annotation) annotation.anchor.instanceId = e.currentTarget.value;
+								if (annotation) {
+									annotation.anchor.instanceId = e.currentTarget.value;
+									previewing = true;
+								}
 							}}
 						>
 							{#each instances as item (item.id)}<option value={item.id}>{item.label}</option
@@ -598,15 +629,33 @@
 										min="-1000000000000"
 										max="1000000000000"
 										bind:value={annotation.anchor.localPoint[index]}
+										oninput={() => (previewing = true)}
+										{@attach scrubDraft(0.01)}
 										required
 									/></label
 								>
 							{/each}
 						</div>
 					</fieldset>
-					<button type="submit" class="studio-button btn-primary" disabled={!!pending}
-						>Apply annotation</button
-					>
+					<p class="studio-hint">
+						Colour and position preview on the stage. Apply to keep the edit. Use Edit anchors
+						to see markers hidden by this step’s filter.
+					</p>
+					<div class="studio-actions">
+						<button type="submit" class="studio-button btn-primary" disabled={!!pending}
+							>Apply annotation</button
+						>
+						<button
+							type="button"
+							class="studio-button"
+							onclick={() => {
+								cancelPick();
+								annotation = null;
+								previewing = false;
+								error = '';
+							}}>Cancel</button
+						>
+					</div>
 				</form>
 			{/key}
 		{/if}

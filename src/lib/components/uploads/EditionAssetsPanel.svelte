@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { pb } from '$lib/database/client';
 	import type { RecordModel } from 'pocketbase';
 	import ModelFilesUpload from './ModelFilesUpload.svelte';
@@ -16,6 +16,7 @@
 		disabled?: boolean;
 		onupdated?: (r: RecordModel) => void;
 		onbusychange?: (busy: boolean) => void;
+		studioLauncher?: Snippet<[busy: boolean]>;
 	};
 	let {
 		edition = $bindable(),
@@ -24,7 +25,8 @@
 		title,
 		disabled = false,
 		onupdated,
-		onbusychange
+		onbusychange,
+		studioLauncher
 	}: Props = $props();
 
 	function handleUpdated(r: RecordModel) {
@@ -96,9 +98,10 @@
 			onupdated={handleUpdated}
 			onbusychange={(busy) => (optimisationBusy = busy)}
 		/>
+		{@render studioLauncher?.(disabled || initializing || modelBusy || sceneBusy || editorBusy || optimisationBusy)}
 	</div>
 
-	<div class="rounded-xl border border-base-300 bg-base-100 p-5">
+	<div id="edition-model-files" tabindex="-1" class="scroll-mt-24 rounded-xl border border-base-300 bg-base-100 p-5">
 		<h3 class="mb-3 text-sm font-semibold tracking-wide text-base-content/50 uppercase">
 			3D Model Files
 		</h3>

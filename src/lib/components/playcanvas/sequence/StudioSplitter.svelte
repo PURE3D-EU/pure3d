@@ -118,8 +118,8 @@
 
 <style>
 	.studio-splitter {
-		display: grid;
-		place-items: center;
+		--studio-split-slop: 8px;
+		--studio-split-target-length: 24px;
 		position: relative;
 		z-index: 1;
 		min-inline-size: 0;
@@ -128,26 +128,46 @@
 		user-select: none;
 		color: #828781;
 	}
+	/* Widen the centre target without covering the neighbouring pane along the full edge. */
+	.studio-splitter::before,
 	.studio-splitter::after {
 		content: '';
+		position: absolute;
+		margin: auto;
+	}
+	.studio-splitter::after {
+		inset: 0;
 		border-radius: 999px;
 		background: currentColor;
+		pointer-events: none;
 	}
 	.studio-splitter[aria-orientation='vertical'] {
 		cursor: col-resize;
 		touch-action: pan-y pinch-zoom;
 	}
+	.studio-splitter[aria-orientation='vertical']::before {
+		inset-block: 0;
+		inset-inline:
+			calc(-1 * var(--studio-split-slop-start, var(--studio-split-slop)))
+			calc(-1 * var(--studio-split-slop-end, var(--studio-split-slop)));
+		block-size: min(100%, var(--studio-split-target-length));
+	}
 	.studio-splitter[aria-orientation='vertical']::after {
-		inline-size: 3px;
-		block-size: 26px;
+		inline-size: 2px;
+		block-size: 33.333%;
 	}
 	.studio-splitter[aria-orientation='horizontal'] {
 		cursor: row-resize;
 		touch-action: pan-x pinch-zoom;
 	}
+	.studio-splitter[aria-orientation='horizontal']::before {
+		inset-inline: 0;
+		inset-block: calc(-1 * var(--studio-split-slop));
+		inline-size: min(100%, var(--studio-split-target-length));
+	}
 	.studio-splitter[aria-orientation='horizontal']::after {
-		inline-size: 26px;
-		block-size: 3px;
+		inline-size: 33.333%;
+		block-size: 2px;
 	}
 	.studio-splitter:hover,
 	.studio-splitter.dragging,
@@ -158,5 +178,11 @@
 	.studio-splitter:focus-visible {
 		outline: 2px solid currentColor;
 		outline-offset: -2px;
+	}
+	@media (any-pointer: coarse) {
+		.studio-splitter {
+			--studio-split-slop: 10px;
+			--studio-split-target-length: 44px;
+		}
 	}
 </style>

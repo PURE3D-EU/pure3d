@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import type { GeoAsset, Placement } from './geo-map-model';
 	import type { createWorldMap } from './world-map';
+	import { scaleScrubRate, scrubDraft } from '../sequence/studio-fields.svelte';
 	import './world-map.css';
 
 	let {
@@ -204,6 +205,7 @@
 						min="-85.051129"
 						max="85.051129"
 						bind:value={lat}
+						{@attach scrubDraft(0.00001)}
 					/></label
 				>
 				<label for={`${uid}-lng`}
@@ -214,6 +216,7 @@
 						min="-180"
 						max="180"
 						bind:value={lng}
+						{@attach scrubDraft(0.00001)}
 					/></label
 				>
 				<label for={`${uid}-heading`}
@@ -222,6 +225,7 @@
 						type="number"
 						step="any"
 						bind:value={angle}
+						{@attach scrubDraft(0.25)}
 					/></label
 				>
 				<label for={`${uid}-scale`}
@@ -231,6 +235,7 @@
 						step="any"
 						min="0.000001"
 						bind:value={factor}
+						{@attach scrubDraft(scaleScrubRate)}
 					/></label
 				>
 			</fieldset>
@@ -249,7 +254,8 @@
 					type="number"
 					step="any"
 					value={elevation}
-					onchange={(event) => {
+					{@attach scrubDraft(0.025)}
+					oninput={(event) => {
 						const value = event.currentTarget.valueAsNumber;
 						if (Number.isFinite(value)) elevation = value;
 					}}

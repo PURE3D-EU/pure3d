@@ -1,6 +1,8 @@
 import { solarPosition, worldSunDirection } from '../authoring/solar';
 import { MAX_SEQUENCE_SECONDS } from './sequence-model';
 import { evaluateInspection } from './inspection/inspection';
+import { sampleSvxTransition } from './svx-reading';
+import { blendSequenceVisual } from './svx-visual';
 import type {
 	EvaluatedInstance,
 	EvaluatedSequence,
@@ -222,10 +224,11 @@ export function evaluateSequence(
 			stopId && manualIds.has(stopId) ? (stopId === manual?.id ? manualTime : -1) : time;
 		return clock >= start && clock < end ? clock - start : null;
 	};
-	return {
+	const destination: EvaluatedSequence = {
 		time,
 		activeStopId: activeStop?.id ?? null,
 		inspection,
+		visual: manual?.visual ?? sample(time, document.visual, undefined, undefined, stopKeys((stop) => stop.visual)).value,
 		camera: camera && {
 			...camera,
 			position: copyPoint(camera.position),
@@ -247,5 +250,45 @@ export function evaluateSequence(
 			.filter((clip) => cueTime(clip) !== null)
 			.map((clip) => ({ ...clip, anchor: clip.anchor && copyPoint(clip.anchor) })),
 		soundtrack: soundtrack.value && { ...soundtrack.value, time: time - soundtrack.since }
+	};
+	if (!manual?.transition || !options.transitionFrom || options.transitionSeconds === undefined)
+		return destination;
+	const { progress, factor, switched } = sampleSvxTransition(manual.transition, options.transitionSeconds);
+	if (progress >= 1) return destination;
+	const from = options.transitionFrom;
+	const current = switched ? destination : from;
+	const a = from.environment;
+	const b = destination.environment;
+	const previous = new Map(from.instances.map((instance) => [instance.id, instance]));
+	const instances = destination.instances.map((next) => {
+		const prior = previous.get(next.id);
+		if (!prior) return next;
+		return {
+			...(switched ? next : prior),
+			position: point(prior.position, next.position, factor),
+			rotation: prior.rotation.map((n, i) => angle(n, next.rotation[i], factor)) as SequencePoint,
+			scale: point(prior.scale, next.scale, factor).map((n) => Math.max(0.000001, n)) as SequencePoint,
+			opacity: Math.min(1, Math.max(0, mix(prior.opacity, next.opacity, factor)))
+		};
+	});
+	return {
+		...current,
+		time,
+		camera: from.camera && destination.camera ? view(from.camera, destination.camera, factor) : current.camera,
+		instances,
+		visual: blendSequenceVisual(from.visual, destination.visual, factor, switched),
+		sunDirection: from.sunDirection && destination.sunDirection
+			? point(from.sunDirection, destination.sunDirection, factor)
+			: current.sunDirection,
+		environment: {
+			...current.environment,
+			background: colour(a.background, b.background, Math.min(1, Math.max(0, factor))),
+			ambient: Math.max(0, mix(a.ambient, b.ambient, factor)),
+			keyIntensity: Math.max(0, mix(a.keyIntensity, b.keyIntensity, factor)),
+			keyAzimuth: angle(a.keyAzimuth, b.keyAzimuth, factor),
+			keyElevation: mix(a.keyElevation, b.keyElevation, factor),
+			exposure: Math.max(0.1, mix(a.exposure, b.exposure, factor)),
+			north: angle(a.north, b.north, factor)
+		}
 	};
 }

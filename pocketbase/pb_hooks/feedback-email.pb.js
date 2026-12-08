@@ -1,6 +1,12 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- PocketBase hooks use Goja's CommonJS loader. */
 onRecordCreateRequest((event) => {
-	for (const field of ['emailQueuedAt', 'emailAttemptedAt', 'emailSentAt'])
+	for (const field of [
+		'emailQueuedAt',
+		'emailAttemptedAt',
+		'emailSentAt',
+		'acknowledgementAttemptedAt',
+		'acknowledgementSentAt'
+	])
 		event.record.set(field, '');
 	event.record.set('emailAttempts', 0);
 	event.next();
@@ -22,55 +28,27 @@ onRecordUpdateRequest((event) => {
 		$os.getenv('PURE3D_FEEDBACK_EMAIL_ENABLED') === 'true'
 	);
 	for (const field in queue) event.record.set(field, queue[field]);
+	for (const field of ['acknowledgementAttemptedAt', 'acknowledgementSentAt'])
+		event.record.set(field, original.getString(field));
 	event.next();
 }, 'feedback');
 
-// Explicit opt-in only. Delivery failures never roll back or alter submitted feedback content.
-cronAdd('pure3d-feedback-email', '*/5 * * * *', () => {
+onRecordAfterCreateSuccess((event) => {
+	event.next();
 	const service = require(__hooks + '/feedback-email-service.cjs');
-	const settings = $app.settings();
-	if (!service.deliveryEnabled($os.getenv('PURE3D_FEEDBACK_EMAIL_ENABLED'), settings.smtp.enabled))
-		return;
-	const records = $app.findRecordsByFilter(
-		'feedback',
-		'emailQueuedAt != "" && emailSentAt = "" && emailAttempts < 5',
-		'emailQueuedAt',
-		50,
-		0
+	service.sendSubmittedFeedback(event.app, event.record);
+	service.sendSubmissionAcknowledgement(event.app, event.record);
+}, 'feedback');
+
+onRecordAfterUpdateSuccess((event) => {
+	const service = require(__hooks + '/feedback-email-service.cjs');
+	const submitted = service.shouldQueue(
+		event.record.original().getString('status'),
+		event.record.getString('status')
 	);
-	const recipientEmails = $app
-		.findAllRecords('feedbackRecipients')
-		.map((record) => record.getString('email'));
-	for (const feedback of records) {
-		try {
-			feedback.set('emailAttempts', feedback.getInt('emailAttempts') + 1);
-			feedback.set('emailAttemptedAt', new Date().toISOString());
-			$app.save(feedback);
-			const delivery = service.createDelivery(
-				{
-					participantName: feedback.getString('participantName'),
-					participantEmail: feedback.getString('participantEmail'),
-					category: feedback.getString('category'),
-					severity: feedback.getString('severity'),
-					pageUrl: feedback.getString('pageUrl'),
-					editionUrl: feedback.getString('editionUrl'),
-					feedbackHtml: feedback.getString('feedbackHtml')
-				},
-				recipientEmails
-			);
-			if (!delivery.recipients.length) throw new Error('No feedback email recipients configured.');
-			$app.newMailClient().send(
-				new MailerMessage({
-					from: { address: settings.meta.senderAddress, name: settings.meta.senderName },
-					bcc: delivery.recipients.map((address) => ({ address })),
-					subject: delivery.subject,
-					text: delivery.body
-				})
-			);
-			feedback.set('emailSentAt', new Date().toISOString());
-			$app.save(feedback);
-		} catch {
-			console.error('Feedback email delivery failed for feedback ' + feedback.id);
-		}
+	event.next();
+	if (submitted) {
+		service.sendSubmittedFeedback(event.app, event.record);
+		service.sendSubmissionAcknowledgement(event.app, event.record);
 	}
-});
+}, 'feedback');

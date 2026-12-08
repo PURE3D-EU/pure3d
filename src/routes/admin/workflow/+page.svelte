@@ -20,6 +20,7 @@
 		getTargetStatusFromVerdict
 	} from '$lib/utils/review-helpers';
 	import AlphaEditorialPanel from '$lib/components/workflow/AlphaEditorialPanel.svelte';
+	import EditorialMessages from '$lib/components/workflow/EditorialMessages.svelte';
 	import FinalEditorialPanel from '$lib/components/workflow/FinalEditorialPanel.svelte';
 	import WorkflowTimeline from '$lib/components/workflow/WorkflowTimeline.svelte';
 	import FloatingSelect from '$lib/components/ui/FloatingSelect.svelte';
@@ -1114,6 +1115,7 @@
 							: 'Open publication request details'
 					)}
 				</div>
+				<EditorialMessages editionId={edition.id} editorial />
 				{@render advancedActions(edition)}
 			</div>
 		{/if}
@@ -1336,6 +1338,7 @@
 					</div>
 				{/if}
 
+				<EditorialMessages editionId={edition.id} editorial />
 				{@render advancedActions(edition)}
 
 			</div>

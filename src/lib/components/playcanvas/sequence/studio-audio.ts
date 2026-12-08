@@ -84,12 +84,6 @@ export function studioAudio(onerror: (message: string) => void) {
 					channel.source = context.createMediaElementSource(media);
 					channel.spatial = context.createPanner();
 					channel.spatial.panningModel = 'HRTF';
-					channel.spatial.refDistance = cue.radius ?? 1;
-					[
-						channel.spatial.positionX.value,
-						channel.spatial.positionY.value,
-						channel.spatial.positionZ.value
-					] = cue.position;
 					channel.source.connect(channel.spatial).connect(context.destination);
 				}
 				media.onerror = () =>
@@ -103,6 +97,11 @@ export function studioAudio(onerror: (message: string) => void) {
 			}
 			if (!channel) continue;
 			const { media } = channel;
+			if (channel.spatial && cue.position) {
+				const panner = channel.spatial;
+				panner.refDistance = cue.radius ?? 1;
+				[panner.positionX.value, panner.positionY.value, panner.positionZ.value] = cue.position;
+			}
 			media.volume = cue.volume;
 			media.loop = cue.loop;
 			const duration = media.duration;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { SequenceCamera } from '../sequence-model';
+	import { studioFields } from '../studio-fields.svelte';
 	import type {
 		InspectionClip,
 		InspectionMaterial,
@@ -24,7 +25,7 @@
 		selectedId?: string | null;
 		inspection?: StepInspection;
 		tapePicking?: boolean;
-		onchange: (next: StepInspection) => void;
+		onchange: (next: StepInspection, input?: HTMLInputElement) => void;
 		onpicktape: (instanceId: string | null) => void;
 		oncapturecamera: () => SequenceCamera | null;
 		onrestorecamera?: () => void;
@@ -43,14 +44,15 @@
 	);
 	let clipPercent = $derived(Math.round((effect?.clip?.position ?? 0.5) * 100));
 	const defaultClip: InspectionClip = { axis: 'x', position: 0.5 };
+	const fields = studioFields();
 
-	function updateObject(change: Partial<ObjectInspection>) {
+	function updateObject(change: Partial<ObjectInspection>, input?: HTMLInputElement) {
 		if (!stopId || !selected) return;
 		const next = { ...effect, ...change };
 		const objects = { ...inspection?.objects };
 		if (next.material || next.clip || next.tape) objects[selected.id] = next;
 		else delete objects[selected.id];
-		onchange({ ...inspection, objects });
+		onchange({ ...inspection, objects }, input);
 	}
 </script>
 
@@ -172,12 +174,11 @@
 								min="0"
 								max="100"
 								step="1"
-								value={clipPercent}
 								aria-valuetext={`${clipPercent}% of source extent`}
-								oninput={(event: ControlEvent<HTMLInputElement>) =>
-									updateObject({
-										clip: { ...clip, position: event.currentTarget.valueAsNumber / 100 }
-									})}
+								{@attach fields.number(
+									() => clipPercent,
+									(value, input) => updateObject({ clip: { ...clip, position: value / 100 } }, input)
+								)}
 							/>
 						</label>
 						<label class="studio-check">

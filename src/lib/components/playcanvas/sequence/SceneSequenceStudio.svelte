@@ -21,7 +21,7 @@
 	import TourStepEditor from './TourStepEditor.svelte';
 	import TourLibraryEditor from './library/TourLibraryEditor.svelte';
 	import TourLibraryReader from './library/TourLibraryReader.svelte';
-	import { annotationMarkers } from './library/tour-library';
+	import { annotationMarkers, type TourAnnotation } from './library/tour-library';
 	import { TourMediaRegistry } from './library/tour-media';
 	import InspectionInspector from './inspection/InspectionInspector.svelte';
 	import { evaluateInspection, type StepInspection } from './inspection/inspection';
@@ -36,6 +36,7 @@
 	} from './tour-steps';
 	import StudioSplitter from './StudioSplitter.svelte';
 	import { StudioPane } from './studio-pane.svelte';
+	import { provideStudioFields } from './studio-fields.svelte';
 	import { activeSequenceStop, evaluateSequence } from './sequence-evaluate';
 	import {
 		MAX_SEQUENCE_BYTES,
@@ -74,6 +75,7 @@
 	} from './studio-document';
 	import { studioAudio } from './studio-audio';
 	import type { Tour } from '../authoring/tour-model';
+	import type { EditionStudioContext } from '../edition-studio';
 	import './studio-interface.css';
 
 	let {
@@ -81,17 +83,23 @@
 		legacyOpen = false,
 		draftDirty = $bindable(false),
 		legacyCopy,
-		onlegacy
+		onlegacy,
+		editionContext,
+		onclose,
+		onmodels
 	}: {
 		active?: boolean;
 		legacyOpen?: boolean;
 		draftDirty?: boolean;
 		legacyCopy?: { tour: Tour; sourceMedia: StudioArchive['sourceMedia']; file?: File };
-		onlegacy: () => void;
+		onlegacy?: () => void;
+		editionContext?: EditionStudioContext;
+		onclose?: () => void;
+		onmodels?: () => void;
 	} = $props();
 
 	type Mode = 'setup' | 'timeline' | 'reader';
-	let mode = $state<Mode>('reader');
+	let mode = $state<Mode>(untrack(() => editionContext ? 'setup' : 'reader'));
 	let stepPanel = $state(false);
 	const compact = new MediaQuery('(max-width: 48rem)');
 	const outlineWidth = new StudioPane('outline-width');
@@ -145,10 +153,19 @@
 	const sideLabel = $derived(
 		mode === 'setup' ? 'Scene properties' : mode === 'timeline' ? 'Tour controls' : 'Tour reader'
 	);
-	let archive = $state.raw<StudioArchive>(studioArchive(validateSequence(partnerShowcase())));
-	const doc = $derived(archive.sequence);
+	let archive = $state.raw<StudioArchive>(untrack(() =>
+		editionContext?.initial ?? studioArchive(validateSequence(partnerShowcase()))
+	));
+	let fieldPreview = $state.raw<{
+		input: HTMLElement;
+		next: SequenceDocument;
+		complete?: (committed: boolean) => void;
+	}>();
+	const doc = $derived(fieldPreview?.next ?? archive.sequence);
 	let baseline = $state('');
-	const dirty = $derived(!!baseline && JSON.stringify(archive) !== baseline);
+	const committedDirty = $derived(!!baseline && JSON.stringify(archive) !== baseline);
+	const dirty = $derived(committedDirty || !!fieldPreview);
+	provideStudioFields(finishField);
 	$effect(() => {
 		draftDirty = dirty;
 	});
@@ -157,13 +174,15 @@
 	let ready = $state(false);
 	let saving = $state(false);
 	let error = $state('');
-	let status = $state('Partner showcase · local only');
+	let status = $state(untrack(() => editionContext
+		? 'Edition workspace · browser draft only. Voyager and publication are unchanged.'
+		: 'Partner showcase · local only'));
 	let leaving = false;
 	let past = $state.raw<StudioArchive[]>([]);
 	let future = $state.raw<StudioArchive[]>([]);
 	let stage = $state.raw<ReturnType<typeof SceneStage>>();
 	let stageRevision = $state(0);
-	let selectedId = $state<string | null>('codex');
+	let selectedId = $state<string | null>(untrack(() => archive.sequence.instances[0]?.id ?? null));
 	const instance = $derived(doc.instances.find((entry) => entry.id === selectedId));
 	let tool = $state<StageTool>('select');
 	let measurement = $state.raw<StageMeasurement | null>(null);
@@ -186,14 +205,14 @@
 	let resolveErrors = $state.raw<Record<string, string>>({});
 	const assets = $derived(
 		Object.fromEntries(
-			doc.instances.map(({ id, asset }) => [
+			archive.sequence.instances.map(({ id, asset }) => [
 				id,
 				asset.kind === 'local' ? localFiles[asset.id] : remoteFiles[asset.id]
 			])
 		)
 	);
 	const missingFiles = $derived(
-		doc.instances.filter(
+		archive.sequence.instances.filter(
 			({ asset }, i, list) =>
 				asset.kind === 'local' &&
 				!localFiles[asset.id] &&
@@ -207,24 +226,29 @@
 	let manualTime = $state(0);
 	let waitId = $state<string | null>(null);
 	const readerStops = $derived(orderedTourSteps(doc));
+	const committedStops = $derived(orderedTourSteps(archive.sequence));
 	const readStop = $derived(activeSequenceStop(doc, time, manualStopId ?? undefined));
 	let editStopId = $state<string | null>(null);
 	const editStop = $derived(doc.stops.find(({ id }) => id === editStopId) ?? readStop);
 	const registry = new TourMediaRegistry();
 	let libraryEditor: ReturnType<typeof TourLibraryEditor> | undefined = $state();
 	let guide: HTMLDialogElement;
+	let editionSources = $state<HTMLDialogElement>();
 	let surfacePick = $state.raw<{ id: string; instanceId?: string } | null>(null);
 	let tapeStart = $state.raw<StageSurfaceHit>();
 	let pickingTape = $state(false);
 	const inspectionOpen = $derived(mode === 'timeline' && stepPanel && !playing);
 	const libraryOpen = $derived(inspectionOpen);
 	let editAnchors = $state(false);
+	let annotationPreview = $state.raw<TourAnnotation>();
+	let locationPreview = $state.raw<NonNullable<SequenceDocument['environment']['location']>>();
 	let readingRevision = $state(0);
 	const presentation = $derived(mode !== 'setup');
 	const anchorTools = $derived(inspectionOpen && (editAnchors || !!surfacePick));
 	const setupDoc = $derived<SequenceDocument>({
 		...doc,
 		instances: doc.instances.map((item) => ({ ...item, tracks: {} })),
+		environment: locationPreview ? { ...doc.environment, location: locationPreview } : doc.environment,
 		cameraKeys: [],
 		environmentTracks: {},
 		audio: [],
@@ -237,11 +261,25 @@
 			? evaluateSequence(setupDoc, 0)
 			: evaluateSequence(doc, time, { manualStopId: manualStopId ?? undefined, manualTime })
 	);
+	const presentationLibrary = $derived.by(() => {
+		const library = doc.library;
+		if (!libraryOpen || !annotationPreview) return library;
+		const annotations = library?.annotations ?? [];
+		const provisional = annotationPreview;
+		return {
+			media: library?.media ?? [],
+			articles: library?.articles ?? [],
+			stops: library?.stops ?? [],
+			annotations: annotations.some(({ id }) => id === provisional.id)
+				? annotations.map((item) => (item.id === provisional.id ? provisional : item))
+				: [...annotations, provisional]
+		};
+	});
 	const markers = $derived(
 		anchorTools
-			? annotationMarkers(doc.library)
+			? annotationMarkers(presentationLibrary)
 			: presentation
-				? annotationMarkers(doc.library, frame.activeStopId)
+				? annotationMarkers(presentationLibrary, frame.activeStopId)
 				: []
 	);
 	let audioEnabled = $state(false);
@@ -266,12 +304,12 @@
 		});
 		baseline = JSON.stringify(archive);
 		try {
-			stored = currentStudioDraft();
+			stored = currentStudioDraft(editionContext?.scope);
 			if (stored) {
-				const saved = parseStudioArchive(stored);
+				const saved = parseStudioArchive(stored, editionContext?.scope);
 				useArchive(saved, true);
 				mode = 'setup';
-				status = 'Saved local scene reopened.';
+				status = editionContext ? 'This edition’s browser draft reopened.' : 'Saved local scene reopened.';
 			}
 		} catch (reason) {
 			corrupt = !!stored;
@@ -305,10 +343,18 @@
 		navigation.cancel();
 		ask(
 			'Leave Studio?',
-			'Save or export before leaving to keep unsaved changes in either workspace.',
+			editionContext
+				? 'Save the browser draft or export JSON before leaving to keep your Studio changes.'
+				: 'Save or export before leaving to keep unsaved changes in either workspace.',
 			() => {
 				leaving = true;
-				void goto(destination.href).catch((reason) => {
+				if (editionContext && navigation.type === 'popstate' && navigation.delta) {
+					history.go(navigation.delta);
+					return;
+				}
+				void goto(destination.href, editionContext && destination.pathname === location.pathname
+					? { noScroll: !destination.hash, replaceState: true, keepFocus: true }
+					: undefined).catch((reason) => {
 					leaving = false;
 					fail(reason);
 				});
@@ -317,7 +363,7 @@
 	});
 
 	$effect(() => {
-		if (!active || !ready || !legacyCopy || seenCopy === legacyCopy) return;
+		if (editionContext || !active || !ready || !legacyCopy || seenCopy === legacyCopy) return;
 		seenCopy = legacyCopy;
 		const copy = legacyCopy;
 		untrack(() => {
@@ -356,7 +402,9 @@
 	$effect(() => {
 		if (!ready || !active) return;
 		const ids = new Set(
-			doc.instances.filter(({ asset }) => asset.kind === 'catalogue').map(({ asset }) => asset.id)
+			archive.sequence.instances
+				.filter(({ asset }) => asset.kind === (editionContext ? 'edition' : 'catalogue'))
+				.map(({ asset }) => asset.id)
 		);
 		untrack(() => {
 			for (const id of ids) void resolveAsset(id);
@@ -376,7 +424,9 @@
 	});
 	$effect(() => {
 		if (!ready) return;
-		const audioFrame = frame;
+		const audioFrame = fieldPreview?.complete
+			? evaluateSequence(archive.sequence, time, { manualStopId: manualStopId ?? undefined, manualTime })
+			: frame;
 		const enabled = active && mode !== 'setup' && audioEnabled;
 		const running = playing;
 		untrack(() => audio?.sync(audioFrame, enabled, running));
@@ -390,17 +440,18 @@
 		const advance = (now: number) => {
 			const elapsed = Math.max(0, (now - origin) / 1000);
 			if (manualStopId) {
-				const end = manualEnd(manualStopId);
+				const end = manualEnd(manualStopId, archive.sequence);
 				manualTime = Math.min(manualOrigin + elapsed, Math.max(0, end - 0.0001));
 				if (manualTime >= end - 0.0001) playing = false;
 			} else {
-				const next = Math.min(doc.duration, timelineOrigin + elapsed);
-				const wait = readerStops.find(
+				const sequence = archive.sequence;
+				const next = Math.min(sequence.duration, timelineOrigin + elapsed);
+				const wait = committedStops.find(
 					(stop) =>
 						stop.mode === 'wait' && stop.time !== null && stop.time > time && stop.time <= next
 				);
 				time = wait?.time ?? next;
-				if (wait || time >= doc.duration) {
+				if (wait || time >= sequence.duration) {
 					waitId = wait?.id ?? null;
 					playing = false;
 				}
@@ -424,6 +475,7 @@
 		confirmation.querySelector<HTMLButtonElement>('[value=cancel]')?.focus();
 	}
 	function useArchive(next: StudioArchive, saved = false) {
+		finishField(undefined, true);
 		cancelSurfacePick();
 		archive = next;
 		if (saved) baseline = JSON.stringify(next);
@@ -438,18 +490,42 @@
 		infos = {};
 		stageRevision++;
 	}
-	function change(next: SequenceDocument) {
+	function finishField(input?: HTMLElement, cancel = false) {
+		const preview = fieldPreview;
+		if (!preview || (input && input !== preview.input)) return;
+		fieldPreview = undefined;
+		const committed =
+			!cancel &&
+			(!(preview.input instanceof HTMLInputElement) || (!!preview.input.value && preview.input.validity.valid)) &&
+			commit(preview.next);
+		preview.complete?.(committed);
+	}
+	function change(
+		next: SequenceDocument,
+		input?: HTMLElement,
+		complete?: (committed: boolean) => void
+	) {
+		if (input) {
+			if (fieldPreview && fieldPreview.input !== input) finishField();
+			fieldPreview = { input, next, complete };
+			return true;
+		}
+		finishField();
+		return commit(next);
+	}
+	function commit(next: SequenceDocument) {
 		try {
+			const previous = archive.sequence;
 			if (
-				doc.stops.some(({ id }) => !next.stops.some((stop) => stop.id === id)) ||
-				doc.instances.some(({ id }) => !next.instances.some((item) => item.id === id))
+				previous.stops.some(({ id }) => !next.stops.some((stop) => stop.id === id)) ||
+				previous.instances.some(({ id }) => !next.instances.some((item) => item.id === id))
 			)
 				next = pruneTourReferences(next);
 			const checked = validateSequence(next);
-			if (JSON.stringify(checked) === JSON.stringify(doc)) return true;
+			if (JSON.stringify(checked) === JSON.stringify(previous)) return true;
 			past = [...past.slice(-39), archive];
 			future = [];
-			archive = studioArchive(checked, archive.sourceMedia);
+			archive = { ...archive, sequence: checked };
 			if (!archive.sequence.instances.find(({ id }) => id === selectedId)) selectedId = null;
 			if (!archive.sequence.stops.find(({ id }) => id === manualStopId)) manualStopId = null;
 			if (!archive.sequence.stops.find(({ id }) => id === waitId)) waitId = null;
@@ -462,6 +538,7 @@
 		}
 	}
 	function undo(redo = false) {
+		finishField();
 		const stack = redo ? future : past;
 		const next = stack.at(-1);
 		if (!next) return;
@@ -486,13 +563,16 @@
 		measurement = null;
 		if (tool === 'calibrate') tool = 'select';
 	}
-	function updateInstance(id: string, patch: Partial<SequenceInstance>) {
+	function updateInstance(id: string, patch: Partial<SequenceInstance>, input?: HTMLInputElement) {
 		measurement = null;
 		if (tool === 'calibrate') tool = 'select';
-		change({
-			...doc,
-			instances: doc.instances.map((item) => (item.id === id ? { ...item, ...patch } : item))
-		});
+		change(
+			{
+				...doc,
+				instances: doc.instances.map((item) => (item.id === id ? { ...item, ...patch } : item))
+			},
+			input
+		);
 	}
 	function transform(id: string, patch: Partial<SequenceTransform>) {
 		if (mode !== 'setup') return;
@@ -537,24 +617,26 @@
 	}
 	async function resolveAsset(id: string, retry = false) {
 		if (remoteFiles[id] || resolving.has(id) || (resolveErrors[id] && !retry)) return;
-		const entry = catalogueAsset(id);
-		if (!entry) return;
+		const entry = editionContext ? undefined : catalogueAsset(id);
+		if (!editionContext && !entry) return;
 		resolving.add(id);
 		if (retry) {
 			const { [id]: _, ...rest } = resolveErrors;
 			resolveErrors = rest;
 		}
 		try {
-			const source = await entry.resolve();
+			const source = editionContext
+				? await editionContext.resolveAsset(id, lifetime.signal)
+				: {
+					kind: entry!.kind,
+					name: entry!.name,
+					...(await entry!.resolve()),
+					initialRotation: sourceOrientation(id)
+				};
 			if (!lifetime.signal.aborted)
 				remoteFiles = {
 					...remoteFiles,
-					[id]: {
-						kind: entry.kind,
-						name: entry.name,
-						...source,
-						initialRotation: sourceOrientation(id)
-					}
+					[id]: source
 				};
 		} catch (reason) {
 			if (!lifetime.signal.aborted)
@@ -633,6 +715,7 @@
 	}
 	async function save(replace = false) {
 		if (saving) return;
+		finishField();
 		if (corrupt && !replace) {
 			ask(
 				'Replace the unreadable draft?',
@@ -644,32 +727,57 @@
 		saving = true;
 		error = '';
 		try {
-			stored = await saveStudioDraft(archive, stored);
+			await editionContext?.authorise();
+			if (lifetime.signal.aborted) return;
+			stored = await saveStudioDraft(archive, stored, editionContext?.scope);
 			baseline = stored;
 			corrupt = false;
-			status = 'Draft saved in this browser. Nothing was published.';
+			status = editionContext
+				? 'Browser draft saved for this edition. Voyager and publication are unchanged.'
+				: 'Draft saved in this browser. Nothing was published.';
 		} catch (reason) {
 			fail(reason);
 		} finally {
 			saving = false;
 		}
 	}
-	function reopen() {
+	async function reopen() {
 		try {
-			const raw = currentStudioDraft();
+			await editionContext?.authorise();
+			if (lifetime.signal.aborted) return;
+			const raw = currentStudioDraft(editionContext?.scope);
 			if (!raw) throw new Error('There is no saved Studio draft on this device yet.');
-			const reopened = parseStudioArchive(raw);
+			const reopened = parseStudioArchive(raw, editionContext?.scope);
 			const apply = () => {
+				try {
+					editionContext?.scope.assertSession();
+				} catch (reason) {
+					fail(reason);
+					return;
+				}
 				stored = raw;
 				corrupt = false;
 				useArchive(reopened, true);
 				mode = 'setup';
-				status = 'Saved scene reopened. Reselect any local files to view them.';
+				status = editionContext
+					? 'This edition’s browser draft reopened.'
+					: 'Saved scene reopened. Reselect any local files to view them.';
 				error = '';
 			};
 			if (dirty)
 				ask('Reopen the saved draft?', 'Edits made since your last save will be discarded.', apply);
 			else apply();
+		} catch (reason) {
+			fail(reason);
+		}
+	}
+	async function exportScene() {
+		try {
+			await editionContext?.authorise();
+			if (lifetime.signal.aborted) return;
+			finishField();
+			exportStudioArchive(archive, editionContext?.scope);
+			status = 'JSON exported. Source assets are not included.';
 		} catch (reason) {
 			fail(reason);
 		}
@@ -734,10 +842,10 @@
 		readingRevision++;
 		void tick().then(() => stage?.restoreCamera());
 	}
-	function manualEnd(id: string) {
+	function manualEnd(id: string, document = doc) {
 		return Math.max(
 			0,
-			...[...doc.audio, ...doc.story].filter((cue) => cue.stopId === id).map((cue) => cue.end)
+			...[...document.audio, ...document.story].filter((cue) => cue.stopId === id).map((cue) => cue.end)
 		);
 	}
 	function seekManual(id: string | null, seconds = 0) {
@@ -806,6 +914,7 @@
 
 	function switchMode(next: Mode) {
 		if (mode === next) return;
+		finishField();
 		playing = false;
 		audioEnabled = false;
 		measurement = null;
@@ -842,6 +951,23 @@
 			}
 			return true;
 		} catch (reason) {
+			fail(reason);
+			return false;
+		}
+	}
+	function editStep(stop: SequenceStop, next: SequenceStop, input?: HTMLInputElement) {
+		if (!input)
+			return edit(() => updateTourStep(doc, stop, next), stop.time === next.time ? undefined : next.id);
+		const previous = archive.sequence.stops.find(({ id }) => id === stop.id);
+		if (!previous) return false;
+		try {
+			return change(updateTourStep(archive.sequence, previous, next), input, (applied) => {
+				if (!applied || previous.time === next.time) return;
+				const saved = archive.sequence.stops.find(({ id }) => id === stop.id);
+				if (saved) selectStep(saved);
+			});
+		} catch (reason) {
+			finishField(input, true);
 			fail(reason);
 			return false;
 		}
@@ -920,12 +1046,15 @@
 		pickingTape = false;
 		libraryEditor?.cancelPick();
 	}
-	function setInspection(stopId: string, inspection: StepInspection) {
+	function setInspection(stopId: string, inspection: StepInspection, input?: HTMLInputElement) {
 		if (doc.stops.some(({ id }) => id === stopId))
-			change({
-				...doc,
-				inspection: { byStop: { ...doc.inspection?.byStop, [stopId]: inspection } }
-			});
+			change(
+				{
+					...doc,
+					inspection: { byStop: { ...doc.inspection?.byStop, [stopId]: inspection } }
+				},
+				input
+			);
 	}
 	function pickTape(instanceId: string | null) {
 		cancelSurfacePick();
@@ -995,13 +1124,40 @@
 	id="scene-sequence-studio"
 	hidden={!active}
 	class:with-timeline={mode === 'timeline' && !stepPanel}
+	onpointerdowncapture={(event) => {
+		const owner = fieldPreview?.input;
+		const target = event.target;
+		// Some browsers do not move focus when clicking a toolbar button.
+		if (
+			event.isPrimary &&
+			owner &&
+			target instanceof Element &&
+			!owner.contains(target) &&
+			target.closest('label')?.control !== owner
+		)
+			finishField();
+	}}
 >
 	<header class="studio-top">
 		<div class="studio-brand">
-			<a href={resolve('/3d-lab')} class="studio-button" aria-label="Back to 3D Lab">←</a>
+			{#if editionContext}
+				<button
+					type="button"
+					class="studio-button"
+					data-studio-return
+					aria-label="Close Studio and return to edition workflow"
+					onclick={onclose}>←</button
+				>
+			{:else}
+				<a href={resolve('/3d-lab')} class="studio-button" aria-label="Back to 3D Lab">←</a>
+			{/if}
 			<div>
 				<h1>PURE3D <span>Studio</span></h1>
-				<p class="overline">Scene authoring / local</p>
+				{#if editionContext}
+					<p class="overline max-w-48 truncate" title={editionContext.title}>{editionContext.title}</p>
+				{:else}
+					<p class="overline">Scene authoring / local</p>
+				{/if}
 			</div>
 		</div>
 		<nav aria-label="Studio workspaces" class="studio-switch">
@@ -1028,16 +1184,20 @@
 		</nav>
 		<div class="studio-actions studio-top-actions">
 			<span class="draft-marker" class:changed={dirty}
-				>{dirty ? 'Unsaved changes' : 'Local draft'}</span
+				>{dirty ? 'Unsaved changes' : editionContext ? 'Browser draft' : 'Local draft'}</span
 			>
-			<button class="studio-button" onclick={() => guide.showModal()}>Tutorial</button>
+			{#if editionContext}
+				<button class="studio-button" onclick={() => editionSources?.showModal()}>Edition sources</button>
+			{:else}
+				<button class="studio-button" onclick={() => guide.showModal()}>Tutorial</button>
+			{/if}
 			<details class="studio-file" bind:this={filePane}>
 				<summary class="studio-button">File <span aria-hidden="true">⌄</span></summary>
 				<div class="studio-menu">
 					<button type="button" class="studio-button" onclick={resetPanelSizes}
 						>Reset panel sizes</button
 					>
-					<button
+					{#if !editionContext}<button
 						class="studio-button"
 						onclick={() => {
 							filePane.open = false;
@@ -1057,27 +1217,22 @@
 							filePane.open = false;
 							openNew('tutorial');
 						}}>Open worked tutorial</button
-					>
+					>{/if}
 					<button
 						class="studio-button"
 						onclick={() => {
 							filePane.open = false;
-							reopen();
+							void reopen();
 						}}>Reopen saved draft</button
 					>
 					<button
 						class="studio-button"
 						onclick={() => {
 							filePane.open = false;
-							try {
-								exportStudioArchive(archive);
-								status = 'JSON exported. Source assets are not included.';
-							} catch (reason) {
-								fail(reason);
-							}
+							void exportScene();
 						}}>Export scene JSON</button
 					>
-					<label class="studio-button studio-import"
+					{#if !editionContext}<label class="studio-button studio-import"
 						>Import scene JSON<input
 							type="file"
 							accept=".json,application/json"
@@ -1092,16 +1247,16 @@
 						class="studio-button"
 						onclick={() => {
 							filePane.open = false;
-							onlegacy();
+							onlegacy?.();
 						}}>Original editor, World and Voyager</button
-					>
+					>{/if}
 				</div>
 			</details>
 			<button
 				type="button"
 				class="studio-button btn-primary"
 				disabled={saving || !ready}
-				onclick={() => void save()}>{saving ? 'Saving…' : 'Save draft'}</button
+				onclick={() => void save()}>{saving ? 'Saving…' : editionContext ? 'Save browser draft' : 'Save draft'}</button
 			>
 		</div>
 	</header>
@@ -1168,7 +1323,7 @@
 					<button
 						class="studio-button wide"
 						onclick={() => picker.showModal()}
-						disabled={doc.instances.length >= instanceLimit}
+						disabled={doc.instances.length >= instanceLimit || (editionContext && !editionContext.entries.length)}
 						><Plus aria-hidden="true" /> Add model</button
 					>
 					{#if missingFiles.length}
@@ -1265,7 +1420,7 @@
 						)}
 							{#key frame.activeStopId}
 								<TourLibraryReader
-									library={doc.library}
+									library={presentationLibrary}
 									{frame}
 									{storyPins}
 									{annotationPins}
@@ -1323,9 +1478,14 @@
 				{#if !doc.instances.length}
 					<div class="stage-empty">
 						<Cube aria-hidden="true" />
-						<h2>Add your first model</h2>
-						<p>Choose an existing asset or open a self-contained file from this device.</p>
-						{#if mode !== 'reader'}<button
+						<h2>{editionContext && !editionContext.entries.length ? 'No supported edition model' : 'Add your first model'}</h2>
+						{#if editionContext && !editionContext.entries.length}
+							<p>Studio supports self-contained GLB files and compatible Gaussian PLY files. Voyager can still use the original scene.</p>
+							<button class="studio-button" onclick={onmodels}>Return to edition model files</button>
+						{:else}
+							<p>{editionContext ? 'Choose a model from this edition.' : 'Choose an existing asset or open a self-contained file from this device.'}</p>
+						{/if}
+						{#if mode !== 'reader' && (!editionContext || editionContext.entries.length)}<button
 								class="studio-button btn-primary"
 								onclick={() => picker.showModal()}>Add model</button
 							>{/if}
@@ -1337,6 +1497,9 @@
 								? 'No model could be resolved.'
 								: 'Resolving scene assets…'}
 						</p>
+						{#if editionContext && Object.keys(resolveErrors).length}
+							<button class="studio-button" onclick={onmodels}>Return to edition model files</button>
+						{/if}
 					</div>
 				{/if}
 				{#if mode === 'setup' && doc.instances.length}
@@ -1410,8 +1573,10 @@
 							measuring={tool === 'calibrate'}
 							credit={instance.asset.kind === 'catalogue'
 								? catalogueAsset(instance.asset.id)?.credit
-								: 'Local file. Not uploaded or included in exported JSON.'}
-							onupdate={(patch) => updateInstance(instance.id, patch)}
+								: instance.asset.kind === 'edition'
+									? 'Edition model reference. The file is not included in exported JSON.'
+									: 'Local file. Not uploaded or included in exported JSON.'}
+							onupdate={(patch, input) => instance && updateInstance(instance.id, patch, input)}
 							onground={ground}
 							onmeasure={measure}
 							oncalibrate={(metresPerUnit) => {
@@ -1424,7 +1589,9 @@
 				{:else}
 					<SceneEnvironmentInspector
 						environment={doc.environment}
-						onupdate={(patch) => change({ ...doc, environment: { ...doc.environment, ...patch } })}
+						onpreviewlocation={(location) => (locationPreview = location)}
+						onupdate={(patch, input) =>
+							change({ ...doc, environment: { ...doc.environment, ...patch } }, input)}
 					/>
 				{/if}
 			</aside>
@@ -1511,11 +1678,7 @@
 							oncreate={() => captureStep()}
 							onrecapture={captureStep}
 							onrestore={() => stage?.restoreCamera()}
-							onupdate={(stop, next) =>
-								edit(
-									() => updateTourStep(doc, stop, next),
-									stop.time === next.time ? undefined : next.id
-								)}
+							onupdate={editStep}
 							onmove={(stop, direction) =>
 								edit(() => reorderTourStep(doc, stop, direction), stop.id)}
 							onduplicate={(stop) => {
@@ -1537,7 +1700,7 @@
 									{selectedId}
 									inspection={evaluateInspection(doc.inspection, item.id)}
 									tapePicking={pickingTape}
-									onchange={(next) => setInspection(item.id, next)}
+									onchange={(next, input) => setInspection(item.id, next, input)}
 									onpicktape={pickTape}
 									oncapturecamera={() => stage?.captureCamera() ?? null}
 									onrestorecamera={() => stage?.restoreCamera()}
@@ -1553,6 +1716,7 @@
 									instances={doc.instances}
 									{registry}
 									onchange={(library) => change({ ...doc, library })}
+									onpreview={(annotation) => (annotationPreview = annotation)}
 									onpick={(request) => {
 										if (request) {
 											if (request.instanceId && assets[request.instanceId]?.kind !== 'mesh') {
@@ -1631,11 +1795,13 @@
 			<TimelineEditor
 				layoutPanes={timelinePanes}
 				{doc}
+				committed={archive.sequence}
 				{time}
 				{playing}
 				waiting={!!waitId}
 				selectedInstanceId={selectedId}
 				onchange={change}
+				onfinishpreview={finishField}
 				onseek={(seconds) => {
 					editStopId = null;
 					seek(seconds);
@@ -1660,19 +1826,23 @@
 				class="studio-button"
 				aria-label="Undo scene change"
 				title="Undo"
-				disabled={!past.length}
+				disabled={!past.length && !fieldPreview}
 				onclick={() => undo()}><ArrowBendUpLeft aria-hidden="true" /> Undo</button
 			>
 			<button
 				class="studio-button"
 				aria-label="Redo scene change"
 				title="Redo"
-				disabled={!future.length}
+				disabled={!future.length || !!fieldPreview}
 				onclick={() => undo(true)}><ArrowBendUpRight aria-hidden="true" /> Redo</button
 			>
 		</div>
 		<p role="status">{status}</p>
-		<button class="studio-button" onclick={onlegacy}>Original editor ↗</button>
+		{#if editionContext}
+			<button class="studio-button" onclick={onclose}>Close Studio</button>
+		{:else}
+			<button class="studio-button" onclick={onlegacy}>Original editor ↗</button>
+		{/if}
 	</footer>
 
 	<input
@@ -1685,18 +1855,17 @@
 	<dialog bind:this={picker} aria-labelledby="add-studio-model">
 		<div class="modal-body">
 			<header>
-				<span class="overline">Source library</span>
+				<span class="overline">{editionContext ? 'Edition sources' : 'Source library'}</span>
 				<h2 id="add-studio-model">Add model</h2>
 			</header>
 			<p class="studio-hint">
-				Each choice adds another instance. The scene keeps asset references, not copies of published
-				models.
+				Each choice adds another instance. Studio keeps references, not copies of model files.
 			</p>
 			<div class="catalogue">
-				{#each catalogue as entry (entry.id)}
+				{#each (editionContext?.entries ?? catalogue) as entry (entry.id)}
 					<button
 						class="studio-button"
-						onclick={() => addAsset({ kind: 'catalogue', id: entry.id }, entry.name)}
+						onclick={() => addAsset({ kind: editionContext ? 'edition' : 'catalogue', id: entry.id }, entry.name)}
 					>
 						<Cube aria-hidden="true" /> <span>{entry.name}</span>
 						<small>{entry.kind === 'mesh' ? 'Mesh' : 'Splat'}</small>
@@ -1704,17 +1873,32 @@
 				{/each}
 			</div>
 			<div class="studio-actions">
-				<button class="studio-button btn-primary" disabled={localBusy} onclick={() => openLocal()}
+				{#if !editionContext}<button class="studio-button btn-primary" disabled={localBusy} onclick={() => openLocal()}
 					>{localBusy ? 'Inspecting file…' : 'Open local GLB or PLY'}</button
-				>
+				>{/if}
 				<form method="dialog"><button class="studio-button" value="cancel">Close</button></form>
 			</div>
 			{#if error}<p class="studio-error" role="alert">{error}</p>{/if}
-			<p class="studio-hint">
+			{#if !editionContext}<p class="studio-hint">
 				Up to 100 MiB per file. Local files stay on this device and must be reselected after reload.
-			</p>
+			</p>{/if}
 		</div>
 	</dialog>
+	{#if editionContext}
+		<dialog bind:this={editionSources} aria-labelledby="edition-studio-sources-title">
+			<div class="modal-body">
+				<h2 id="edition-studio-sources-title">{editionContext.title}</h2>
+				<p class="studio-hint">Experimental browser draft for this account and edition. It does not save to PURE3D or change Voyager, review or publication. Do not save private content on a shared device.</p>
+				<ul class="list-disc space-y-2 pl-5">
+					{#each editionContext.notes as note}<li>{note}</li>{/each}
+					{#each editionContext.entries as entry (entry.id)}
+						<li>{entry.name}: {remoteFiles[entry.id] ? 'model file validated' : resolveErrors[entry.id] ?? 'edition reference; not yet loaded'}</li>
+					{/each}
+				</ul>
+				<form method="dialog"><button class="studio-button">Close</button></form>
+			</div>
+		</dialog>
+	{/if}
 	<dialog
 		bind:this={confirmation}
 		aria-labelledby="studio-confirm-title"

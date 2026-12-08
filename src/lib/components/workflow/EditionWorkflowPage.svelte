@@ -1,10 +1,11 @@
 <script lang="ts">
 	import ProposalQuestionnaire from '$lib/components/workflow/ProposalQuestionnaire.svelte';
+	import EditorialMessages from '$lib/components/workflow/EditorialMessages.svelte';
 	import { workflowStages } from '$lib/workflow/presentation';
 	import CreditsEditor from '$lib/components/ui/CreditsEditor.svelte';
 	import type { Credit } from '$lib/types/credits';
 	import { readCredits, validateCredits } from '$lib/utils/credits';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { page } from '$app/stores';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -30,6 +31,9 @@
 	import RichTextEditor from '$lib/components/ui/RichTextEditor.svelte';
 	import SearchableSelect from '$lib/components/ui/SearchableSelect.svelte';
 	import EditionAssetsPanel from '$lib/components/uploads/EditionAssetsPanel.svelte';
+	import EditionStudioHost from '$lib/components/workflow/EditionStudioHost.svelte';
+	import { canOpenEditionStudio } from '$lib/workflow/edition-studio-access';
+	import { canPreviewEditionViewer } from '$lib/components/voyager/edition-viewer-experiment';
 	import ProposalModelUploads from '$lib/components/uploads/ProposalModelUploads.svelte';
 	import ProposalSummary from '$lib/components/workflow/ProposalSummary.svelte';
 	import ReadOnlyProposal from '$lib/components/workflow/ReadOnlyProposal.svelte';
@@ -92,6 +96,10 @@
 	let myAssignment = $state<ReviewAssignment | null>(null);
 	let myExistingReview = $state<EditionReview | null>(null);
 	let isAdmin = $derived(authStore.globalRole === GlobalRole.Admin);
+	const studioRequested = $derived($page.url.searchParams.get('studio') === 'edition');
+	let studioLauncherLink: HTMLAnchorElement | undefined = $state();
+	let verifiedStudioUser = $state<string | null>(null);
+	let hadStudio = false;
 	let collectionRole = $state<CollectionRole | undefined>(undefined);
 	let roleContext = $derived<UserRoleContext>({
 		globalRole: authStore.globalRole,
@@ -326,6 +334,11 @@
 					EditionStatus.ConceptRejected
 				].includes(edition.status))
 	);
+	const studioAllowed = $derived(
+		!!editionRecord && formReady &&
+			canPreviewEditionViewer(authStore.globalRole, authStore.appUserId) && viewMode === 'concept-form' &&
+			canViewEdition && canOpenEditionStudio(editionRecord)
+	);
 
 	const currentWorkflowStageIndex = $derived.by(() => {
 		const currentEdition = edition;
@@ -397,8 +410,66 @@
 
 	// SvelteKit requires this during component initialization, not from onMount.
 	beforeNavigate((navigation) => {
+		const from = navigation.from?.url;
+		const to = navigation.to?.url;
+		if (from && to && from.pathname === to.pathname &&
+			(from.searchParams.get('studio') === 'edition') !== (to.searchParams.get('studio') === 'edition'))
+			return; // The edition form and its autosave remain mounted under Studio.
 		if (hasUnsavedChanges() && !confirm('Leave with unsaved proposal changes?'))
 			navigation.cancel();
+	});
+
+	function studioUrl(open: boolean, models = false) {
+		const url = new URL($page.url);
+		if (open) url.searchParams.set('studio', 'edition');
+		else url.searchParams.delete('studio');
+		if (models) url.hash = 'edition-model-files';
+		return `${url.pathname}${url.search}${url.hash}`;
+	}
+
+	function launchStudio(event: MouseEvent) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		if (!studioAllowed || !verifiedStudioUser || verifiedStudioUser !== authStore.appUserId ||
+			editionAssetsBusy || !edition) return;
+		void goto(studioUrl(true), {
+			noScroll: true,
+			keepFocus: true,
+			state: { ...$page.state, editionStudioFromWorkflow: edition.id }
+		});
+	}
+
+	$effect(() => {
+		const userId = authStore.appUserId;
+		verifiedStudioUser = null;
+		if (!studioAllowed || !userId) return;
+		let active = true;
+		void authStore.refreshSession().then((user) => {
+			if (active && user.id === userId && user.role === GlobalRole.Admin &&
+				authStore.appUserId === userId) verifiedStudioUser = userId;
+		}).catch(() => {});
+		return () => { active = false; };
+	});
+
+	function closeStudio(models = false) {
+		if (!models && edition && $page.state.editionStudioFromWorkflow === edition.id) {
+			history.back();
+			return;
+		}
+		void goto(studioUrl(false, models), { replaceState: true, noScroll: !models, keepFocus: true });
+	}
+
+	$effect(() => {
+		if (studioRequested) {
+			hadStudio = true;
+		} else if (hadStudio) {
+			hadStudio = false;
+			void tick().then(() => {
+				if ($page.url.hash === '#edition-model-files')
+					document.getElementById('edition-model-files')?.focus({ preventScroll: true });
+				else studioLauncherLink?.focus({ preventScroll: true });
+			});
+		}
 	});
 
 	onMount(() => {
@@ -1301,6 +1372,13 @@
 			</p>
 		{/if}
 
+		{#if !isSandbox && (isAuthor || isAdmin || authStore.globalRole === GlobalRole.EditorialBoard)}
+			<EditorialMessages
+				editionId={edition.id}
+				editorial={isAdmin || authStore.globalRole === GlobalRole.EditorialBoard}
+			/>
+		{/if}
+
 		<!-- Proposal Form — mirrors viewer layout -->
 		{#if viewMode === 'concept-form'}
 			{#if canSubmitConcept}
@@ -1324,7 +1402,11 @@
 								<h1 class="text-base font-semibold">Your proposal</h1>
 							</div>
 							<p class="text-sm text-base-content/65">
-								Your proposal stays private and editable until you submit it for editorial review.
+								This draft is not public. People with access to the edition and the editorial team can
+								view it.
+								<a class="link link-hover" href={resolve('/documentation/authoring-drafts')}>
+									Authoring guide</a
+								>
 							</p>
 							<label class="form-control">
 								<span class="label-text mb-1 font-semibold">Title</span>
@@ -1677,7 +1759,21 @@
 											{collectionPubNum}
 											{editionPubNum}
 											onupdated={(r) => (editionRecord = r)}
-										/>
+										>
+											{#snippet studioLauncher(busy)}
+												{#if studioAllowed && verifiedStudioUser === authStore.appUserId}
+													{#if busy}
+														<button type="button" class="btn btn-outline btn-sm" disabled>Open in PURE3D Studio (experimental)</button>
+													{:else}
+														<a
+															bind:this={studioLauncherLink}
+															href={studioUrl(true)}
+															class="btn btn-outline btn-sm"
+															onclick={launchStudio}>Open in PURE3D Studio (experimental)</a>
+													{/if}
+												{/if}
+											{/snippet}
+										</EditionAssetsPanel>
 									{/if}
 								</div>
 
@@ -2664,6 +2760,17 @@
 				aria-label="Close"
 			></button>
 		</div>
+	{/if}
+	{#if studioRequested && !isLoading && !editionAssetsBusy && edition && authStore.appUserId}
+		{#key studioAllowed}
+			<EditionStudioHost
+				editionId={edition.id}
+				userId={authStore.appUserId}
+				allowed={studioAllowed}
+				onclose={() => closeStudio()}
+				onmodels={() => closeStudio(true)}
+			/>
+		{/key}
 	{/if}
 </div>
 

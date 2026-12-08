@@ -5,6 +5,7 @@
 	import { beforeNavigate, goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import { scrubDraft } from '../sequence/studio-fields.svelte';
 	import AuthoringViewport from './AuthoringViewport.svelte';
 	import WorldViewport from './WorldViewport.svelte';
 	import WorldPlacementControls from './WorldPlacementControls.svelte';
@@ -1256,6 +1257,7 @@
 														name={`anchor-${axis}`}
 														required
 														value={stop.anchor[axisIndex]}
+														{@attach scrubDraft(0.01)}
 														oninput={(event) => {
 															if (stop.anchor) {
 																const coordinates = [...stop.anchor] as [number, number, number];
@@ -1598,7 +1600,7 @@
 
 <style>
 	#authoring-workspace {
-		--original-split-size: 24px;
+		--original-split-size: 8px;
 		--original-toolbar-size: 3.25rem;
 		display: flex;
 		flex-direction: column;
@@ -2286,7 +2288,6 @@
 	@media (pointer: coarse) {
 		#authoring-workspace {
 			--original-toolbar-size: 4rem;
-			--original-split-size: 32px;
 		}
 		.view-mode-switch button, .world-notice button { min-height: 2.75rem; }
 		.mode-button {
@@ -2296,6 +2297,11 @@
 		:global(#authoring-workspace .select),
 		:global(#authoring-workspace .textarea) {
 			font-size: 1rem;
+		}
+	}
+	@media (any-pointer: coarse) {
+		#authoring-workspace {
+			--original-split-size: 12px;
 		}
 	}
 </style>

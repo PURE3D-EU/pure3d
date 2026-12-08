@@ -1,8 +1,13 @@
 import { cleanContent } from '$lib/utils/content-html';
 import { pbNormalize, pbStrippedBasename } from '$lib/utils/pb-filename';
-import { isTokenExpired } from 'pocketbase';
+import { isTokenExpired, type RecordModel } from 'pocketbase';
 import { pb } from '$lib/database/client';
 import { resolveHttpUrl } from './edition-content';
+
+/** Runtime token for protected PocketBase edition files. Never store it with a scene. */
+export function editionFileToken(edition: RecordModel, signal?: AbortSignal): Promise<string> {
+	return edition.isPublished ? Promise.resolve('') : pb.files.getToken({ signal });
+}
 
 export function legacyAliases(assets: Record<string, string>) {
 	const aliases = new Map<string, string | null>();
@@ -103,7 +108,7 @@ export async function loadVoyagerArticle(
 	assets: Record<string, string>,
 	title = '',
 	signal?: AbortSignal
-) {
+): Promise<string> {
 	const url = new URL(articleUrl);
 	let token =
 		Object.values(assets).includes(articleUrl) && url.origin === new URL(pb.baseURL).origin

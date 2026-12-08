@@ -4,7 +4,7 @@
 	import { base } from '$app/paths';
 	import type { RecordModel } from 'pocketbase';
 	import { pb } from '$lib/database/client';
-	import { correctedMedia, legacyAliases } from '$lib/components/voyager/edition-reader';
+	import { correctedMedia, editionFileToken, legacyAliases } from '$lib/components/voyager/edition-reader';
 	import {
 		getVoyagerResourceRoot,
 		DEFAULT_VOYAGER_VERSION,
@@ -117,7 +117,7 @@
 				modelFile: current.modelFile || '',
 				modelAssets: current.modelAssets || []
 			};
-			const token = current.isPublished ? '' : await pb.files.getToken();
+			const token = await editionFileToken(current);
 			const files = [
 				current.modelFile,
 				current.sceneDocument,

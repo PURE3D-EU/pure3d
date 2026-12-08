@@ -59,7 +59,7 @@ the lightweight readiness check and storage response pagination. The old-hook st
 supported temporarily by the released frontend, so publishing the site first does not render
 the entire inventory at once.
 
-## 3. Coordinate the email queue schema and worker
+## 3. Coordinate the feedback schema and immediate notifications
 
 The four email queue fields were deliberately not exposed under the old server hook. After
 the new hooks are installed, apply their additive schema migration using the maintainer checkout
@@ -73,13 +73,12 @@ POCKETBASE_URL=https://main.57-129-98-223.sslip.io \
 This preserves existing fields and indexes and creates the queue fields/index if missing. It
 does not submit feedback or send email. Read the schema back afterward to confirm the fields.
 
-Only then enable `PURE3D_FEEDBACK_EMAIL_ENABLED=true` in the service's existing environment
-configuration and restart PocketBase. Do not change SMTP credentials. Verify a single authorized
-test submission reaches the intended recipients before considering mail delivery complete.
-While the opt-in flag is disabled, newly submitted feedback is saved but not queued for email;
-minimize this transition window if delivery is operationally required. Historical submissions
-are not replayed. See [feedback email](feedback-email.md) for bounded retries and at-least-once
-delivery semantics.
+The [feedback email guide](feedback-email.md) covers the separate submission-date and
+acknowledgement migration. Once the required schema and hooks are in place, enable
+`PURE3D_FEEDBACK_EMAIL_ENABLED=true` in the service environment and restart PocketBase.
+The first delivery attempt runs immediately after the submission is saved; there is no
+scheduled worker, automatic retry or replay of historical submissions. Verify delivery
+with a separately authorised submission before considering it complete.
 
 ## 4. Enable HTTP/2 and asset freshness at the TLS terminator
 

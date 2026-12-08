@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Placement } from './geo-map-model';
+	import { scaleScrubRate, scrubDraft } from '../sequence/studio-fields.svelte';
 	let {
 		latitude,
 		longitude,
@@ -67,6 +68,7 @@
 				min="-85.051129"
 				max="85.051129"
 				bind:value={lat}
+				{@attach scrubDraft(0.00001)}
 			/></label
 		>
 		<label for={`${uid}-lng`}
@@ -79,6 +81,7 @@
 				min="-180"
 				max="180"
 				bind:value={lng}
+				{@attach scrubDraft(0.00001)}
 			/></label
 		>
 		<label for={`${uid}-heading`}
@@ -91,6 +94,7 @@
 				min="0"
 				max="360"
 				bind:value={angle}
+				{@attach scrubDraft(0.25)}
 			/></label
 		>
 		<label for={`${uid}-scale`}
@@ -103,6 +107,7 @@
 				min="0.01"
 				max="1000"
 				bind:value={factor}
+				{@attach scrubDraft(scaleScrubRate)}
 			/></label
 		>
 	</fieldset>

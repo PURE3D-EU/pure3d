@@ -1,14 +1,19 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { publicUrl } from '../authoring/tour-model';
 	import { defaultSequenceEnvironment, type SequenceEnvironment } from './sequence-model';
+	import { scrubDraft, studioFields } from './studio-fields.svelte';
 
 	let {
 		environment,
-		onupdate
+		onupdate,
+		onpreviewlocation
 	}: {
 		environment: SequenceEnvironment;
-		onupdate: (patch: Partial<SequenceEnvironment>) => void;
+		onupdate: (patch: Partial<SequenceEnvironment>, input?: HTMLInputElement) => void;
+		onpreviewlocation: (location?: NonNullable<SequenceEnvironment['location']>) => void;
 	} = $props();
+	const fields = studioFields();
 	const scalars = [
 		{
 			key: 'ambient',
@@ -54,6 +59,7 @@
 		}
 	] as const;
 	let locationError = $state('');
+	let editingLocation = $state(false);
 	let soundError = $state('');
 	let locationEnabled = $state<boolean | undefined>();
 	const hasLocation = $derived(locationEnabled ?? !!environment.location);
@@ -62,22 +68,33 @@
 	const clock = $derived(
 		`${String(Math.floor(sun.minutesUTC / 60)).padStart(2, '0')}:${String(sun.minutesUTC % 60).padStart(2, '0')}`
 	);
+	function coordinates(form: HTMLFormElement) {
+		const latitude = form.elements.namedItem('latitude') as HTMLInputElement;
+		const longitude = form.elements.namedItem('longitude') as HTMLInputElement;
+		if (!latitude.validity.valid || !longitude.validity.valid) return;
+		return { latitude: latitude.valueAsNumber, longitude: longitude.valueAsNumber };
+	}
+	function previewLocation(form: HTMLFormElement) {
+		editingLocation = true;
+		locationError = '';
+		const location = coordinates(form);
+		if (location) onpreviewlocation(location);
+	}
+	function clearLocationPreview() {
+		editingLocation = false;
+		locationError = '';
+		onpreviewlocation();
+	}
+	onDestroy(clearLocationPreview);
 	function setLocation(event: SubmitEvent) {
 		event.preventDefault();
-		const fields = new FormData(event.currentTarget as HTMLFormElement);
-		const latitude = Number(fields.get('latitude'));
-		const longitude = Number(fields.get('longitude'));
-		if (
-			!Number.isFinite(latitude) ||
-			!Number.isFinite(longitude) ||
-			Math.abs(latitude) > 90 ||
-			Math.abs(longitude) > 180
-		) {
+		const location = coordinates(event.currentTarget as HTMLFormElement);
+		if (!location) {
 			locationError = 'Enter a latitude from −90 to 90 and a longitude from −180 to 180.';
 			return;
 		}
-		locationError = '';
-		onupdate({ location: { latitude, longitude } });
+		clearLocationPreview();
+		onupdate({ location });
 	}
 	function setAudio(event: SubmitEvent) {
 		event.preventDefault();
@@ -112,8 +129,10 @@
 			<span>Background colour</span>
 			<input
 				type="color"
-				value={environment.background}
-				onchange={(event) => onupdate({ background: event.currentTarget.value })}
+				{@attach fields.string(
+					() => environment.background,
+					(background, input) => onupdate({ background }, input)
+				)}
 			/>
 		</label>
 		<label class="studio-check"
@@ -153,12 +172,28 @@
 				checked={hasLocation}
 				onchange={(event) => {
 					locationEnabled = event.currentTarget.checked;
-					if (!locationEnabled) onupdate({ location: null });
+					if (!locationEnabled) {
+						clearLocationPreview();
+						onupdate({ location: null });
+					}
 				}}
 			/> Use a location for simulated sunlight</label
 		>
 		{#if hasLocation}
-			<form onsubmit={setLocation} class="studio-form">
+			<form
+				onsubmit={setLocation}
+				oninput={(event) => previewLocation(event.currentTarget)}
+				onreset={(event) => {
+					event.preventDefault();
+					const form = event.currentTarget;
+					for (const axis of ['latitude', 'longitude'] as const) {
+						const input = form.elements.namedItem(axis) as HTMLInputElement;
+						input.value = environment.location ? String(environment.location[axis]) : '';
+					}
+					clearLocationPreview();
+				}}
+				class="studio-form"
+			>
 				<label class="studio-field"
 					><span>Latitude (°)</span>
 					<input
@@ -169,6 +204,7 @@
 						max="90"
 						step="any"
 						value={environment.location?.latitude ?? ''}
+						{@attach scrubDraft(0.01)}
 					/>
 				</label>
 				<label class="studio-field"
@@ -181,9 +217,16 @@
 						max="180"
 						step="any"
 						value={environment.location?.longitude ?? ''}
+						{@attach scrubDraft(0.01)}
 					/>
 				</label>
-				<button class="studio-button" type="submit">Set coordinates</button>
+				<div class="studio-actions">
+					<button class="studio-button" type="submit">Set coordinates</button>
+					{#if editingLocation}
+						<button class="studio-button" type="reset">Cancel</button>
+					{/if}
+				</div>
+				<p class="studio-hint">Valid coordinates preview the sun. Set coordinates to keep them.</p>
 				{#if locationError}<p class="studio-error" role="alert">{locationError}</p>{/if}
 			</form>
 		{/if}
@@ -205,22 +248,22 @@
 					type="date"
 					min="0001-01-01"
 					max="9999-12-31"
-					value={sun.date}
-					onchange={(event) => {
-						if (event.currentTarget.value && event.currentTarget.validity.valid)
-							onupdate({ sun: { ...sun, date: event.currentTarget.value } });
-					}}
+					{@attach fields.string(
+						() => sun.date,
+						(date, input) => onupdate({ sun: { ...sun, date } }, input)
+					)}
 				/></label
 			>
 			<label class="studio-field"
 				><span>Time (UTC)</span><input
 					type="time"
-					value={clock}
-					onchange={(event) => {
-						if (!event.currentTarget.value) return;
-						const [hours, minutes] = event.currentTarget.value.split(':').map(Number);
-						onupdate({ sun: { ...sun, minutesUTC: hours * 60 + minutes } });
-					}}
+					{@attach fields.string(
+						() => clock,
+						(value, input) => {
+							const [hours, minutes] = value.split(':').map(Number);
+							onupdate({ sun: { ...sun, minutesUTC: hours * 60 + minutes } }, input);
+						}
+					)}
 				/></label
 			>
 		{/if}
@@ -266,6 +309,7 @@
 					max="100"
 					step="any"
 					value={(environment.soundtrack?.volume ?? 1) * 100}
+					{@attach scrubDraft(0.5)}
 				/>
 			</label>
 			<label class="studio-check"
@@ -286,6 +330,7 @@
 		class="studio-button"
 		onclick={() => {
 			locationEnabled = undefined;
+			clearLocationPreview();
 			onupdate(defaultSequenceEnvironment());
 		}}>Reset environment</button
 	>
@@ -299,14 +344,12 @@
 			min={control.min}
 			max={control.max}
 			step="any"
-			value={environment[control.key]}
 			aria-describedby={`environment-help-${control.key}`}
-			onchange={(event) => {
-				const value = event.currentTarget.valueAsNumber;
-				if (Number.isFinite(value) && value >= control.min && value <= control.max)
-					onupdate({ [control.key]: value });
-				else event.currentTarget.value = String(environment[control.key]);
-			}}
+			{@attach fields.number(
+				() => environment[control.key],
+				(value, input) => onupdate({ [control.key]: value }, input),
+				{ rate: control.min < 0 ? 0.25 : 0.02 }
+			)}
 		/>
 	</label>
 	<p id={`environment-help-${control.key}`} class="studio-hint">{control.help}</p>

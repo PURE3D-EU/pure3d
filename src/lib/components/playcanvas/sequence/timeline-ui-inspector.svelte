@@ -14,6 +14,7 @@
 		type SequenceStoryClip
 	} from './sequence-model';
 	import { numeric, rounded, timecode } from './timeline-ui';
+	import { scaleScrubRate, scrubDraft, studioFields } from './studio-fields.svelte';
 	import type { ItemId, TimelineItem, TimelineKey, TimelineTrack } from './timeline-ui-tracks';
 
 	let {
@@ -65,16 +66,17 @@
 		onmanualorder: (slot: number) => void;
 		onmoveLinked: (value: boolean) => void;
 		onstop: (stop: SequenceStop, updated: SequenceStop) => void;
-		oncue: (cue: SequenceAudioClip | SequenceStoryClip) => void;
-		onkey: (key: TimelineKey) => void;
-		onretime: (start: number, end?: number) => void;
-		onanimation: (start: number, end: number, value: SequenceAnimation) => void;
+		oncue: (cue: SequenceAudioClip | SequenceStoryClip, input?: HTMLInputElement) => void;
+		onkey: (key: TimelineKey, input?: HTMLInputElement) => void;
+		onretime: (start: number, end: number | undefined, input: HTMLInputElement, keepLength?: boolean) => void;
+		onanimation: (start: number, end: number, value: SequenceAnimation, input?: HTMLInputElement) => void;
 		onremove: () => void;
 		onreorder: (delta: number) => void;
 		onerror: (message: string) => void;
 	} = $props();
 
 	const ui = $props.id();
+	const fields = studioFields();
 	const easingOptions = [
 		['cut', 'Cut'],
 		['linear', 'Linear'],
@@ -176,17 +178,17 @@
 		});
 	}
 
-	function setValue(value: TimelineKey['value']) {
-		if (key) onkey({ ...key, value });
+	function setValue(value: TimelineKey['value'], input?: HTMLInputElement) {
+		if (key) onkey({ ...key, value }, input);
 	}
 
-	function setEasing(easing: SequenceEasing) {
-		if (key) onkey({ ...key, easing });
+	function setEasing(easing: SequenceEasing, input?: HTMLInputElement) {
+		if (key) onkey({ ...key, easing }, input);
 	}
 
-	function rangeStart(value: number) {
+	function rangeStart(value: number, input: HTMLInputElement) {
 		if (!item) return;
-		onretime(value, item.end === undefined ? undefined : rounded(value + item.end - item.start));
+		onretime(value, undefined, input, true);
 	}
 
 	function numberKey(event: KeyboardEvent) {
@@ -200,21 +202,21 @@
 {#snippet number(
 	name: string,
 	value: number,
-	onchange: (value: number) => void,
+	onchange: (value: number, input: HTMLInputElement) => void,
 	min?: number,
 	max?: number,
-	step: number | 'any' = 'any'
+	step: number | 'any' = 'any',
+	rate: number | typeof scaleScrubRate = step === 1 ? 0.25 : max === 1 ? 0.005 : 0.025,
+	prefix = false
 )}
 	<label>
-		{name}
+		{#if prefix}<span>{name}</span>{:else}{name}{/if}
 		<input
 			type="number"
-			{value}
 			{min}
 			{max}
 			{step}
-			onchange={(event) => numeric(event.currentTarget, value, onchange)}
-			onkeydown={numberKey}
+			{@attach fields.number(() => value, onchange, { rate, prefix })}
 		/>
 	</label>
 {/snippet}
@@ -222,9 +224,10 @@
 {#snippet vector(
 	name: string,
 	values: SequencePoint,
-	onchange: (value: SequencePoint) => void,
+	onchange: (value: SequencePoint, input: HTMLInputElement) => void,
 	min = -1e9,
-	max = 1e9
+	max = 1e9,
+	rate: number | typeof scaleScrubRate = 0.01
 )}
 	<fieldset>
 		<legend>{name}</legend>
@@ -233,13 +236,16 @@
 				{@render number(
 					axis,
 					values[index],
-					(value) => {
+					(value, input) => {
 						const next: SequencePoint = [...values];
 						next[index] = value;
-						onchange(next);
+						onchange(next, input);
 					},
 					min,
-					max
+					max,
+					'any',
+					rate,
+					true
 				)}
 			{/each}
 		</div>
@@ -299,10 +305,10 @@
 					{@render number(
 						axis,
 						easing.points[index],
-						(value) => {
+						(value, input) => {
 							const next: typeof easing.points = [...easing.points];
 							next[index] = value;
-							setEasing({ type: 'cubic-bezier', points: next });
+							setEasing({ type: 'cubic-bezier', points: next }, input);
 						},
 						0,
 						1
@@ -384,7 +390,7 @@
 				{@render number(
 					'Time (s)',
 					stop.time,
-					(value) => stop && onstop(stop, { ...stop, time: value }),
+					(value, input) => onretime(value, undefined, input),
 					0,
 					doc.duration
 				)}
@@ -404,14 +410,21 @@
 					Manual stops have no marker on the main ruler. Their linked cues use their own clock.
 				</p>
 				{#if manualStops.length > 1}
-					{@render number(
-						'Manual stop order',
-						manualStops.findIndex(({ id }) => id === stop?.id) + 1,
-						(value) => onmanualorder(Math.round(value) - 1),
-						1,
-						manualStops.length,
-						1
-					)}
+					{@const order = manualStops.findIndex(({ id }) => id === stop?.id) + 1}
+					<label>
+						Manual stop order
+						<input
+							type="number"
+							value={order}
+							min="1"
+							max={manualStops.length}
+							step="1"
+							{@attach scrubDraft(0.125, true)}
+							onchange={(event) =>
+								numeric(event.currentTarget, order, (value) => onmanualorder(Math.round(value) - 1))}
+							onkeydown={numberKey}
+						/>
+					</label>
 				{/if}
 				<button onclick={onmanual}>Open stop clock</button>
 			{/if}
@@ -475,15 +488,15 @@
 					{@render number(
 						'End (s)',
 						item.end,
-						(value) => item && onretime(item.start, value),
+						(value, input) => item && onretime(item.start, value, input),
 						item.start + 0.001,
 						limit
 					)}
 				{/if}
 			</div>
 			{#if animation && item.end !== undefined}
-				{@const update = (value: SequenceAnimation) =>
-					item?.end !== undefined && onanimation(item.start, item.end, value)}
+				{@const update = (value: SequenceAnimation, input?: HTMLInputElement) =>
+					item?.end !== undefined && onanimation(item.start, item.end, value, input)}
 				<label
 					>Embedded clip
 					{#if animationChoices.length}
@@ -511,14 +524,14 @@
 					{@render number(
 						'Speed',
 						animation.speed,
-						(speed) => update({ ...animation!, speed }),
+						(speed, input) => update({ ...animation!, speed }, input),
 						0.01,
 						100
 					)}
 					{@render number(
 						'Source offset (s)',
 						animation.offset,
-						(offset) => update({ ...animation!, offset }),
+						(offset, input) => update({ ...animation!, offset }, input),
 						0,
 						MAX_SEQUENCE_SECONDS
 					)}
@@ -592,7 +605,7 @@
 						/></label
 					>
 					<div class="two">
-						{@render number('Volume', audio.volume, (volume) => oncue({ ...audio, volume }), 0, 1)}
+						{@render number('Volume', audio.volume, (volume, input) => oncue({ ...audio, volume }, input), 0, 1)}
 						<label
 							>Mode
 							<select
@@ -609,13 +622,13 @@
 						</label>
 					</div>
 					{#if audio.mode === 'spatial'}
-						{@render vector('Audio position (m)', audio.position ?? [0, 0, 0], (position) =>
-							oncue({ ...audio, position })
+						{@render vector('Audio position (m)', audio.position ?? [0, 0, 0], (position, input) =>
+							oncue({ ...audio, position }, input)
 						)}
 						{@render number(
 							'Reference distance (m)',
 							audio.radius ?? 1,
-							(radius) => oncue({ ...audio, radius }),
+							(radius, input) => oncue({ ...audio, radius }, input),
 							0.0001,
 							1e7
 						)}
@@ -644,7 +657,15 @@
 						field && field in numberBounds
 							? numberBounds[field as keyof typeof numberBounds]
 							: undefined}
-					{@render number(label, value, setValue, bounds?.[0], bounds?.[1])}
+					{@render number(
+						label,
+						value,
+						setValue,
+						bounds?.[0],
+						bounds?.[1],
+						'any',
+						field === 'opacity' ? 0.005 : bounds && bounds[0] < 0 ? 0.25 : 0.02
+					)}
 					{@render easer(key.easing ?? 'linear')}
 				{:else if Array.isArray(value)}
 					{@render vector(
@@ -652,28 +673,30 @@
 						value,
 						setValue,
 						field === 'scale' ? 0.000001 : field === 'rotation' ? -36000 : -1e9,
-						field === 'scale' ? 10_000 : field === 'rotation' ? 36000 : 1e9
+						field === 'scale' ? 10_000 : field === 'rotation' ? 36000 : 1e9,
+						field === 'scale' ? scaleScrubRate : field === 'rotation' ? 0.25 : 0.01
 					)}
 					{@render easer(key.easing ?? 'linear')}
 				{:else if value && typeof value === 'object' && 'target' in value}
-					{@render vector('Camera position (m)', value.position, (position) =>
-						setValue({ ...value, position })
+					{@render vector('Camera position (m)', value.position, (position, input) =>
+						setValue({ ...value, position }, input)
 					)}
-					{@render vector('Look at (m)', value.target, (target) => setValue({ ...value, target }))}
+					{@render vector('Look at (m)', value.target, (target, input) => setValue({ ...value, target }, input))}
 					{@render number(
 						'Field of view (°)',
 						value.fov ?? 45,
-						(fov) => setValue({ ...value, fov }),
+						(fov, input) => setValue({ ...value, fov }, input),
 						1,
-						150
+						150,
+						'any',
+						0.25
 					)}
 					{@render easer(key.easing ?? 'linear')}
 				{:else if typeof value === 'string'}
 					<label
 						>Colour <input
 							type="color"
-							{value}
-							onchange={(event) => setValue(event.currentTarget.value)}
+							{@attach fields.string(() => value, setValue)}
 						/></label
 					>
 					{@render easer(key.easing ?? 'linear')}
@@ -683,14 +706,14 @@
 							{@render number(
 								'Latitude',
 								value.latitude,
-								(latitude) => setValue({ ...value, latitude }),
+								(latitude, input) => setValue({ ...value, latitude }, input),
 								-90,
 								90
 							)}
 							{@render number(
 								'Longitude',
 								value.longitude,
-								(longitude) => setValue({ ...value, longitude }),
+								(longitude, input) => setValue({ ...value, longitude }, input),
 								-180,
 								180
 							)}
@@ -713,14 +736,15 @@
 						<label
 							>Simulated date <input
 								type="date"
-								value={value.date}
-								onchange={(event) => setValue({ ...value, date: event.currentTarget.value })}
+								min="0001-01-01"
+								max="9999-12-31"
+								{@attach fields.string(() => value.date, (date, input) => setValue({ ...value, date }, input))}
 							/></label
 						>
 						{@render number(
 							'UTC minute of day',
 							value.minutesUTC,
-							(minutesUTC) => setValue({ ...value, minutesUTC: Math.round(minutesUTC) }),
+							(minutesUTC, input) => setValue({ ...value, minutesUTC }, input),
 							0,
 							1439,
 							1
@@ -761,7 +785,7 @@
 						{@render number(
 							'Volume',
 							value.volume,
-							(volume) => setValue({ ...value, volume }),
+							(volume, input) => setValue({ ...value, volume }, input),
 							0,
 							1
 						)}
@@ -799,6 +823,9 @@
 			</p>
 		{/if}
 
+		{#if item && !stop}
+			<p class="hint">The stage previews at the playhead. Use Go to to see this key or clip start.</p>
+		{/if}
 		<div class="actions">
 			{#if pending}
 				<button onclick={oncancel}>Cancel placement</button>

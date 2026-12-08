@@ -10,6 +10,8 @@ import {
 	feedbackEmailQueueFields,
 	planFeedbackEmailQueueSchema
 } from './feedback-email-queue-schema';
+import { feedbackSubmissionFields } from './feedback-submission-schema';
+import { ensureEditorialMessages } from './editorial-messages-schema';
 import schema from '../pocketbase/pb_schema/collections.json';
 import { ensureNewsletter } from './newsletter-schema';
 import {
@@ -635,6 +637,7 @@ async function main() {
 				values: feedbackStatuses
 			},
 			relationField('createdBy', collectionIds['users']),
+			...feedbackSubmissionFields,
 			...feedbackEmailQueueFields
 		]
 	});
@@ -687,6 +690,7 @@ async function main() {
 		});
 	}
 	console.log('   feedback: email queue schema ensured');
+	await ensureEditorialMessages(pb, collectionIds.editions);
 
 	// Keep ORCID fields and authorization identical to the focused configuration command.
 	// OAuth credentials and password/OTP changes require configure-orcid.ts --apply.

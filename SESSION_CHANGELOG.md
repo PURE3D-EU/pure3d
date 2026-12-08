@@ -189,3 +189,36 @@
 - 2026-12-08 · OpenCode · Production TLS and Resend: added a scoped ACME challenge route, moved the legacy API certificate to Certbot webroot renewal with proxy reload, and renewed it through 2027-03-08. HTTPS health on both API hostnames returned 200. Verified Resend SMTP AUTH without sending mail, backed up PocketBase settings privately, and read back smtp.resend.com:2465 with TLS and info@pure3d.eu unchanged. No hooks, feature flags, DNS or mail sends changed. TLS backup: /var/backups/pure3d-acme-hTvIBBSS; SMTP backup: /var/backups/pure3d-smtp-g0f6ithc.
 
 - 2026-12-08 · OpenCode · Newsletter and feedback testing: 9 existing integrations passed (8 newsletter, 1 feedback queue) on checksum-verified PocketBase 0.40.3 and network-isolated Docker, with mail transport stubbed. Both deployed newsletter hook checksums match; deployed feedback uses an older draft-update mail hook, no current opt-in worker, and no submitter thank-you. Awaiting approval for one controlled production transport email; no production writes or mail sends.
+
+- 2026-12-08 · OpenCode · PURE3D Studio: reduced dock gutters to 8 px desktop and 12 px touch, with one-third-length grips and centred hit slop. Focused source checks passed; the running headless preview continued to serve the old CSS.
+- 2026-12-08 · OpenCode · PURE3D Studio: traced stale port 60020 styling to Vite’s cached transformed modules. A distinct stylesheet request served 8/12 px source, while the normal modules and a fresh isolated tab retained 24/32 px. No app source or server changes.
+- 2026-12-08 · OpenCode · PURE3D Studio: added live preview gestures for scene, step and timeline controls with a single undo entry per commit, plus reversible sun-coordinate and annotation drafts. Scoped Svelte diagnostics passed; isolated 60020 captures showed exposure and camera field of view update while the fields retained focus. No drafts saved or application tests run.
+
+- 2026-12-08 · OpenCode · Feedback alert rollout preflight (#133): production has three configured recipients and Resend SMTP, but lacks all four email queue fields and the queue index. Stopped before changing hooks or enabling the worker; additive production schema migration needs explicit approval.
+
+- 2026-12-08 · OpenCode · Feedback admin alerts (#133): verified a private online SQLite backup and backed up hooks/Compose; applied four additive queue fields plus index and confirmed no pending historical mail. Replaced only feedback-email.pb.js, enabled only the feedback flag and recreated PocketBase. Verified both public HTTPS health endpoints, installed hash, Resend settings and registered five-minute worker with four current recipients. No email, test feedback, or recipient change. Rollback: /var/backups/pure3d-feedback-email-yO9pnur4.
+
+- 2026-12-08 · OpenCode · Edition Studio: added the admin-only workflow launcher and edition-scoped browser drafts, with read-only SVX projection and protected model resolution. Scoped Svelte checking passed with three existing warnings; isolated anonymous preview returned home without opening Studio. Authenticated use and application tests were not run.
+
+- 2026-12-08 · OpenCode · Feedback delivery follow-up: found two live submissions correctly queued at 15:10 and 15:11 UTC (zero attempts as of 15:12, before the next five-minute run). Scheduled one follow-up to read delivery state. Also found production feedback has no created field, so the existing admin date display has no value for historical rows. No edits or manual email sends.
+
+- 2026-12-08 · OpenCode · Feedback alert timing: clarified event-driven sending after a new submission is saved, not when admins fetch it; no timer means no automatic retry. Left production unchanged pending rollout approval and the queued-email readback.
+
+- 2026-12-08 · OpenCode · Immediate feedback alerts (#133): both earlier alerts were recorded as SMTP-accepted at 15:15 UTC. Replaced the timer with one post-save attempt, deployed two backed-up PocketBase hooks, and verified their hashes, both HTTPS health endpoints, Resend settings and removal of the scheduled worker. No new feedback or mail was sent after rollout for verification. Saved the approved immediate transactional email rule to global OpenCode AGENTS.md. Rollback: /var/backups/pure3d-feedback-immediate-pFMMyl4O.
+
+- 2026-12-08 · OpenCode · Issues #132/#133: My Work now prioritises existing proposal drafts, removes the profile newsletter form, and links a current authoring tutorial adapted from Zenodo 14197229. Scoped Svelte compilation passed without warnings. Proposal feedback and remaining feedback-email/date work are in separate scoped implementations; no deployment or tests in this iteration. Scheduled live readback found no post-switch feedback record yet.
+
+- 2026-12-08 · OpenCode · Feedback #133: integrated the immediate submitter acknowledgement, durable per-address cooldown, and admin date display with an additive migration. Read/adjusted worker changes for legacy draft submission and verified backup reuse; hook syntax, scoped page compilation and migration dry run completed. No schema application, deployments, test runs, or emails.
+
+- 2026-12-08 · OpenCode · Newsletter: reused the CMS rich-text editor with email-safe formatting, preserved existing plain-text drafts, and added HTML delivery with a plain-text alternative and unsubscribe footer. Scoped Svelte compilation introduced no new warnings; hook syntax and scoped diff checks passed. No tests, emails or deployment.
+
+- 2026-12-08 · OpenCode · Newsletter: removed click-outside dismissal from the newsletter editor; preserved Close, Escape and the unsaved-changes guard. Scoped diff check passed; no browser test.
+
+- 2026-12-08 · OpenCode · Issues #132/#133: reviewed and integrated private author/editor correspondence with in-app notifications, fresh provisioning and gated additive migrations. Scoped Svelte compilation, hook syntax and both migration dry runs passed; no application tests or deployments for this batch. Production readback separately observed a post-switch feedback alert attempted 11 ms after submission was queued and accepted by SMTP about 1.6 s later.
+
+- 2026-12-08 · OpenCode · Newsletter: moved padding into the editable area so it fills the panel below the toolbar, with an inset focus outline. Scoped diff check passed; no browser test.
+
+- 2026-12-08 · OpenCode · Newsletter: traced pending subscriber status to the confirmation flow and confirmed that the admin list has no resend action; documented existing options in chat without changing records.
+2026-12-08 — OpenCode — Published SVX inventory: anonymously paginated live catalogue and public edition JSON; generated payload-free temporary structural/path and per-edition fetch receipt aggregate (67 editions, 134 HTTP 200 declared JSON fetches, 67 content-unique documents, no failures).
+
+- 2026-12-08 · OpenCode · PURE3D Studio: added horizontal numeric scrubbing with Shift fine adjustment to transform chips and editable properties, using existing undo gestures and leaving Apply/Confirm gates intact. Isolated 60020 preview showed Position Z moving from 0 to 0.72 m before release; edited sources compiled, while the final scoped typecheck was blocked by concurrent SVX evaluator work. No application tests or draft saves.

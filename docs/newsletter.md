@@ -1,7 +1,7 @@
 # Newsletter
 
-The global footer has a public signup form. PocketBase stores subscriptions and plain text
-newsletter drafts; administrators manage them at `/admin/newsletter`. Drafts, sending newsletters
+The global footer has a public signup form. PocketBase stores subscriptions and newsletter drafts;
+administrators manage them at `/admin/newsletter`. Drafts, sending newsletters
 and sent newsletters appear in a filterable list. New newsletters and existing records open in
 a modal; sent messages are read only. This works with the static
 frontend: all privileged operations and email delivery run in PocketBase hooks, not SvelteKit
@@ -59,8 +59,13 @@ processing on the backend, and the persisted address cooldown prevents duplicate
 
 ## Sending
 
-Save a subject and plain text message, send a test to your own administrator account, then explicitly
-confirm sending. Only subscribed addresses are included (email confirmation or recorded admin consent).
+Save a subject and compose your message with the same rich-text editor used by the CMS. The
+newsletter editor supports headings, formatting, lists and full web or email links. Website-only
+components and media embeds are not available. Formatted messages include a plain text alternative;
+existing plain text drafts still open and can be sent without conversion.
+
+Send a test to your own administrator account, then explicitly confirm sending. Only subscribed
+addresses are included (email confirmation or recorded admin consent).
 Subject, body and audience freeze on the first send. The basic sender supports up to 1,000 subscribers and sends in batches of
 five while the admin page remains open. Pause stops after the current batch. Reopen the newsletter
 and choose **Continue sending** to process remaining pending deliveries. Unsubscribed addresses
@@ -73,7 +78,7 @@ sent, pending, in progress, failed and skipped counts; “Finished” means no p
 not that every recipient received an email. Sent means accepted by the configured mail transport,
 not delivery to an inbox. Investigate uncertain deliveries before creating another campaign.
 
-There is no scheduling, HTML editor, automatic bounce handling, campaign analytics or background
+There is no scheduling, automatic bounce handling, campaign analytics or background
 queue in this first version. Configure sender authentication and suitable SMTP limits with your
 mail provider. Review privacy/retention requirements before enabling public signups.
 

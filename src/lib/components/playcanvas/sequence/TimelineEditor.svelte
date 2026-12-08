@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { innerHeight } from 'svelte/reactivity/window';
 	import PlayIcon from '~icons/ph/play-fill';
@@ -42,17 +42,20 @@
 		type TimelineTrack
 	} from './timeline-ui-tracks';
 	import TimelineInspector from './timeline-ui-inspector.svelte';
+	import { scrubDraft } from './studio-fields.svelte';
 	import StudioSplitter from './StudioSplitter.svelte';
 	import type { StudioPane } from './studio-pane.svelte';
 
 	let {
 		layoutPanes,
 		doc,
+		committed,
 		time,
 		playing,
 		waiting = false,
 		selectedInstanceId = null,
 		onchange,
+		onfinishpreview,
 		onseek,
 		ontoggleplay,
 		oncapturecamera,
@@ -69,11 +72,17 @@
 			labelWidth: StudioPane;
 		};
 		doc: SequenceDocument;
+		committed: SequenceDocument;
 		time: number;
 		playing: boolean;
 		waiting?: boolean;
 		selectedInstanceId?: string | null;
-		onchange: (next: SequenceDocument) => void;
+		onchange: (
+			next: SequenceDocument,
+			input?: HTMLElement,
+			complete?: (committed: boolean) => void
+		) => boolean;
+		onfinishpreview: (input: HTMLElement, cancel?: boolean) => void;
 		onseek: (seconds: number) => void;
 		ontoggleplay: () => void;
 		oncapturecamera: (at: number) => void;
@@ -88,6 +97,7 @@
 	type Selection = { track: TimelineTrack; id?: ItemId };
 	type RangeMode = 'move' | 'start' | 'end';
 	type Drag = {
+		owner: HTMLButtonElement;
 		pointer: number;
 		x: number;
 		scroll: number;
@@ -109,6 +119,12 @@
 		label
 	}));
 	let selection = $state<Selection>(stopsRow);
+	let previewKeyId = $state<ItemId>();
+	const retimed = new WeakMap<
+		SequenceDocument,
+		{ from: WeakRef<SequenceDocument>; track: TimelineTrack; before: ItemId; after: ItemId }
+	>();
+	let previousCommitted: SequenceDocument | undefined;
 	let zoom = $state(72);
 	let snap = $state(0.25);
 	const stacked = new MediaQuery('(max-width: 850px)');
@@ -141,6 +157,12 @@
 	let openEnvironment = $state(false);
 	let modelDisclosure = $state<Record<string, boolean>>({});
 	let drag = $state<Drag | null>(null);
+	let nudge = $state.raw<{
+		owner: HTMLButtonElement;
+		track: TimelineTrack;
+		item: TimelineItem;
+		range: Drag['range'];
+	}>();
 	let reorderId = $state<string | null>(null);
 	let overId = $state<string | null>(null);
 	let pending = $state<{ track: TimelineTrack; at: number } | null>(null);
@@ -186,7 +208,12 @@
 		selection.track.kind === 'stops' ? doc.stops.find(({ id }) => id === selection.id) : undefined
 	);
 	let selectedItem = $derived(
-		timelineItems(doc, selection.track, manualId).find(({ id }) => id === selection.id)
+		timelineItems(doc, selection.track, manualId).find(
+			({ id }) => id === (previewKeyId ?? selection.id)
+		)
+	);
+	let committedItem = $derived(
+		timelineItems(committed, selection.track, manualId).find(({ id }) => id === selection.id)
 	);
 	let selectedCue = $derived(
 		selection.track.kind === 'audio' || selection.track.kind === 'story'
@@ -219,10 +246,36 @@
 	$effect(() => {
 		if ('instanceId' in selection.track && !selectedModel) select(stopsRow.track);
 	});
+	$effect(() => {
+		const current = committed;
+		untrack(() => {
+			const previous = previousCommitted;
+			previousCommitted = current;
+			if (!previous || previous === current) return;
+			const redo = retimed.get(current);
+			const undo = retimed.get(previous);
+			if (
+				redo?.from.deref() === previous &&
+				trackId(selection.track) === trackId(redo.track) &&
+				selection.id === redo.before
+			)
+				select(redo.track, redo.after);
+			else if (
+				undo?.from.deref() === current &&
+				trackId(selection.track) === trackId(undo.track) &&
+				selection.id === undo.after
+			)
+				select(undo.track, undo.before);
+		});
+	});
+	onDestroy(() => {
+		cancelDrag();
+		void finishNudge(true);
+	});
 
-	function commit(next: SequenceDocument) {
+	function commit(next: SequenceDocument, input?: HTMLInputElement) {
 		try {
-			onchange(validateSequence(next));
+			if (!onchange(input ? next : validateSequence(next), input)) return false;
 			notice = '';
 			return true;
 		} catch (error) {
@@ -241,6 +294,7 @@
 	}
 
 	function select(track: TimelineTrack, id?: ItemId) {
+		previewKeyId = undefined;
 		selection = { track, id };
 		pending = null;
 		notice = '';
@@ -391,7 +445,7 @@
 			useClock(null);
 	}
 
-	function writeCue(cue: SequenceAudioClip | SequenceStoryClip) {
+	function writeCue(cue: SequenceAudioClip | SequenceStoryClip, input?: HTMLInputElement) {
 		const success =
 			'title' in cue
 				? commit({
@@ -399,17 +453,17 @@
 						story: doc.story.some(({ id }) => id === cue.id)
 							? doc.story.map((entry) => (entry.id === cue.id ? cue : entry))
 							: [...doc.story, cue]
-					})
+					}, input)
 				: commit({
 						...doc,
 						audio: doc.audio.some(({ id }) => id === cue.id)
 							? doc.audio.map((entry) => (entry.id === cue.id ? cue : entry))
 							: [...doc.audio, cue]
-					});
-		if (success) select({ kind: 'title' in cue ? 'story' : 'audio' }, cue.id);
+					}, input);
+		if (success && !input) select({ kind: 'title' in cue ? 'story' : 'audio' }, cue.id);
 	}
 
-	function writeKey(track: TimelineTrack, id: ItemId, next: TimelineKey) {
+	function writeKey(track: TimelineTrack, id: ItemId, next: TimelineKey, input?: HTMLInputElement) {
 		const keys = keyframes(doc, track);
 		if (next.time !== id && keys.some(({ time }) => time === next.time)) {
 			notice = 'A keyframe already occupies that time.';
@@ -421,8 +475,10 @@
 					doc,
 					track,
 					keys.map((key) => (key.time === id ? next : key))
-				)
+				),
+				input
 			)
+			&& !input
 		)
 			select(track, next.time);
 	}
@@ -432,31 +488,103 @@
 		item: TimelineItem | undefined,
 		start: number,
 		end: number,
-		value: SequenceAnimation
+		value: SequenceAnimation,
+		input?: HTMLInputElement
 	) {
+		if (track.kind !== 'animation') return;
+		if (item?.start === start && item.end === end) {
+			// A clip property edit is not a range edit. Keep its separator and neighbouring keys.
+			commit({
+				...doc,
+				instances: doc.instances.map((model) =>
+					model.id === track.instanceId
+						? {
+								...model,
+								tracks: {
+									...model.tracks,
+									animation: model.tracks.animation?.map((key) =>
+										key.time === start ? { ...key, value } : key
+									)
+								}
+							}
+						: model
+				)
+			}, input);
+			return;
+		}
 		if (end <= start) {
 			notice = 'An animation needs room for a positive range.';
 			return;
 		}
 		if (
-			track.kind === 'animation' &&
 			tryEdit(() => writeAnimation(doc, track, item, { start, end, value }))
 		)
 			select(track, start);
 	}
 
-	function retime(track: TimelineTrack, item: TimelineItem, start: number, end = item.end) {
-		if (start === item.start && end === item.end) return;
-		if (track.kind === 'stops') {
-			const stop = doc.stops.find(({ id }) => id === item.id);
-			if (stop) patchStop(stop, { ...stop, time: start });
-		} else if (track.kind === 'animation' && item.animation && end !== undefined) {
-			setAnimation(track, item, start, end, item.animation);
-		} else if ((track.kind === 'audio' || track.kind === 'story') && end !== undefined) {
-			const cue = doc[track.kind].find(({ id }) => id === item.id);
-			if (cue) writeCue({ ...cue, start, end });
-		} else if (item.key) {
-			writeKey(track, item.id, { ...item.key, time: start });
+	function previewRetime(
+		start: number,
+		end: number | undefined,
+		input: HTMLElement,
+		keepLength = false
+	) {
+		const { track, id } = selection;
+		const base = committed;
+		const original = committedItem;
+		if (!original) return;
+		if (keepLength && original.end !== undefined) end = start + (original.end - original.start);
+		if (start === original.start && end === original.end) {
+			onfinishpreview(input, true);
+			notice = '';
+			return;
+		}
+		try {
+			let next = base;
+			let nextId = original.id;
+			if (track.kind === 'stops') {
+				if (base.stops.some((stop) => stop.id !== id && stop.time === start))
+					throw new Error('Another stop marker already occupies that time.');
+				next = moveSequenceStop(base, String(id), start, moveLinked);
+			} else if (track.kind === 'animation' && original.animation && end !== undefined) {
+				if (end <= start) throw new Error('An animation needs room for a positive range.');
+				next = writeAnimation(base, track, original, { start, end, value: original.animation });
+				nextId = start;
+			} else if ((track.kind === 'audio' || track.kind === 'story') && end !== undefined) {
+				if (end <= start) throw new Error('A cue needs room for a positive range.');
+				if (track.kind === 'audio')
+					next = {
+						...base,
+						audio: base.audio.map((cue) => (cue.id === id ? { ...cue, start, end } : cue))
+					};
+				else
+					next = {
+						...base,
+						story: base.story.map((cue) => (cue.id === id ? { ...cue, start, end } : cue))
+					};
+			} else if (original.key) {
+				const keys = keyframes(base, track);
+				if (keys.some((key) => key.time === start && key.time !== id))
+					throw new Error('A keyframe already occupies that time.');
+				next = writeKeys(
+					base,
+					track,
+					keys.map((key) => (key.time === id ? { ...key, time: start } : key))
+				);
+				nextId = start;
+			}
+			onchange(next, input, (applied) => {
+				previewKeyId = undefined;
+				if (!applied) return;
+				if (nextId !== original.id && committed !== base)
+					retimed.set(committed, { from: new WeakRef(base), track, before: original.id, after: nextId });
+				if (trackId(selection.track) === trackId(track) && selection.id === id) select(track, nextId);
+			});
+			previewKeyId = nextId;
+			notice = '';
+		} catch (error) {
+			// A temporary collision while dragging must not become the committed edit.
+			onfinishpreview(input, true);
+			notice = error instanceof Error ? error.message : 'The timeline could not be changed.';
 		}
 	}
 
@@ -484,6 +612,7 @@
 		target.setPointerCapture(event.pointerId);
 		select(track, item.id);
 		drag = {
+			owner: target,
 			pointer: event.pointerId,
 			x: event.clientX,
 			scroll: scrollHost?.scrollLeft ?? 0,
@@ -500,31 +629,58 @@
 		const dx = event.clientX - drag.x + (scrollHost?.scrollLeft ?? 0) - drag.scroll;
 		if (Math.abs(dx) < 3 && !drag.moved) return;
 		drag.moved = true;
-		drag.range = shifted(drag.item, drag.mode, dx / axis, !event.altKey);
+		const range = shifted(drag.item, drag.mode, dx / axis, !event.altKey);
+		if (drag.range.start === range.start && drag.range.end === range.end) return;
+		drag.range = range;
+		previewRetime(range.start, range.end, drag.owner);
 	}
 
 	function endDrag(event: PointerEvent) {
 		if (!drag || drag.pointer !== event.pointerId) return;
 		moveDrag(event);
-		const ended = drag;
+		const owner = drag.owner;
 		drag = null;
-		if (ended.moved) retime(ended.track, ended.item, ended.range.start, ended.range.end);
+		onfinishpreview(owner);
 	}
 
-	async function itemKey(event: KeyboardEvent, track: TimelineTrack, item: TimelineItem) {
+	function cancelDrag() {
+		if (!drag) return;
+		const owner = drag.owner;
+		drag = null;
+		onfinishpreview(owner, true);
+	}
+
+	async function finishNudge(cancel = false, focus = false) {
+		if (!nudge) return;
+		const owner = nudge.owner;
+		nudge = undefined;
+		onfinishpreview(owner, cancel);
+		if (focus) {
+			await tick();
+			scrollHost?.querySelector<HTMLButtonElement>('.item[aria-pressed="true"]')?.focus();
+		}
+	}
+
+	function itemKey(event: KeyboardEvent, track: TimelineTrack, item: TimelineItem) {
 		if (event.key === 'Delete' || event.key === 'Backspace') {
 			event.preventDefault();
 			requestRemoval(track, item);
 		} else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 			event.preventDefault();
+			const owner = event.currentTarget as HTMLButtonElement;
+			if (nudge?.owner !== owner) {
+				select(track, item.id);
+				nudge = { owner, track, item, range: item };
+			}
 			const direction = event.key === 'ArrowLeft' ? -1 : 1;
 			const mode = event.shiftKey ? (event.altKey ? 'start' : 'end') : 'move';
-			const next = shifted(item, mode, direction * (snap || 0.05), false);
-			retime(track, item, next.start, next.end);
-			await tick();
-			scrollHost?.querySelector<HTMLButtonElement>('.item[aria-pressed="true"]')?.focus();
-		} else if (event.key === 'Escape' && drag) {
-			drag = null;
+			const range = shifted({ ...item, ...nudge.range }, mode, direction * (snap || 0.05), false);
+			nudge = { ...nudge, range };
+			previewRetime(range.start, range.end, owner);
+		} else if (event.key === 'Escape' && (drag || nudge)) {
+			event.preventDefault();
+			cancelDrag();
+			void finishNudge(true, true);
 		}
 	}
 
@@ -596,11 +752,15 @@
 	}
 
 	function rowItems(track: TimelineTrack) {
-		return timelineItems(doc, track, manualId);
+		// Keep the focused/captured button mounted while its temporary time changes.
+		return timelineItems(drag || nudge ? committed : doc, track, manualId);
 	}
 
 	function dragPosition(track: TimelineTrack, item: TimelineItem) {
-		return drag?.item.id === item.id && trackId(drag.track) === trackId(track) ? drag.range : item;
+		const gesture = drag ?? nudge;
+		return gesture?.item.id === item.id && trackId(gesture.track) === trackId(track)
+			? gesture.range
+			: item;
 	}
 
 	function activeLabel(track: TimelineTrack) {
@@ -670,7 +830,7 @@
 					class:range
 					class:marker={track.kind === 'stops'}
 					class:wait={item.wait}
-					aria-pressed={selectedTrack === key && selection.id === item.id}
+					aria-pressed={selectedTrack === key && ((drag || nudge ? selection.id : previewKeyId) ?? selection.id) === item.id}
 					aria-label={`${label}: ${item.label}, ${at}${range ? ` to ${timecode(position.end!)}` : ''}${item.wait ? ', wait for Next' : ''}`}
 					title={`${item.label} · ${at}${range ? ` – ${timecode(position.end!)}` : ''}`}
 					style:left={`${position.start * axis}px`}
@@ -685,9 +845,15 @@
 					onpointerdown={(event) => startDrag(event, track, item)}
 					onpointermove={moveDrag}
 					onpointerup={endDrag}
-					onpointercancel={() => (drag = null)}
-					onlostpointercapture={() => (drag = null)}
+					onpointercancel={cancelDrag}
+					onlostpointercapture={cancelDrag}
 					onkeydown={(event) => itemKey(event, track, item)}
+					onkeyup={(event) => {
+						if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') void finishNudge(false, true);
+					}}
+					onblur={() => {
+						if (nudge) void finishNudge();
+					}}
 				>
 					{#if range}
 						<span class="edge" data-edge="start" aria-hidden="true"></span>
@@ -838,6 +1004,7 @@
 							max={MAX_SEQUENCE_SECONDS}
 							step="any"
 							value={duration}
+							{@attach scrubDraft(0.05, true)}
 							onchange={(event) =>
 								numeric(event.currentTarget, duration, (value) => {
 									if (commit({ ...doc, duration: value }) && cursor > value) scrub(value);
@@ -1030,10 +1197,10 @@
 			onmoveLinked={(value) => (moveLinked = value)}
 			onstop={patchStop}
 			oncue={writeCue}
-			onkey={(key) => selectedItem && writeKey(selection.track, selectedItem.id, key)}
-			onretime={(start, end) => selectedItem && retime(selection.track, selectedItem, start, end)}
-			onanimation={(start, end, value) =>
-				setAnimation(selection.track, selectedItem, start, end, value)}
+			onkey={(key, input) => selectedItem && writeKey(selection.track, selectedItem.id, key, input)}
+			onretime={previewRetime}
+			onanimation={(start, end, value, input) =>
+				setAnimation(selection.track, selectedItem, start, end, value, input)}
 			onremove={() => {
 				if (selectedItem) requestRemoval(selection.track, selectedItem);
 				else if (selectedStop)
@@ -1226,12 +1393,12 @@
 
 	.workspace {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) var(--studio-split-size, 24px) var(--timeline-side-size);
+		grid-template-columns: minmax(0, 1fr) var(--studio-split-size, 8px) var(--timeline-side-size);
 		block-size: var(--workspace-height);
 	}
 
 	section :global(.timeline-height-split) {
-		block-size: var(--studio-split-size, 24px);
+		block-size: var(--studio-split-size, 8px);
 	}
 
 	.track-workspace {
@@ -1313,14 +1480,13 @@
 	}
 
 	.ruler-label :global(.track-label-split) {
+		/* Keep the expanded target off the scrub ruler. */
+		--studio-split-slop-start: calc(2 * var(--studio-split-slop));
+		--studio-split-slop-end: 0px;
 		position: absolute;
 		inset: 0 0 0 auto;
-		inline-size: var(--studio-split-size, 24px);
+		inline-size: var(--studio-split-size, 8px);
 		background: transparent;
-	}
-
-	.ruler-label :global(.track-label-split)::after {
-		block-size: 15px;
 	}
 
 	.ruler,
@@ -1636,7 +1802,7 @@
 			block-size: var(--timeline-side-size);
 		}
 		.workspace > :global(.timeline-inspector-split) {
-			block-size: var(--studio-split-size, 24px);
+			block-size: var(--studio-split-size, 8px);
 		}
 	}
 	@media (pointer: coarse) {
