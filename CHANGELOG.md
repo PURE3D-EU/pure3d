@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.14.0 - 2026-12-09
+
+### Features
+
+- merge Tour steps and Tour timeline into one Tour workspace (cbcc0738)
+- let the timeline grow as tall as the window allows (#139) (b874e124)
+
 ## v2.13.0 - 2026-12-09
 
 ### Features
