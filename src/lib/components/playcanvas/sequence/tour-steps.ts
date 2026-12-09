@@ -1,6 +1,8 @@
 import { MAX_SEQUENCE_SECONDS, moveSequenceStop } from './sequence-model';
-import type { SequenceDocument, SequenceInterval, SequenceStop } from './sequence-model';
-import { evaluateInspection } from './inspection/inspection';
+import type {
+	EvaluatedSequence, SequenceCamera, SequenceDocument, SequenceInterval, SequenceStop
+} from './sequence-model';
+import { evaluateInspection, type ObjectInspection } from './inspection/inspection';
 
 /** Match reader ordering: authored ruler positions, then the manual step list. */
 export function orderedTourSteps(document: SequenceDocument) {
@@ -114,17 +116,45 @@ export function pruneTourReferences(document: SequenceDocument): SequenceDocumen
 	const instanceIds = new Set(document.instances.map(({ id }) => id));
 	const keepObjects = <T>(objects: Record<string, T>) =>
 		Object.fromEntries(Object.entries(objects).filter(([id]) => instanceIds.has(id)));
+	const annotations = document.library?.annotations.filter(({ anchor }) =>
+		!anchor || instanceIds.has(anchor.instanceId)
+	);
+	const annotationIds = new Set(annotations?.map(({ id }) => id));
+	const keepVisual = (visual: SequenceDocument['visual']) => visual && ({
+		...visual,
+		materials: visual.materials && keepObjects(visual.materials),
+		renderOrder: visual.renderOrder && keepObjects(visual.renderOrder),
+		section: visual.section && {
+			...visual.section,
+			excluded: visual.section.excluded?.filter((id) => instanceIds.has(id))
+		}
+	});
+	const keepSelections = (choices: SequenceDocument['assetSelections']) => choices && ({
+		...choices, models: choices.models && keepObjects(choices.models)
+	});
 	return {
 		...document,
-		stops: document.stops.map((step) =>
-			step.objects ? { ...step, objects: keepObjects(step.objects) } : step
+		visual: keepVisual(document.visual),
+		assetSelections: keepSelections(document.assetSelections),
+		audio: document.audio.map((clip) =>
+			clip.instanceId && !instanceIds.has(clip.instanceId)
+				? { ...clip, mode: 'narration', instanceId: undefined, position: undefined }
+				: clip
 		),
+		sourceActions: document.sourceActions?.filter(({ instanceId }) => instanceIds.has(instanceId)),
+		stops: document.stops.map((step) => ({
+			...step,
+			objects: step.objects && keepObjects(step.objects),
+			modelTagOverrides: step.modelTagOverrides && keepObjects(step.modelTagOverrides),
+			visual: keepVisual(step.visual),
+			assetSelections: keepSelections(step.assetSelections)
+		})),
 		library: document.library && {
 			...document.library,
-			stops: document.library.stops.filter(({ stopId }) => stopIds.has(stopId)),
-			annotations: document.library.annotations.filter(({ anchor }) =>
-				instanceIds.has(anchor.instanceId)
-			)
+			stops: document.library.stops.filter(({ stopId }) => stopIds.has(stopId)).map((stop) =>
+				stop.annotationId && !annotationIds.has(stop.annotationId) ? { ...stop, annotationId: undefined } : stop
+			),
+			annotations: annotations ?? []
 		},
 		inspection: document.inspection && {
 			byStop: Object.fromEntries(
@@ -135,5 +165,119 @@ export function pruneTourReferences(document: SequenceDocument): SequenceDocumen
 				)
 			)
 		}
+	};
+}
+import { emptyTourLibrary, libraryStop, type TourLibraryStop } from './library/tour-library';
+import type { SequenceVisual } from './svx-visual';
+
+/** Snapshot changes stay field-scoped so toggling a group never erases other authored settings. */
+export function captureTourStep(
+	document: SequenceDocument,
+	step: SequenceStop,
+	frame: EvaluatedSequence,
+	camera: SequenceCamera | null,
+	activeTags?: readonly string[]
+): SequenceDocument {
+	const features = new Set(document.captureFeatures);
+	const next = { ...step };
+	const rawObjects = () => Object.fromEntries(frame.instances.map((item) => [item.id, {
+		position: item.position, rotation: item.rotation, scale: item.scale,
+		visible: item.tagState?.visible ?? item.visible,
+		opacity: item.tagState?.opacity ?? item.opacity
+	}]));
+	let inspection = document.inspection;
+	let library = document.library;
+	if (!document.captureFeatures) {
+		if (!camera) return document;
+		Object.assign(next, { camera, environment: frame.environment, objects: rawObjects() });
+	} else {
+		const visual = { ...step.visual };
+		const environment = { ...step.environment };
+		const takeVisual = <K extends keyof SequenceVisual>(...keys: K[]) => {
+			for (const key of keys) visual[key] = frame.visual?.[key];
+		};
+		if (features.has('navigation') && camera) {
+			next.camera = camera;
+			takeVisual('orbit', 'clip', 'orthographicHeight');
+		}
+		if (features.has('models')) {
+			next.objects = rawObjects();
+			next.assetSelections = frame.assetSelections;
+			const overrides = Object.fromEntries(frame.instances.flatMap(({ id, tagState }) =>
+				tagState?.materialOverride === undefined ? [] : [[id, tagState.materialOverride]]
+			));
+			next.modelTagOverrides = Object.keys(overrides).length ? overrides : undefined;
+			takeVisual('materials', 'renderOrder');
+		}
+		if (features.has('environment')) {
+			const { soundtrack: _soundtrack, exposure: _exposure, ...scene } = frame.environment;
+			Object.assign(environment, scene);
+			takeVisual('backdrop', 'gridColour', 'gridOpacity', 'floor', 'lights', 'ibl');
+		}
+		if (features.has('viewer')) {
+			environment.exposure = frame.environment.exposure;
+			takeVisual('shader', 'toneMapping');
+		}
+		if (features.has('interface')) next.presentation = {
+			...step.presentation,
+			interface: { visible: true, logo: true, menu: true, tools: true, ...frame.presentation?.interface }
+		};
+		if (features.has('tape')) takeVisual('tape');
+		if (features.has('slicer')) takeVisual('section');
+		if (features.has('tape') || features.has('slicer')) {
+			const existing = evaluateInspection(inspection, step.id);
+			const captured = frame.inspection?.objects;
+			const rows = new Set([...Object.keys(existing?.objects ?? {}), ...Object.keys(captured ?? {})]);
+			const objects = Object.fromEntries([...rows].flatMap((id) => {
+				const settings: ObjectInspection = { ...existing?.objects?.[id] };
+				if (features.has('tape')) settings.tape = captured?.[id]?.tape;
+				if (features.has('slicer')) settings.clip = captured?.[id]?.clip;
+				return Object.values(settings).some((value) => value !== undefined) ? [[id, settings]] : [];
+			}));
+			if (existing || Object.keys(objects).length) inspection = {
+				byStop: { ...inspection?.byStop, [step.id]: { ...existing, objects } }
+			};
+		}
+		if (features.has('audio')) environment.soundtrack = frame.environment.soundtrack;
+		if (features.has('navigation') || features.has('models') || features.has('environment') ||
+			features.has('viewer') || features.has('slicer') || features.has('tape')) {
+			const values = Object.fromEntries(Object.entries(visual).filter(([, value]) => value !== undefined));
+			next.visual = Object.keys(values).length ? values : undefined;
+		}
+		if (features.has('audio') || features.has('environment') || features.has('viewer'))
+			next.environment = Object.keys(environment).length ? environment : undefined;
+		if (features.has('reader') || features.has('viewer') || features.has('audio')) {
+			const source = libraryStop(library, frame.activeStopId);
+			const settings: TourLibraryStop = { ...libraryStop(library, step.id), stopId: step.id };
+			if (features.has('reader')) Object.assign(settings, {
+				articleId: source?.articleId,
+				articleEnabled: source?.articleEnabled ?? !!source?.articleId,
+				placement: source?.placement ?? library?.articlePlacement
+			});
+			if (features.has('viewer')) Object.assign(settings, {
+				annotationId: source?.annotationId,
+				annotationsVisible: source?.annotationsVisible ?? true,
+				visibleTags: activeTags ? [...activeTags] : undefined,
+				showUntagged: source?.showUntagged
+			});
+			if (features.has('audio')) settings.narrationId = source?.narrationId;
+			library = {
+				...(library ?? emptyTourLibrary()),
+				stops: [...(library?.stops ?? []).filter(({ stopId }) => stopId !== step.id), settings]
+			};
+		}
+	}
+	if (camera && (!document.captureFeatures || features.has('navigation'))) {
+		const existing = evaluateInspection(inspection, step.id);
+		if (existing?.camera) inspection = {
+			byStop: { ...inspection?.byStop, [step.id]: { ...existing, camera: undefined } }
+		};
+	}
+	return {
+		...document,
+		stops: document.stops.some(({ id }) => id === step.id)
+			? document.stops.map((entry) => entry.id === step.id ? next : entry)
+			: [...document.stops, next],
+		library, inspection
 	};
 }

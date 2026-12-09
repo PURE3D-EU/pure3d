@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { onMount, untrack, type Snippet } from 'svelte';
+	import SceneCompass from './SceneCompass.svelte';
 	import { createStage } from './stage-engine';
-	import { PRESENTATION_ASPECT, type StageProjectedMarker, type StageProps } from './stage-types';
+	import { PRESENTATION_ASPECT, type StageCamera, type StageProjectedMarker, type StageProps } from './stage-types';
+	import type { SequencePoint } from './sequence-model';
 
 	let {
 		assets,
@@ -10,6 +12,7 @@
 		tool = 'select',
 		readonly = false,
 		presentation = false,
+		allowAutoOrbit = false,
 		overlay,
 		surfacePick,
 		onsurfacepick,
@@ -38,6 +41,22 @@
 	let projectedTapes = $state.raw<StageProjectedMarker[]>([]);
 	let hint = $state('');
 	let error = $state('');
+	let liveCamera = $state.raw<StageCamera>();
+	function reportCamera(view: StageCamera) {
+		liveCamera = view;
+		oncamera?.(view);
+	}
+	const background = $derived.by(() => {
+		const base = frame.environment.background;
+		const layer = frame.visual?.backdrop;
+		if (!layer?.edge) return base;
+		return layer.style === 'radial'
+			? `radial-gradient(ellipse farthest-corner, ${base}, ${layer.edge})`
+			: layer.style === 'linear'
+				? `linear-gradient(to top, ${base}, ${layer.edge})`
+				: base;
+	});
+	const navigation = $derived(frame.visual?.orbit?.enabled !== false);
 	let sizingHelp = $derived(
 		!readonly && surfacePick
 			? 'Click a visible mesh surface. Press Escape to cancel.'
@@ -45,7 +64,9 @@
 				? 'Choose two points on the selected object. Use the calibration fields to enter a known distance.'
 				: !readonly && (tool === 'move' || tool === 'rotate' || tool === 'scale')
 					? 'Drag the selected object’s handles or use the object’s numeric fields.'
-					: 'Drag to orbit · Shift-drag to pan · Scroll to zoom'
+					: navigation
+						? 'Drag to orbit · Shift-drag to pan · Scroll to zoom'
+						: 'Camera navigation is disabled for this view.'
 	);
 
 	onMount(() => {
@@ -56,6 +77,7 @@
 		void attempt;
 		const abort = new AbortController();
 		stage = undefined;
+		liveCamera = undefined;
 		error = '';
 		hint = '';
 		pins = [];
@@ -102,6 +124,7 @@
 			tool,
 			readonly,
 			presentation,
+			allowAutoOrbit,
 			surfacePick,
 			onsurfacepick,
 			onsurfacecancel,
@@ -111,7 +134,7 @@
 			ontransform,
 			onmeasure,
 			onasset,
-			oncamera
+			oncamera: reportCamera
 		};
 		// Track inputs to the scene, not writes inside the parent notification callbacks.
 		untrack(() => current.sync(next));
@@ -132,6 +155,9 @@
 	export function captureCamera() {
 		return stage?.captureCamera() ?? null;
 	}
+	export function modelPoint(instanceId: string, localPoint: SequencePoint) {
+		return stage?.modelPoint(instanceId, localPoint);
+	}
 	export function restoreCamera() {
 		stage?.restoreCamera();
 	}
@@ -147,6 +173,7 @@
 			case 'ArrowRight':
 			case 'ArrowUp':
 			case 'ArrowDown': {
+				if (!navigation) return;
 				const x = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
 				const y = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
 				if (event.shiftKey) stage.pan(x * 24, y * 24);
@@ -155,9 +182,11 @@
 			}
 			case '+':
 			case '=':
+				if (!navigation) return;
 				stage.orbit(0, 0, 0.85);
 				break;
 			case '-':
+				if (!navigation) return;
 				stage.orbit(0, 0, 1.18);
 				break;
 			default:
@@ -168,7 +197,7 @@
 </script>
 
 <div id="scene-stage" class:presentation style:--aspect={PRESENTATION_ASPECT}>
-	<div class="aperture" bind:this={host}>
+	<div class="aperture" bind:this={host} style:background>
 		<canvas
 			bind:this={canvas}
 			class:surface-picking={!readonly && !!surfacePick}
@@ -179,10 +208,13 @@
 		>
 			3D scene. Use the object or camera controls to change the view.
 		</canvas>
+		{#if liveCamera}
+			<SceneCompass camera={liveCamera} north={frame.environment.north} right={!!overlay} />
+		{/if}
 		<p id={`${uid}-help`} class="stage-help" class:sr-only={!!overlay}>
-			{sizingHelp}<span class="sr-only"
-				>. Use arrow keys to orbit, Shift and the arrow keys to pan, and plus or minus to zoom.</span
-			>
+			{sizingHelp}{#if navigation}<span class="sr-only"
+					>. Use arrow keys to orbit, Shift and the arrow keys to pan, and plus or minus to zoom.</span
+				>{/if}
 		</p>
 		{#if overlay}
 			{@render overlay(pins, projectedMarkers)}
@@ -226,7 +258,7 @@
 				{tape.label}
 			</p>
 		{/each}
-		<div class="stage-status">
+		<div class="stage-status" class:beside-compass={!!(overlay && liveCamera)}>
 			<p role="status">{hint}</p>
 			{#if error}
 				<p role="status">{error}</p>
@@ -239,7 +271,8 @@
 				>
 			{:else if status.failed.length}
 				<p role="status">Could not load {status.failed.map(({ label }) => label).join(', ')}.</p>
-				<button type="button" class="btn btn-sm" onclick={() => stage?.retry()}>Retry assets</button>
+				<button type="button" class="btn btn-sm" onclick={() => stage?.retry()}>Retry assets</button
+				>
 			{/if}
 			{#if !error && (!stage || status.loading)}
 				<p>
@@ -365,4 +398,5 @@
 		justify-items: end;
 		z-index: 4;
 	}
+	.presentation .stage-status.beside-compass { inset-inline-end: 4.875rem; }
 </style>

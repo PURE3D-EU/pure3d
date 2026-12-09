@@ -5,11 +5,15 @@ import type {
 	GSplatComponent,
 	Material,
 	MeshInstance,
+	Plane,
+	Texture,
 	Vec3
 } from 'playcanvas';
 import { configureAuthoringDraco } from '../authoring/draco-decoder';
 import type { EvaluatedInstance, SequencePoint } from './sequence-model';
 import { makeStageAsset, resolvedStageUrl } from './stage-assets';
+import { createStageIbl } from './stage-ibl';
+import { createStageLights } from './stage-lights';
 import { PRESENTATION_ASPECT } from './stage-types';
 import type {
 	StageAsset,
@@ -27,6 +31,7 @@ type Slot = {
 	render?: ReturnType<typeof makeStageAsset>;
 	bounds?: BoundingBox;
 	metrics?: string;
+	zone?: { key: string; release?: () => void; failed?: boolean };
 };
 type Load = {
 	asset: Asset;
@@ -58,7 +63,7 @@ export async function createStage(
 	signal.throwIfAborted();
 	configureAuthoringDraco(pc);
 	const app = new pc.Application(canvas, {
-		graphicsDeviceOptions: { alpha: false, antialias: true }
+		graphicsDeviceOptions: { alpha: true, antialias: true }
 	});
 	const lifecycle = new AbortController();
 	const listeners = { signal: lifecycle.signal };
@@ -72,18 +77,77 @@ export async function createStage(
 	camera.addComponent('camera', { toneMapping: pc.TONEMAP_ACES, fov: 45 });
 	app.root.addChild(camera);
 	const optics = camera.camera!;
+	// Environment lighting must not replace the authored solid/gradient backdrop.
+	optics.layers = optics.layers.filter((layer) => layer !== pc.LAYERID_SKYBOX);
 	const target = new pc.Vec3();
 	const light = new pc.Entity('Sequence key light');
 	light.addComponent('light', { type: 'directional' });
 	app.root.addChild(light);
+	const authoredLights = createStageLights(pc, app);
+	let iblError = false;
+	const authoredIbl = createStageIbl(
+		pc,
+		app,
+		(url, filename) => getLoad(resolvedStageUrl(url), 'texture', 'Environment lighting', filename),
+		(failed) => {
+			iblError = failed;
+			status();
+		}
+	);
 	const ground = new pc.Entity('Ground at Y=0 metres');
 	const groundMaterial = new pc.StandardMaterial();
+	let floorFade: Texture | undefined;
 	groundMaterial.useLighting = false;
 	groundMaterial.diffuse = pc.Color.BLACK;
 	groundMaterial.update();
 	ground.addComponent('render', { type: 'plane', material: groundMaterial });
 	app.root.addChild(ground);
+	function makeFloorFade() {
+		const size = 64;
+		const texture = new pc.Texture(app.graphicsDevice, {
+			name: 'Scene floor edge fade',
+			width: size,
+			height: size,
+			format: pc.PIXELFORMAT_RGBA8,
+			addressU: pc.ADDRESS_CLAMP_TO_EDGE,
+			addressV: pc.ADDRESS_CLAMP_TO_EDGE
+		});
+		const data = texture.lock();
+		for (let y = 0; y < size; y++) {
+			for (let x = 0; x < size; x++) {
+				const u = (2 * x) / (size - 1) - 1;
+				const v = (2 * y) / (size - 1) - 1;
+				const pixel = 4 * (y * size + x);
+				data[pixel] = data[pixel + 1] = data[pixel + 2] = 255;
+				data[pixel + 3] = Math.round(Math.max(0, 1 - u * u - v * v) * 255);
+			}
+		}
+		texture.unlock();
+		return texture;
+	}
 	const world = app.scene.layers.getLayerById(pc.LAYERID_WORLD)!;
+	const sortModes = [world.opaqueSortMode, world.transparentSortMode] as const;
+	const sortDepth = new WeakMap<MeshInstance, number>();
+	world.customCalculateSortValues = (
+		meshes: MeshInstance[],
+		_count: number,
+		position: Vec3,
+		forward: Vec3
+	) => {
+		for (const mesh of meshes) {
+			const { x, y, z } = mesh.aabb.center;
+			sortDepth.set(
+				mesh,
+				(x - position.x) * forward.x + (y - position.y) * forward.y + (z - position.z) * forward.z
+			);
+		}
+	};
+	world.customSortCallback = (a: MeshInstance, b: MeshInstance) => {
+		const transparent = (a.material?.blendType ?? pc.BLEND_NONE) !== pc.BLEND_NONE;
+		const depth = (sortDepth.get(a) ?? 0) - (sortDepth.get(b) ?? 0);
+		return a.drawOrder - b.drawOrder || (transparent ? -depth : depth) || a.id - b.id;
+	};
+	for (const mesh of ground.render!.meshInstances) mesh.drawOrder = -1;
 	const picker = new pc.Picker(app, 1, 1, true);
 	const makeLayer = (name: string) => pc.Gizmo.createLayer(app, name);
 	const gizmos = {
@@ -106,8 +170,16 @@ export async function createStage(
 	let byId = new Map<string, EvaluatedInstance>();
 	let radius = 1;
 	let autoFrame = true;
+	let oriented = false;
+	let initialFit = true;
+	let sceneKey = '';
+	let pauseAutoOrbit = false;
+	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 	let lastCamera = '';
 	let lastEnvironment = '';
+	let lastLens: number | undefined;
+	let section: Plane | undefined;
+	let lastSection = '';
 	let lastProjected = '';
 	let lastStatus = '';
 	let lastTool: StageTool | undefined;
@@ -143,7 +215,15 @@ export async function createStage(
 	function status() {
 		const value = {
 			loading: loading.size,
-			failed: Array.from(failures, ([id, label]) => ({ id, label }))
+			failed: [
+				...Array.from(failures, ([id, label]) => ({ id, label })),
+				...(iblError ? [{ id: 'environment:ibl', label: 'environment lighting' }] : []),
+				...Array.from(slots).flatMap(([id, slot]) =>
+					slot.zone?.failed
+						? [{ id: `${id}:zone`, label: `${byId.get(id)?.label ?? 'Model'} overlay` }]
+						: []
+				)
+			]
 		};
 		const key = JSON.stringify(value);
 		if (key !== lastStatus) {
@@ -153,13 +233,43 @@ export async function createStage(
 	}
 
 	function captureCamera(): StageCamera {
-		return { position: tuple(camera.getPosition()), target: tuple(target), fov: optics.fov };
+		return {
+			position: tuple(camera.getPosition()),
+			target: tuple(target),
+			fov: optics.fov,
+			...(oriented ? { up: tuple(camera.up) } : {})
+		};
 	}
 
 	function clipPlanes() {
+		const clip = props?.frame.visual?.clip;
+		if (clip) {
+			optics.nearClip = clip.near;
+			optics.farClip = clip.far;
+			return;
+		}
 		const distance = camera.getPosition().distance(target);
 		optics.nearClip = Math.max(0.000001, distance * 0.0002);
 		optics.farClip = Math.max(distance + radius * 20, distance * 4, optics.nearClip * 10);
+	}
+
+	function fitShadowDistance(bounds = worldBounds()) {
+		if (!props?.frame.visual?.lights?.some((light) => light.type !== 'point' && light.castShadows))
+			return;
+		const direction = camera.forward;
+		const end = bounds
+			? bounds.center.clone().sub(camera.getPosition()).dot(direction) +
+				Math.abs(direction.x) * bounds.halfExtents.x +
+				Math.abs(direction.y) * bounds.halfExtents.y +
+				Math.abs(direction.z) * bounds.halfExtents.z
+			: camera.getPosition().distance(target) + radius;
+		authoredLights.setShadowDistance(
+			Math.min(optics.farClip, Math.max(optics.nearClip * 1.01, end * 1.05))
+		);
+	}
+
+	function reportCamera() {
+		props?.oncamera?.({ ...captureCamera(), up: tuple(camera.up) });
 	}
 
 	function applyCamera(view: StageCamera) {
@@ -167,12 +277,17 @@ export async function createStage(
 		const look = new pc.Vec3(...view.target);
 		if (!Number.isFinite(position.distance(look)) || position.distance(look) < 0.000001) return;
 		const direction = look.clone().sub(position).normalize();
+		const fallback = Math.abs(direction.y) > 0.99999 ? pc.Vec3.BACK : pc.Vec3.UP;
+		const up = view.up && new pc.Vec3(...view.up).normalize();
+		oriented = !!up && up.lengthSq() > 0.000001 && Math.abs(up.dot(direction)) < 0.99999;
 		target.copy(look);
 		camera.setPosition(position);
-		camera.lookAt(target, Math.abs(direction.y) > 0.99999 ? pc.Vec3.BACK : pc.Vec3.UP);
-		optics.fov = Math.max(5, Math.min(120, view.fov ?? 45));
+		camera.lookAt(target, oriented ? up! : fallback);
+		optics.fov = Math.max(1, Math.min(150, view.fov ?? 45));
+		authoredLights.updateYaw(Math.atan2(-direction.x, -direction.z));
 		clipPlanes();
-		props?.oncamera?.(captureCamera());
+		fitShadowDistance();
+		reportCamera();
 	}
 	applyCamera({ position: [3, 2, 4], target: [0, 0, 0] });
 
@@ -196,21 +311,29 @@ export async function createStage(
 			Math.tan((optics.fov * Math.PI) / 360) *
 				Math.min(
 					1,
-					props?.presentation ? PRESENTATION_ASPECT : canvas.clientWidth / Math.max(1, canvas.clientHeight)
+					props?.presentation
+						? PRESENTATION_ASPECT
+						: canvas.clientWidth / Math.max(1, canvas.clientHeight)
 				)
 		);
 		const length = (size * 1.15) / Math.max(0.001, Math.sin(halfFov));
 		const position = new pc.Vec3(1, 0.6, 1.5).normalize().mulScalar(length).add(bounds.center);
 		autoFrame = followBounds;
+		if (optics.projection === pc.PROJECTION_ORTHOGRAPHIC)
+			optics.orthoHeight = (size * 1.15) / Math.min(1, Math.max(0.01, optics.aspectRatio));
 		if (followBounds && position.equals(camera.getPosition()) && bounds.center.equals(target))
 			return;
 		applyCamera({ position: tuple(position), target: tuple(bounds.center), fov: optics.fov });
 	}
 
 	function restoreCamera() {
+		pauseAutoOrbit = false;
+		if (lastLens !== undefined) optics.orthoHeight = lastLens;
 		if (props?.frame.camera) {
 			autoFrame = false;
 			applyCamera(props.frame.camera);
+			initialFit = true;
+			refreshView();
 		} else {
 			optics.fov = 45;
 			autoFrame = true;
@@ -218,30 +341,61 @@ export async function createStage(
 		}
 	}
 
-	function orbit(yaw: number, pitch: number, zoom = 1) {
+	function orbit(yaw: number, pitch: number, zoom = 1, passive = false) {
+		const navigation = props?.frame.visual?.orbit;
+		if (navigation?.enabled === false) return;
 		autoFrame = false;
+		if (!passive) {
+			initialFit = false;
+			pauseAutoOrbit = true;
+		}
 		const offset = camera.getPosition().clone().sub(target);
-		const distance = Math.min(
-			Math.max(radius * 1e4, offset.length()),
-			Math.max(0.00001, offset.length() * zoom)
+		const rad = Math.PI / 180;
+		const len = offset.length();
+		const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+		const ortho = optics.projection === pc.PROJECTION_ORTHOGRAPHIC;
+		const zoomed = clamp(
+			len * zoom,
+			navigation?.minDistance ?? 0.00001,
+			navigation?.maxDistance ?? Math.max(radius * 1e4, len)
 		);
-		const theta = Math.atan2(offset.x, offset.z) + yaw;
-		const phi = Math.min(
-			Math.PI - 0.01,
-			Math.max(0.01, Math.acos(offset.y / offset.length()) + pitch)
+		const distance = ortho ? len : zoomed;
+		if (ortho && zoom !== 1)
+			optics.orthoHeight = clamp(optics.orthoHeight * zoom, 0.000001, Math.max(1, radius * 1e4));
+		let theta = Math.atan2(offset.x, offset.z) + yaw;
+		if (navigation?.minYaw !== undefined || navigation?.maxYaw !== undefined) {
+			const midpoint = (((navigation.minYaw ?? -180) + (navigation.maxYaw ?? 180)) * rad) / 2;
+			theta += Math.round((midpoint - theta) / (2 * Math.PI)) * 2 * Math.PI;
+			theta = clamp(theta, (navigation.minYaw ?? -360) * rad, (navigation.maxYaw ?? 360) * rad);
+		}
+		const phi = clamp(
+			Math.acos(clamp(offset.y / len, -1, 1)) + pitch,
+			Math.max(0.00001, (90 + (navigation?.minPitch ?? -89.5)) * rad),
+			Math.min(Math.PI - 0.00001, (90 + (navigation?.maxPitch ?? 89.5)) * rad)
 		);
 		const p = new pc.Vec3(
 			distance * Math.sin(phi) * Math.sin(theta),
 			distance * Math.cos(phi),
 			distance * Math.sin(phi) * Math.cos(theta)
 		).add(target);
-		applyCamera({ position: tuple(p), target: tuple(target), fov: optics.fov });
+		const up = oriented
+			? new pc.Quat()
+					.setFromDirections(camera.forward, target.clone().sub(p).normalize())
+					.transformVector(camera.up)
+			: undefined;
+		applyCamera({ position: tuple(p), target: tuple(target), fov: optics.fov, up: up && tuple(up) });
 	}
 
 	function pan(dx: number, dy: number) {
+		if (props?.frame.visual?.orbit?.enabled === false) return;
 		autoFrame = false;
+		initialFit = false;
+		pauseAutoOrbit = true;
 		const metresPerPixel =
-			(2 * camera.getPosition().distance(target) * Math.tan((optics.fov * Math.PI) / 360)) /
+			(2 *
+				(optics.projection === pc.PROJECTION_ORTHOGRAPHIC
+					? optics.orthoHeight
+					: camera.getPosition().distance(target) * Math.tan((optics.fov * Math.PI) / 360))) /
 			Math.max(1, canvas.clientHeight);
 		const delta = camera.right
 			.clone()
@@ -249,26 +403,35 @@ export async function createStage(
 			.add(camera.up.clone().mulScalar(dy))
 			.mulScalar(metresPerPixel);
 		const p = camera.getPosition().clone().add(delta);
-		applyCamera({ position: tuple(p), target: tuple(target.clone().add(delta)), fov: optics.fov });
+		applyCamera({
+			...captureCamera(),
+			position: tuple(p),
+			target: tuple(target.clone().add(delta))
+		});
 	}
 
-	function removeLoad(url: string, entry: Load) {
-		if (loads.get(url) !== entry || entry.users || entry.asset.loading) return;
-		loads.delete(url);
+	function removeLoad(key: string, entry: Load) {
+		if (loads.get(key) !== entry || entry.users || entry.asset.loading) return;
+		loads.delete(key);
 		entry.asset.unload();
 		app.assets.remove(entry.asset);
 	}
 
-	function getLoad(url: string, source: StageAsset) {
-		const cached = loads.get(url);
+	function getLoad(
+		url: string,
+		type: 'container' | 'gsplat' | 'texture',
+		name: string,
+		filename?: string
+	) {
+		const key = `${type}:${url}`;
+		const cached = loads.get(key);
 		if (cached) {
 			cached.users += 1;
-			return cached;
+			return register(cached);
 		}
-		const filename = source.filename || new URL(url).pathname.split('/').pop() || source.name;
-		const asset = new pc.Asset(source.name, source.kind === 'mesh' ? 'container' : 'gsplat', {
+		const asset = new pc.Asset(name, type, {
 			url,
-			filename
+			filename: filename || new URL(url).pathname.split('/').pop() || name
 		});
 		let cancel = () => {};
 		const result = new Promise<Asset>((resolve, reject) => {
@@ -292,13 +455,23 @@ export async function createStage(
 			};
 		});
 		const entry = { asset, result, cancel, users: 1 };
-		loads.set(url, entry);
+		loads.set(key, entry);
 		// If all placements leave while a network load is in flight, release it when the engine settles.
-		asset.once('load', () => removeLoad(url, entry));
-		asset.once('error', () => removeLoad(url, entry));
+		asset.once('load', () => removeLoad(key, entry));
+		asset.once('error', () => removeLoad(key, entry));
 		app.assets.add(asset);
 		app.assets.load(asset);
-		return entry;
+		return register(entry);
+
+		function register(entry: Load) {
+			return {
+				result: entry.result,
+				release: () => {
+					entry.users -= 1;
+					removeLoad(key, entry);
+				}
+			};
+		}
 	}
 
 	function disposeSlot(id: string) {
@@ -314,6 +487,7 @@ export async function createStage(
 		}
 		slot.render?.destroy();
 		slot.entity.destroy();
+		slot.zone?.release?.();
 		slot.release?.();
 		if (!disposed) props?.onasset?.(id, null);
 	}
@@ -325,10 +499,69 @@ export async function createStage(
 		return `${props.frame.time}:${instance.animation?.clip}:${instance.animation?.time}:${slot.key}:${sourceScale(instance)}:${instance.position}:${instance.rotation}:${instance.scale}:${JSON.stringify(inspectionFor(id)?.clip)}`;
 	}
 
+	function applyAppearance(id: string) {
+		const instance = byId.get(id);
+		if (!instance) return;
+		const visual = props?.frame.visual;
+		const inspection = inspectionFor(id);
+		const shader = visual?.shader;
+		const material = inspection?.material ?? (shader === 'default' ? undefined : shader);
+		const nativeMaterial =
+			visual?.materials && Object.hasOwn(visual.materials, id) ? visual.materials[id] : undefined;
+		const render = slots.get(id)?.render;
+		const order =
+			visual?.renderOrder && Object.hasOwn(visual.renderOrder, id) ? visual.renderOrder[id] : 0;
+		if (render) {
+			for (const mesh of render.meshInstances) mesh.drawOrder = order;
+			render.setAppearance(
+				instance.opacity,
+				material ? { ...inspection, material } : inspection,
+				visual?.section?.excluded?.includes(id) ? undefined : section,
+				nativeMaterial ?? undefined,
+				instance.tagState?.materialOverride ?? !!nativeMaterial
+			);
+		}
+	}
+
+	function syncZoneMap(id: string, slot: Slot, source?: StageAsset) {
+		if (!slot.render || slot.render.splat) return;
+		const options = source?.zoneMap;
+		const key = options ? JSON.stringify(options) : '';
+		if (key === (slot.zone?.key ?? '')) return;
+		slot.render.selectZoneMap();
+		slot.zone?.release?.();
+		slot.zone = undefined;
+		if (!options) return;
+		const zone: NonNullable<Slot['zone']> = { key };
+		slot.zone = zone;
+		try {
+			const url = resolvedStageUrl(options.url);
+			const entry = getLoad(url, 'texture', `${source?.name ?? 'Model'} overlay`, options.filename);
+			zone.release = entry.release;
+			void entry.result
+				.then(({ resource }) => {
+					if (disposed || slots.get(id) !== slot || slot.zone !== zone) return;
+					if (!(resource instanceof pc.Texture)) throw new Error('Unsupported overlay texture.');
+					slot.render?.selectZoneMap(resource as Texture, options.luminanceMask);
+					applyAppearance(id);
+				})
+				.catch(() => {
+					if (disposed || slots.get(id) !== slot || slot.zone !== zone) return;
+					zone.failed = true;
+					status();
+				});
+		} catch {
+			zone.failed = true;
+		}
+	}
+
 	function applyInstance(id: string, instance: EvaluatedInstance) {
 		const slot = slots.get(id);
 		const render = slot?.render;
 		if (!slot || !render) return;
+		const source = props?.assets[id];
+		render.selectVariant(source?.variant);
+		syncZoneMap(id, slot, source);
 		const units = sourceScale(instance);
 		slot.entity.enabled = instance.visible && instance.opacity > 0;
 		render.native.setLocalScale(units, units, units);
@@ -344,12 +577,13 @@ export async function createStage(
 				const info: StageAssetInfo = {
 					dimensionsMetres: render.dimensions(instance.scale, units),
 					minimumY: slot.bounds.getMin().y,
-					clips: render.clips
+					clips: render.clips,
+					variantNames: render.variantNames
 				};
 				props?.onasset?.(id, info);
 			}
 		}
-		render.setAppearance(instance.opacity, inspectionFor(id));
+		applyAppearance(id);
 		if (slot.entity.enabled) render.setAnimation(instance.animation);
 	}
 
@@ -360,11 +594,13 @@ export async function createStage(
 		const slot: Slot = { key, entity };
 		slots.set(id, slot);
 		loading.add(id);
-		const entry = getLoad(url, source);
-		slot.release = () => {
-			entry.users -= 1;
-			removeLoad(url, entry);
-		};
+		const entry = getLoad(
+			url,
+			source.kind === 'mesh' ? 'container' : 'gsplat',
+			source.name,
+			source.filename
+		);
+		slot.release = entry.release;
 		void entry.result
 			.then((asset) => {
 				if (disposed || slots.get(id) !== slot) return;
@@ -403,6 +639,53 @@ export async function createStage(
 
 	function refreshView() {
 		const bounds = worldBounds();
+		const ibl = props?.frame.visual?.ibl;
+		authoredIbl.sync(
+			ibl &&
+				[...slots.values()].some(
+					({ entity, render }) =>
+						entity.enabled &&
+						render &&
+						!render.splat &&
+						(!ibl.legacyMappedMeshesOnly || render.hasReflectiveTextures())
+				)
+				? ibl
+				: undefined
+		);
+		const settings = props?.frame.visual?.section;
+		let coordinate: number | undefined;
+		if (settings?.enabled && bounds)
+			coordinate =
+				bounds.getMin()[settings.axis] + bounds.halfExtents[settings.axis] * settings.position * 2;
+		const key =
+			coordinate === undefined
+				? ''
+				: `${settings!.axis}:${settings!.invert}:${coordinate}:${settings!.excluded}`;
+		if (lastSection !== key) {
+			lastSection = key;
+			section = undefined;
+			if (coordinate !== undefined && settings) {
+				const normal = new pc.Vec3();
+				const point = new pc.Vec3();
+				normal[settings.axis] = settings.invert ? 1 : -1;
+				point[settings.axis] = coordinate;
+				section = new pc.Plane().setFromPointNormal(point, normal);
+			}
+			for (const id of slots.keys()) applyAppearance(id);
+			clearPick();
+		}
+		const floor = props?.frame.visual?.floor;
+		if (floor) {
+			if (floor.autoSize && bounds) {
+				const { x, z } = bounds.center;
+				const size = 2 * Math.max(bounds.halfExtents.x, bounds.halfExtents.y, bounds.halfExtents.z);
+				ground.setLocalPosition(x, bounds.getMin().y, z);
+				ground.setLocalScale(size * 2, 1, size * 2);
+			} else {
+				ground.setLocalPosition(...floor.position);
+				ground.setLocalScale(floor.radius * 2, 1, floor.radius * 2);
+			}
+		} else ground.setLocalPosition(0, 0, 0);
 		if (bounds) {
 			radius = Math.max(
 				0.00001,
@@ -412,6 +695,33 @@ export async function createStage(
 			);
 		}
 		clipPlanes();
+		fitShadowDistance(bounds);
+		if (
+			bounds &&
+			initialFit &&
+			!loading.size &&
+			!props?.frame.activeStopId &&
+			props?.frame.camera &&
+			props.frame.visual?.orbit?.enabled &&
+			props.frame.visual.orbit.fitOnLoad
+		) {
+			// Only the scene opening uses load-time extents; a captured step always keeps its pose.
+			initialFit = false;
+			const half = bounds.halfExtents;
+			const extent = ({ x, y, z }: Vec3) =>
+				Math.abs(x) * half.x + Math.abs(y) * half.y + Math.abs(z) * half.z;
+			const aspect = props.presentation
+				? PRESENTATION_ASPECT
+				: canvas.clientWidth / Math.max(1, canvas.clientHeight);
+			const span = Math.max(extent(camera.right) / Math.max(0.01, aspect), extent(camera.up));
+			const orthographic = optics.projection === pc.PROJECTION_ORTHOGRAPHIC;
+			const distance = orthographic
+				? camera.getPosition().distance(target)
+				: span / Math.tan((optics.fov * Math.PI) / 360) + extent(camera.forward) / 2;
+			if (orthographic) optics.orthoHeight = Math.max(0.000001, span * 1.1);
+			const position = bounds.center.clone().add(camera.forward.clone().mulScalar(-distance));
+			applyCamera({ ...captureCamera(), position: tuple(position), target: tuple(bounds.center) });
+		}
 		if (autoFrame && !loading.size && !props?.frame.camera) frameView(null, !!props?.presentation);
 		const selected = props?.selectedId ? slots.get(props.selectedId) : undefined;
 		const tool = props?.tool;
@@ -436,7 +746,35 @@ export async function createStage(
 			optics.aspectRatioMode = next.presentation ? pc.ASPECT_MANUAL : pc.ASPECT_AUTO;
 			if (next.presentation) optics.aspectRatio = PRESENTATION_ASPECT;
 		}
+		const key = next.frame.instances
+			.map((instance) => `${instance.id}:${instance.asset.id}`)
+			.join('|');
+		if (
+			sceneKey !== key ||
+			props?.frame.visual?.orbit?.autoRotate !== next.frame.visual?.orbit?.autoRotate
+		)
+			pauseAutoOrbit = false;
+		if (
+			sceneKey !== key ||
+			(!props?.frame.visual?.orbit?.fitOnLoad && next.frame.visual?.orbit?.fitOnLoad)
+		) {
+			initialFit = true;
+			sceneKey = key;
+		}
+		const firstSync = !props;
 		props = next;
+		const visual = next.frame.visual;
+		const customOrder =
+			visual?.renderOrder && Object.values(visual.renderOrder).some((order) => order !== 0);
+		world.opaqueSortMode = customOrder ? pc.SORTMODE_CUSTOM : sortModes[0];
+		world.transparentSortMode = customOrder ? pc.SORTMODE_CUSTOM : sortModes[1];
+		const height = visual?.orthographicHeight ?? undefined;
+		if (lastLens !== height) {
+			lastLens = height;
+			optics.projection =
+				lastLens === undefined ? pc.PROJECTION_PERSPECTIVE : pc.PROJECTION_ORTHOGRAPHIC;
+			if (lastLens !== undefined) optics.orthoHeight = lastLens;
+		}
 		byId = new Map(next.frame.instances.map((instance) => [instance.id, instance]));
 		const tool = next.readonly ? 'navigate' : (next.tool ?? 'select');
 		const selection = next.readonly ? null : next.selectedId;
@@ -489,17 +827,38 @@ export async function createStage(
 			env.exposure,
 			env.ground,
 			env.north,
+			visual?.backdrop?.style,
+			visual?.toneMapping,
+			visual?.floor,
+			visual?.lights,
 			next.frame.sunDirection
 		]);
 		if (envKey !== lastEnvironment) {
 			lastEnvironment = envKey;
 			const sky = new pc.Color().fromString(env.background);
-			optics.clearColor = sky;
-			groundMaterial.emissive = sky.clone().lerp(sky, pc.Color.BLACK, 0.13);
+			optics.clearColor = visual?.backdrop?.edge ? new pc.Color(0, 0, 0, 0) : sky;
+			optics.toneMapping = visual?.toneMapping === false ? pc.TONEMAP_LINEAR : pc.TONEMAP_ACES;
+			const floor = visual?.floor;
+			groundMaterial.useLighting = !!floor;
+			groundMaterial.diffuse = floor ? new pc.Color().fromString(floor.colour) : pc.Color.BLACK;
+			groundMaterial.gloss = 0;
+			groundMaterial.emissive = floor
+				? pc.Color.BLACK
+				: sky.clone().lerp(sky, pc.Color.BLACK, 0.13);
+			groundMaterial.opacity = floor?.opacity ?? 1;
+			groundMaterial.opacityMap = floor ? (floorFade ??= makeFloorFade()) : null;
+			groundMaterial.opacityMapChannel = 'a';
+			groundMaterial.blendType = floor ? pc.BLEND_NORMAL : pc.BLEND_NONE;
+			groundMaterial.depthWrite = !floor;
+			ground.render!.receiveShadows = floor?.receiveShadow ?? false;
+			ground.render!.castShadows = false;
 			groundMaterial.update();
-			ground.enabled = env.ground;
+			ground.enabled = env.ground && groundMaterial.opacity > 0;
 			app.scene.ambientLight = new pc.Color(env.ambient, env.ambient, env.ambient);
 			app.scene.exposure = env.exposure;
+			authoredLights.sync(visual?.lights);
+			// A separately enabled native solar cue may augment the authored direct rig.
+			light.enabled = visual?.lights === undefined || next.frame.sunDirection !== null;
 			const azimuth = ((env.keyAzimuth - env.north) * Math.PI) / 180;
 			const elevation = (env.keyElevation * Math.PI) / 180;
 			const sun = next.frame.sunDirection;
@@ -525,6 +884,7 @@ export async function createStage(
 			} else restoreCamera();
 		}
 		refreshView();
+		if (firstSync) reportCamera();
 		status();
 	}
 
@@ -697,6 +1057,7 @@ export async function createStage(
 		(event) => {
 			if (event.defaultPrevented || cameraDrag || (event.button !== 0 && event.button !== 2))
 				return;
+			pauseAutoOrbit = true;
 			canvas.focus({ preventScroll: true });
 			canvas.setPointerCapture(event.pointerId);
 			cameraDrag = {
@@ -752,7 +1113,7 @@ export async function createStage(
 	canvas.addEventListener(
 		'wheel',
 		(event) => {
-			if (gizmoDrag) return;
+			if (gizmoDrag || props?.frame.visual?.orbit?.enabled === false) return;
 			event.preventDefault();
 			orbit(0, 0, Math.exp(Math.max(-1, Math.min(1, event.deltaY * 0.001))));
 		},
@@ -762,6 +1123,7 @@ export async function createStage(
 	function resizeAperture() {
 		const { width, height } = host.getBoundingClientRect();
 		app.resizeCanvas(Math.max(width, 1), Math.max(height, 1));
+		if (width > 0 && height > 0 && initialFit) refreshView();
 	}
 	const resize = new ResizeObserver(resizeAperture);
 	resize.observe(host);
@@ -779,9 +1141,9 @@ export async function createStage(
 	const selectionOutline = new pc.Color(0.11, 0.7, 0.48);
 	const edges = [0, 1, 0, 2, 0, 4, 1, 3, 1, 5, 2, 3, 2, 6, 3, 7, 4, 5, 4, 6, 5, 7, 6, 7];
 
-	function anchorWorld(id: string, local: SequencePoint) {
+	function anchorWorld(id: string, local: SequencePoint, includeHidden = false) {
 		const slot = slots.get(id);
-		return slot?.entity.enabled && slot.render
+		return slot?.render && (includeHidden || slot.entity.enabled)
 			? slot.render.native.getWorldTransform().transformPoint(new pc.Vec3(...local))
 			: null;
 	}
@@ -791,9 +1153,7 @@ export async function createStage(
 		if (depth < optics.nearClip || depth > optics.farClip) return null;
 		const { width, height } = app.graphicsDevice.clientRect;
 		const { x, y } = optics.worldToScreen(point);
-		return x >= 0 && y >= 0 && x <= width && y <= height
-			? { id, label, x, y }
-			: null;
+		return x >= 0 && y >= 0 && x <= width && y <= height ? { id, label, x, y } : null;
 	}
 
 	function drawCross(point: Vec3, colour: InstanceType<typeof pc.Color>, size: number) {
@@ -817,19 +1177,44 @@ export async function createStage(
 	}
 
 	app.autoRender = false;
-	app.on('update', () => {
+	app.on('update', (delta: number) => {
 		app.renderNextFrame = intersecting && !document.hidden;
 		if (!app.renderNextFrame || !props) return;
 		const env = props.frame.environment;
+		const visual = props.frame.visual;
+		if (
+			props.allowAutoOrbit &&
+			!props.frame.activeStopId &&
+			visual?.orbit?.autoRotate &&
+			visual.orbit.enabled &&
+			!pauseAutoOrbit &&
+			!reducedMotion.matches &&
+			!loading.size &&
+			!cameraDrag &&
+			!gizmoDrag &&
+			!props.surfacePick &&
+			(props.tool === 'select' || props.tool === 'navigate')
+		)
+			orbit(((10 * Math.PI) / 180) * Math.min(delta, 0.05), 0, 1, true);
+		if (gizmoDrag && (visual?.section?.enabled || visual?.floor?.autoSize)) refreshView();
 		const distance = camera.getPosition().distance(target);
-		const step = 2 * 10 ** Math.floor(Math.log10(Math.max(distance / 12, 0.00001)));
+		const span = optics.projection === pc.PROJECTION_ORTHOGRAPHIC ? optics.orthoHeight : distance;
+		const step = 2 * 10 ** Math.floor(Math.log10(Math.max(span / 12, 0.00001)));
 		const extent = Math.max(
 			optics.farClip,
 			Math.abs(target.x) + 32 * step,
 			Math.abs(target.z) + 32 * step
 		);
-		ground.setLocalScale(extent * 2, 1, extent * 2);
-		if (env.grid) {
+		if (!visual?.floor) ground.setLocalScale(extent * 2, 1, extent * 2);
+		const gridOpacity = visual?.gridOpacity ?? 1;
+		if (env.grid && gridOpacity > 0) {
+			const colour = visual?.gridColour && new pc.Color().fromString(visual.gridColour);
+			const minor = colour ? colour.clone() : gridMinor;
+			const major = colour ? colour.clone() : gridMajor;
+			if (colour) {
+				minor.a = gridOpacity * 0.38;
+				major.a = gridOpacity * 0.65;
+			}
 			const height = step * 0.001;
 			const ox = Math.round(target.x / step);
 			const oz = Math.round(target.z / step);
@@ -839,19 +1224,19 @@ export async function createStage(
 				app.drawLine(
 					new pc.Vec3(x, height, (oz - 30) * step),
 					new pc.Vec3(x, height, (oz + 30) * step),
-					(ox + i) % 5 === 0 ? gridMajor : gridMinor
+					(ox + i) % 5 === 0 ? major : minor
 				);
 				app.drawLine(
 					new pc.Vec3((ox - 30) * step, height, z),
 					new pc.Vec3((ox + 30) * step, height, z),
-					(oz + i) % 5 === 0 ? gridMajor : gridMinor
+					(oz + i) % 5 === 0 ? major : minor
 				);
 			}
 			const north = (env.north * Math.PI) / 180;
 			app.drawLine(
 				new pc.Vec3(0, height, 0),
 				new pc.Vec3(-Math.sin(north) * step * 4, height, -Math.cos(north) * step * 4),
-				northLine
+				visual?.gridColour ? major : northLine
 			);
 		}
 		if (first) {
@@ -880,14 +1265,53 @@ export async function createStage(
 			if (p) points.story.push(p);
 		}
 		for (const marker of props.markers ?? []) {
-			const worldPoint = anchorWorld(marker.instanceId, marker.point);
-			if (!worldPoint || slots.get(marker.instanceId)?.render?.clipsPoint(worldPoint)) continue;
-			const point = projectPoint(marker.id, marker.label, worldPoint);
-			if (!point) continue;
+			// Annotation visibility is resolved independently of the model geometry.
+			const worldPoint = anchorWorld(marker.instanceId, marker.point, true);
+			const render = slots.get(marker.instanceId)?.render;
+			if (!worldPoint || render?.clipsPoint(worldPoint)) continue;
 			const colour = marker.colour;
-			if (typeof colour === 'string' && colour.length === 7 && /^#[0-9a-f]{6}$/i.test(colour))
-				point.colour = colour;
+			const validColour = colour && /^#[0-9a-f]{6}$/i.test(colour) ? colour : undefined;
+			let point = projectPoint(marker.id, marker.label, worldPoint);
+			if (marker.stem && !render?.splat) {
+				const a = anchorWorld(marker.instanceId, marker.stem.from, true);
+				const b = anchorWorld(marker.instanceId, marker.stem.to, true);
+				if (a && b) {
+					const tip = projectPoint(marker.id, marker.label, b);
+					if (tip) {
+						app.drawLine(
+							a,
+							b,
+							validColour ? new pc.Color().fromString(validColour) : northLine,
+							false
+						);
+						point = tip;
+					}
+				}
+			}
+			if (!point) continue;
+			point.colour = validColour;
 			points.markers.push(point);
+		}
+		if (visual?.tape?.enabled) {
+			const a = new pc.Vec3(...visual.tape.from);
+			const b = new pc.Vec3(...visual.tape.to);
+			app.drawLine(a, b, tapeColour, false);
+			for (const [point, direction] of [
+				[a, visual.tape.fromDirection],
+				[b, visual.tape.toDirection]
+			] as const) {
+				if (direction)
+					app.drawLine(
+						point,
+						point.clone().add(new pc.Vec3(...direction).mulScalar(span * 0.02)),
+						tapeColour,
+						false
+					);
+				else drawCross(point, tapeColour, span * 0.008);
+			}
+			const label = `${measurementNumber.format(a.distance(b))} m (authored scene tape)`;
+			const position = projectPoint('scene-tape', label, new pc.Vec3().lerp(a, b, 0.5));
+			if (position) points.tapes.push(position);
 		}
 		for (const [id, effect] of Object.entries(props.frame.inspection?.objects ?? {})) {
 			const instance = byId.get(id);
@@ -917,6 +1341,8 @@ export async function createStage(
 	function destroy() {
 		if (disposed) return;
 		disposed = true;
+		authoredLights.destroy();
+		authoredIbl.destroy();
 		lifecycle.abort();
 		resize.disconnect();
 		visible.disconnect();
@@ -926,6 +1352,7 @@ export async function createStage(
 		loads.clear();
 		picker.destroy();
 		groundMaterial.destroy();
+		floorFade?.destroy();
 		app.destroy();
 		signal.removeEventListener('abort', destroy);
 	}
@@ -943,9 +1370,21 @@ export async function createStage(
 	return {
 		sync,
 		destroy,
-		frameSelection: () => frameView(props?.selectedId),
-		frameScene: () => frameView(),
+		frameSelection: () => {
+			initialFit = false;
+			pauseAutoOrbit = true;
+			frameView(props?.selectedId);
+		},
+		frameScene: () => {
+			initialFit = false;
+			pauseAutoOrbit = true;
+			frameView();
+		},
 		captureCamera,
+		modelPoint(instanceId: string, localPoint: SequencePoint) {
+			const world = anchorWorld(instanceId, localPoint, true);
+			return world ? tuple(world) : undefined;
+		},
 		restoreCamera,
 		orbit,
 		pan,
@@ -955,8 +1394,17 @@ export async function createStage(
 			if (!props?.readonly && props?.surfacePick) props.onsurfacecancel?.();
 		},
 		retry: () => {
+			if (iblError) {
+				iblError = false;
+				authoredIbl.retry();
+			}
 			for (const id of failures.keys()) disposeSlot(id);
 			failures.clear();
+			for (const slot of slots.values()) {
+				if (!slot.zone?.failed) continue;
+				slot.zone.release?.();
+				slot.zone = undefined;
+			}
 			if (props) sync(props);
 		}
 	};

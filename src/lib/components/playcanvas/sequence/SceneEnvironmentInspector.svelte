@@ -1,5 +1,22 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import Aperture from '~icons/ph/aperture';
+	import Calendar from '~icons/ph/calendar-blank';
+	import Clock from '~icons/ph/clock';
+	import Compass from '~icons/ph/compass';
+	import Grid from '~icons/ph/grid-four';
+	import Ground from '~icons/ph/stack';
+	import Lightbulb from '~icons/ph/lightbulb';
+	import Link from '~icons/ph/link';
+	import MapPin from '~icons/ph/map-pin';
+	import Palette from '~icons/ph/palette';
+	import Speaker from '~icons/ph/speaker-high';
+	import Sliders from '~icons/ph/sliders-horizontal';
+	import Sun from '~icons/ph/sun';
+	import SunDim from '~icons/ph/sun-dim';
+	import Transcript from '~icons/ph/text-align-left';
+	import Waveform from '~icons/ph/waveform';
+	import Elevation from '~icons/ph/arrow-up-right';
 	import { publicUrl } from '../authoring/tour-model';
 	import { defaultSequenceEnvironment, type SequenceEnvironment } from './sequence-model';
 	import { scrubDraft, studioFields } from './studio-fields.svelte';
@@ -7,16 +24,19 @@
 	let {
 		environment,
 		onupdate,
+		onsetnorth,
 		onpreviewlocation
 	}: {
 		environment: SequenceEnvironment;
 		onupdate: (patch: Partial<SequenceEnvironment>, input?: HTMLInputElement) => void;
+		onsetnorth?: () => void;
 		onpreviewlocation: (location?: NonNullable<SequenceEnvironment['location']>) => void;
 	} = $props();
 	const fields = studioFields();
 	const scalars = [
 		{
 			key: 'ambient',
+			icon: SunDim,
 			name: 'Ambient light',
 			min: 0,
 			max: 5,
@@ -24,6 +44,7 @@
 		},
 		{
 			key: 'keyIntensity',
+			icon: Lightbulb,
 			name: 'Key intensity',
 			min: 0,
 			max: 10,
@@ -31,6 +52,7 @@
 		},
 		{
 			key: 'keyAzimuth',
+			icon: Compass,
 			name: 'Key azimuth (°)',
 			min: -360,
 			max: 360,
@@ -38,6 +60,7 @@
 		},
 		{
 			key: 'keyElevation',
+			icon: Elevation,
 			name: 'Key elevation (°)',
 			min: -90,
 			max: 90,
@@ -45,6 +68,7 @@
 		},
 		{
 			key: 'exposure',
+			icon: Aperture,
 			name: 'Exposure',
 			min: 0.01,
 			max: 16,
@@ -52,10 +76,11 @@
 		},
 		{
 			key: 'north',
-			name: 'North offset (°)',
+			icon: Compass,
+			name: 'Scene north offset (°)',
 			min: -360,
 			max: 360,
-			help: 'Orients simulated sunlight relative to stage axes.'
+			help: 'Sets the compass, grid and sunlight reference. At 0°, scene north is −Z.'
 		}
 	] as const;
 	let locationError = $state('');
@@ -118,15 +143,15 @@
 <section id="scene-environment-inspector" class="studio-panel">
 	<header>
 		<span class="overline">Scene baseline</span>
-		<h2>Environment</h2>
+		<h2 class="studio-glyph-title"><Sliders aria-hidden="true" /> Environment</h2>
 	</header>
 	<p class="studio-hint">
 		Applies to the whole stage. Tour keys and stop overrides take effect only in the tour.
 	</p>
 	<div class="studio-group">
-		<h3>Stage</h3>
+		<h3 class="studio-glyph-title"><Ground aria-hidden="true" /> Stage</h3>
 		<label class="studio-field">
-			<span>Background colour</span>
+			<span class="studio-glyph-label"><Palette aria-hidden="true" /> Background colour</span>
 			<input
 				type="color"
 				{@attach fields.string(
@@ -140,31 +165,34 @@
 				type="checkbox"
 				checked={environment.grid}
 				onchange={(event) => onupdate({ grid: event.currentTarget.checked })}
-			/> Show metre grid</label
+			/> <span class="studio-glyph-label"><Grid aria-hidden="true" /> Show metre grid</span></label
 		>
 		<label class="studio-check"
 			><input
 				type="checkbox"
 				checked={environment.ground}
 				onchange={(event) => onupdate({ ground: event.currentTarget.checked })}
-			/> Show ground plane</label
+			/> <span class="studio-glyph-label"><Ground aria-hidden="true" /> Show ground plane</span></label
 		>
 		<p class="studio-hint">
 			Grid and plane mark Y = 0 for layout. They do not change the model mesh.
 		</p>
 	</div>
 	<details class="studio-group" open>
-		<summary>Lighting and exposure</summary>
+		<summary class="studio-glyph-summary"><Lightbulb aria-hidden="true" /><span>Lighting and exposure</span></summary>
 		{#each scalars.slice(0, 5) as control (control.key)}
 			{@render scalar(control)}
 		{/each}
 	</details>
 	<details class="studio-group">
-		<summary>North, location and time</summary>
+		<summary class="studio-glyph-summary"><Compass aria-hidden="true" /><span>Scene compass and sunlight</span></summary>
 		{@render scalar(scalars[5])}
+		{#if onsetnorth}
+			<button class="studio-button" type="button" onclick={onsetnorth}>Use current view as north</button>
+		{/if}
 		<p class="studio-hint">
-			These are simulation settings, not claims about the object’s origin. This stage does not
-			contact a map service.
+			Scene north is a reference you choose, not a geographic reading. Sunlight uses the
+			coordinates, date and UTC time you supply. No map service is contacted.
 		</p>
 		<label class="studio-check"
 			><input
@@ -177,7 +205,7 @@
 						onupdate({ location: null });
 					}
 				}}
-			/> Use a location for simulated sunlight</label
+			/> <span class="studio-glyph-label"><MapPin aria-hidden="true" /> Use a location for simulated sunlight</span></label
 		>
 		{#if hasLocation}
 			<form
@@ -235,7 +263,7 @@
 				type="checkbox"
 				checked={sun.enabled}
 				onchange={(event) => onupdate({ sun: { ...sun, enabled: event.currentTarget.checked } })}
-			/> Use simulated sun on meshes</label
+			/> <span class="studio-glyph-label"><Sun aria-hidden="true" /> Use simulated sun on meshes</span></label
 		>
 		{#if sun.enabled}
 			<p class="studio-hint">
@@ -244,7 +272,7 @@
 					: 'Set coordinates to activate the sun. Until then, the manual light applies.'}
 			</p>
 			<label class="studio-field"
-				><span>Date</span><input
+				><span class="studio-glyph-label"><Calendar aria-hidden="true" /> Date</span><input
 					type="date"
 					min="0001-01-01"
 					max="9999-12-31"
@@ -255,7 +283,7 @@
 				/></label
 			>
 			<label class="studio-field"
-				><span>Time (UTC)</span><input
+				><span class="studio-glyph-label"><Clock aria-hidden="true" /> Time (UTC)</span><input
 					type="time"
 					{@attach fields.string(
 						() => clock,
@@ -269,14 +297,14 @@
 		{/if}
 	</details>
 	<details class="studio-group">
-		<summary>Scene soundtrack</summary>
+		<summary class="studio-glyph-summary"><Waveform aria-hidden="true" /><span>Scene soundtrack</span></summary>
 		<p class="studio-hint">
 			A baseline sound bed, separate from timed narration. No recording connects until the reader
 			enables audio.
 		</p>
 		<form onsubmit={setAudio} class="studio-form">
 			<label class="studio-field"
-				><span>Audio URL</span>
+				><span class="studio-glyph-label"><Link aria-hidden="true" /> Audio URL</span>
 				<input
 					type="url"
 					name="url"
@@ -286,7 +314,7 @@
 				/>
 			</label>
 			<label class="studio-field"
-				><span>Transcript or sound description</span>
+				><span class="studio-glyph-label"><Transcript aria-hidden="true" /> Transcript or sound description</span>
 				<textarea
 					name="transcript"
 					required
@@ -300,7 +328,7 @@
 				<input name="credit" maxlength="4000" value={environment.soundtrack?.credit ?? ''} />
 			</label>
 			<label class="studio-field"
-				><span>Volume (%)</span>
+				><span class="studio-glyph-label"><Speaker aria-hidden="true" /> Volume (%)</span>
 				<input
 					name="volume"
 					type="number"
@@ -338,7 +366,7 @@
 
 {#snippet scalar(control: (typeof scalars)[number])}
 	<label class="studio-field">
-		<span>{control.name}</span>
+		<span class="studio-glyph-label"><control.icon aria-hidden="true" /> {control.name}</span>
 		<input
 			type="number"
 			min={control.min}

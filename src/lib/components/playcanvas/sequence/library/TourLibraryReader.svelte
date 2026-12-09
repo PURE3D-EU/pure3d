@@ -4,10 +4,19 @@
 	import ArrowUpRight from '~icons/ph/arrow-up-right';
 	import X from '~icons/ph/x';
 	import StudioContentReader from '../../content/StudioContentReader.svelte';
+	import { studioArticleParts } from '../../content/studio-article';
 	import type { StageFrame, StageProjectedMarker } from '../stage-types';
+	import { orderedSvxTags, toggleSvxTag } from '../svx-tags';
 	import TourArticleMedia from './TourArticleMedia.svelte';
-	import { libraryStop, visibleTourAnnotations, type TourLibrary } from './tour-library';
-	import type { TourMediaRegistry } from './tour-media';
+	import TourArticleBody from './TourArticleBody.svelte';
+	import {
+		activeTourTags,
+		libraryStop,
+		visibleTourAnnotations,
+		type TourAnnotation,
+		type TourLibrary
+	} from './tour-library';
+	import type { ResolveTourSourceMedia, TourMediaRegistry } from './tour-media';
 
 	let {
 		library,
@@ -15,27 +24,71 @@
 		storyPins,
 		annotationPins,
 		registry,
+		resolveSourceMedia,
 		playing,
 		reset,
 		manualTime,
-		oninspect
+		activeTags,
+		modelTags = [],
+		ontagschange,
+		oninspect,
+		canOpenAnnotationView,
+		onannotationview
 	}: {
 		library?: TourLibrary;
 		frame: StageFrame;
 		storyPins: readonly StageProjectedMarker[];
 		annotationPins: readonly StageProjectedMarker[];
 		registry: TourMediaRegistry;
+		resolveSourceMedia?: ResolveTourSourceMedia;
 		playing: boolean;
 		reset: number;
 		manualTime?: number;
+		/** A reader-only selection, reset by the host when recalling another step. */
+		activeTags?: readonly string[];
+		modelTags?: readonly string[];
+		ontagschange?: (tags: string[]) => void;
 		oninspect: () => void;
+		canOpenAnnotationView?: (viewId: string, sourceAnnotationId: string) => boolean;
+		onannotationview?: (viewId: string, sourceAnnotationId: string) => void;
 	} = $props();
 	const uid = $props.id();
 	const stop = $derived(libraryStop(library, frame.activeStopId));
-	const annotations = $derived(visibleTourAnnotations(library, frame.activeStopId));
-	const articles = $derived(library?.articles ?? []);
+	const origin = $derived(library?.provenance);
+	const language = $derived((stop?.origin?.language ?? origin?.language)?.toLowerCase());
+	const lead = $derived(library?.stops[0]?.stopId === stop?.stopId ? origin?.lead : undefined);
+	const annotations = $derived(visibleTourAnnotations(library, frame.activeStopId, activeTags));
+	const selectedTags = $derived(activeTourTags(library, frame.activeStopId, activeTags) ?? []);
+	const radioTags = $derived(library?.sceneTags?.radioTags ?? false);
+	const tagOptions = $derived(
+		orderedSvxTags(
+			[
+				...modelTags,
+				...(library?.annotations ?? [])
+					.filter(
+						({ origin }) => !language || !origin || origin.language.toLowerCase() === language
+					)
+					.flatMap(({ tags }) => tags)
+			],
+			library?.sceneTags?.sortedTags
+		)
+	);
+	const hasTagFilter = $derived(!!ontagschange && tagOptions.length > 0);
+	const articles = $derived(
+		(library?.articles ?? []).filter(
+			({ origin }) => !language || !origin || origin.language.toLowerCase() === language
+		)
+	);
 	const media = $derived(new Map(library?.media.map((item) => [item.id, item])));
-	const leadArticle = $derived(articles.find(({ id }) => id === stop?.articleId));
+	const introduction = $derived(
+		library?.sceneNarrationId ? media.get(library.sceneNarrationId) : undefined
+	);
+	let introductionOpen = $state(false);
+	const leadArticle = $derived(
+		stop?.articleEnabled === false ? undefined : articles.find(({ id }) => id === stop?.articleId)
+	);
+	const placement = $derived(stop?.placement ?? library?.articlePlacement);
+	const featured = $derived(annotations.find(({ id }) => id === stop?.annotationId));
 	type Choice = { kind: 'story' | 'annotation' | 'article'; id: string; anchorId?: string };
 	let choice = $state<Choice>();
 	let hiddenContent = $state('');
@@ -52,21 +105,44 @@
 	let readMoreFrom: HTMLElement | null = null;
 
 	const annotation = $derived(
-		annotations.find(({ id }) => choice?.kind === 'annotation' && choice.id === id)
+		choice?.kind === 'annotation'
+			? annotations.find(({ id }) => choice?.id === id)
+			: !choice && !leadArticle
+				? featured
+				: undefined
 	);
 	const chosenArticle = $derived(
 		articles.find(({ id }) => choice?.kind === 'article' && choice.id === id)
 	);
 	const cue = $derived(
-		annotation || chosenArticle
+		annotation || chosenArticle || (origin && leadArticle && choice?.kind !== 'story')
 			? undefined
 			: (frame.activeStory.find(({ id }) => choice?.kind === 'story' && choice.id === id) ??
 					frame.activeStory[0])
 	);
 	const article = $derived(chosenArticle ?? (!annotation && !cue ? leadArticle : undefined));
+	const articleMediaIds = $derived(
+		new Set([
+			...(article?.mediaIds ?? []),
+			...studioArticleParts(article?.html ?? '').flatMap((part) => ('id' in part ? [part.id] : []))
+		])
+	);
 	const linked = $derived(articles.find(({ id }) => id === annotation?.articleId));
-	const title = $derived(annotation?.title ?? cue?.title ?? article?.title ?? '');
-	const kind = $derived(annotation ? 'Hotspot' : cue ? 'Story' : 'Tour article');
+	const title = $derived(
+		annotation?.title ??
+			cue?.title ??
+			article?.title ??
+			(stop?.narrationId
+				? 'Narration'
+				: lead
+					? 'Tour introduction'
+					: stop?.altText
+						? 'Scene description'
+						: '')
+	);
+	const kind = $derived(
+		annotation ? 'Hotspot' : cue ? 'Story' : article ? 'Tour article' : 'Tour reading'
+	);
 	const contentKey = $derived(`${kind}:${annotation?.id ?? cue?.id ?? article?.id ?? ''}`);
 	const collapsed = $derived(hiddenContent === contentKey);
 	const anchor = $derived(
@@ -76,10 +152,11 @@
 				? storyPins.find(({ id }) => id === cue?.id)
 				: annotationPins.find(({ id }) => id === choice?.anchorId)
 	);
-	const centre = $derived(
-		!!article && article.id === leadArticle?.id && stop?.placement === 'centre'
+	const centre = $derived(!!article && placement === 'centre');
+	const side = $derived(
+		article && (placement === 'left' || placement === 'right') ? placement : undefined
 	);
-	const anchored = $derived(!!anchor && !!(annotation || choice?.anchorId) && !centre);
+	const anchored = $derived(!!anchor && !!(annotation || choice?.anchorId) && !centre && !side);
 	const pinAbove = $derived(!!anchor && anchor.y > height * 0.5);
 	const cueReveal = $derived(
 		cue && playing
@@ -94,12 +171,28 @@
 				)
 			: 1
 	);
-	const hasIndex = $derived(!!(articles.length || annotations.length || frame.activeStory.length > 1));
+	const hasIndex = $derived(
+		!!(
+			introduction ||
+			hasTagFilter ||
+			articles.length ||
+			annotations.length ||
+			frame.activeStory.length > 1
+		)
+	);
+
+	function toggleTag(tag: string) {
+		if (!ontagschange || (radioTags && selectedTags.includes(tag))) return;
+		oninspect();
+		ontagschange(toggleSvxTag(selectedTags, tag, radioTags));
+	}
 
 	$effect(() => {
 		void reset;
+		void frame.activeStopId;
 		untrack(() => {
 			choice = undefined;
+			introductionOpen = false;
 			hiddenContent = '';
 			returnTo = null;
 			if (picker) picker.open = false;
@@ -115,6 +208,8 @@
 		oninspect();
 		hiddenContent = '';
 		choice = next;
+		if (next.kind === 'annotation')
+			openAnnotationView(annotations.find(({ id }) => id === next.id));
 		void tick().then(() => {
 			if (expanded) {
 				dialog.scrollTop = 0;
@@ -124,6 +219,20 @@
 				detailHeading?.focus({ preventScroll: true });
 			}
 		});
+	}
+
+	function canRecall(item?: TourAnnotation) {
+		return !!(
+			onannotationview &&
+			item?.viewId &&
+			item.origin &&
+			canOpenAnnotationView?.(item.viewId, item.origin.id)
+		);
+	}
+
+	function openAnnotationView(item?: TourAnnotation) {
+		if (item?.viewId && item.origin && canRecall(item))
+			onannotationview?.(item.viewId, item.origin.id);
 	}
 
 	function dismiss() {
@@ -192,10 +301,12 @@
 				style:left={`${clampPin(pin.x, width)}px`}
 				style:top={`${clampPin(pin.y, height)}px`}
 				style:--pin-colour={pin.colour ?? '#a7d8bc'}
-				aria-label={pin.label === annotations[index].title ? pin.label : `${pin.label}: ${annotations[index].title}`}
-				aria-expanded={annotation?.id === pin.id}
+				aria-label={pin.label === annotations[index].title
+					? pin.label
+					: `${pin.label}: ${annotations[index].title}`}
+				aria-expanded={annotation?.id === pin.id && !collapsed}
 				onclick={(event) =>
-					annotation?.id === pin.id
+					annotation?.id === pin.id && !collapsed
 						? dismiss()
 						: select({ kind: 'annotation', id: pin.id }, event.currentTarget)}
 			>
@@ -223,9 +334,58 @@
 	{/each}
 
 	{#if hasIndex}
-		<details class="tour-index" bind:this={picker}>
+		<details
+			class="tour-index"
+			bind:this={picker}
+			ontoggle={(event) => {
+				if (!event.currentTarget.open) introductionOpen = false;
+			}}
+		>
 			<summary class="panel-control"><BookOpen aria-hidden="true" /> Tour index</summary>
 			<nav aria-label="Tour reading index" class="index-menu">
+				{#if introduction}
+					<button
+						type="button"
+						class="related"
+						aria-expanded={introductionOpen}
+						onclick={() => {
+							introductionOpen = !introductionOpen;
+							if (introductionOpen) oninspect();
+						}}>Audio introduction</button
+					>
+					{#if introductionOpen}
+						<TourArticleMedia
+							media={introduction}
+							url={registry.resolve(introduction)}
+							{resolveSourceMedia}
+							{language}
+						/>
+					{/if}
+				{/if}
+				{#if hasTagFilter}
+					<fieldset class="space-y-2" aria-describedby={`${uid}-tag-help`}>
+						<legend>Scene tags</legend>
+						<p id={`${uid}-tag-help`} class="reading-meta">
+							{radioTags
+								? 'Selecting a new tag replaces the selection.'
+								: 'Select any matching tags.'}
+							{!selectedTags.length ? ' No tags are selected.' : ''}
+						</p>
+						<div class="flex flex-wrap gap-1">
+							{#each tagOptions as tag (tag)}
+								<button
+									type="button"
+									class="related"
+									aria-pressed={selectedTags.includes(tag)}
+									onclick={() => toggleTag(tag)}
+								>
+									{#if selectedTags.includes(tag)}<span aria-hidden="true">✓</span>{/if}
+									{tag}
+								</button>
+							{/each}
+						</div>
+					</fieldset>
+				{/if}
 				{#if annotations.length}
 					<h3>Hotspots at this stop</h3>
 					<ol>
@@ -235,8 +395,10 @@
 									type="button"
 									class="index-choice"
 									aria-pressed={annotation?.id === item.id}
-									onclick={(event) => select({ kind: 'annotation', id: item.id }, event.currentTarget)}
-								>{item.title}</button>
+									onclick={(event) =>
+										select({ kind: 'annotation', id: item.id }, event.currentTarget)}
+									>{item.title}</button
+								>
 							</li>
 						{/each}
 					</ol>
@@ -251,7 +413,8 @@
 									class="index-choice"
 									aria-pressed={cue?.id === item.id && !collapsed}
 									onclick={(event) => select({ kind: 'story', id: item.id }, event.currentTarget)}
-								>{item.title}</button>
+									>{item.title}</button
+								>
 							</li>
 						{/each}
 					</ul>
@@ -265,8 +428,13 @@
 									type="button"
 									class="index-choice"
 									aria-pressed={article?.id === item.id && !collapsed}
+									aria-describedby={item.lead ? `${uid}-lead-${item.id}` : undefined}
 									onclick={(event) => select({ kind: 'article', id: item.id }, event.currentTarget)}
-								>{item.title}</button>
+									>{item.title}</button
+								>
+								{#if item.lead}<p id={`${uid}-lead-${item.id}`} class="reading-meta">
+										{item.lead}
+									</p>{/if}
 							</li>
 						{/each}
 					</ul>
@@ -279,12 +447,15 @@
 		<article
 			class="reading-card"
 			class:centre
+			class:left={side === 'left'}
+			class:right={side === 'right'}
 			class:anchored
 			class:above={pinAbove}
 			class:collapsed
 			style:--pin-x={`${anchor ? clampPin(anchor.x, width) : 0}px`}
 			style:--pin-y={`${anchor ? clampPin(anchor.y, height) : 0}px`}
 			bind:this={detail}
+			lang={language}
 			aria-labelledby={collapsed ? undefined : `${uid}-title`}
 		>
 			{#if collapsed}
@@ -294,8 +465,8 @@
 					onclick={() => {
 						hiddenContent = '';
 						void tick().then(() => detailHeading?.focus({ preventScroll: true }));
-					}}
-				><BookOpen aria-hidden="true" /> Show story and articles</button>
+					}}><BookOpen aria-hidden="true" /> Show story and articles</button
+				>
 			{:else}
 				<div class="card-content" style:--reveal={cueReveal}>
 					<header class="reading-head">
@@ -310,13 +481,14 @@
 								bind:this={expandButton}
 								aria-label={`Read in full: ${title}`}
 								onclick={(event) => void readMore(event.currentTarget)}
-							><ArrowUpRight aria-hidden="true" /></button>
+								><ArrowUpRight aria-hidden="true" /></button
+							>
 							<button
 								type="button"
 								class="icon-control"
 								aria-label={choice ? `Close ${kind.toLowerCase()}` : 'Hide reading card'}
-								onclick={dismiss}
-							><X aria-hidden="true" /></button>
+								onclick={dismiss}><X aria-hidden="true" /></button
+							>
 						</div>
 					</header>
 					{#if !expanded}
@@ -329,46 +501,67 @@
 							type="button"
 							class="related"
 							onclick={(event) => {
-								if (leadArticle) select({ kind: 'article', id: leadArticle.id }, event.currentTarget);
-							}}
-						><BookOpen aria-hidden="true" /> {leadArticle.title}</button>
+								if (leadArticle)
+									select({ kind: 'article', id: leadArticle.id }, event.currentTarget);
+							}}><BookOpen aria-hidden="true" /> {leadArticle.title}</button
+						>
 					{/if}
 				</div>
 			{/if}
 		</article>
 	{/if}
 
-	<dialog bind:this={dialog} class="reading-room" aria-labelledby={`${uid}-full-title`} onclose={closeReading}>
+	<dialog
+		bind:this={dialog}
+		class="reading-room"
+		aria-labelledby={`${uid}-full-title`}
+		onclose={closeReading}
+	>
 		{#if expanded}
 			<header class="reading-head">
 				<div class="reading-title">
 					<p class="reading-kind">{kind}</p>
 					<h3 id={`${uid}-full-title`} tabindex="-1">{title}</h3>
 				</div>
-				<button type="button" class="icon-control" aria-label="Close reading view" onclick={() => dialog.close()}
-					><X aria-hidden="true" /></button
+				<button
+					type="button"
+					class="icon-control"
+					aria-label="Close reading view"
+					onclick={() => dialog.close()}><X aria-hidden="true" /></button
 				>
 			</header>
-			<div class="room-body">
+			<div class="room-body" lang={language}>
 				{@render prose(true)}
 			</div>
 		{/if}
 	</dialog>
 
 	{#snippet prose(full: boolean)}
+		{#if lead}
+			<p class="preserve reading-lead">{lead}</p>
+		{/if}
 		{#if annotation}
 			{#if annotation.tags.length}<p class="reading-meta">{annotation.tags.join(' · ')}</p>{/if}
 			{#if annotation.description}<p class="preserve">{annotation.description}</p>{/if}
+			{#if canRecall(annotation)}
+				<button type="button" class="related" onclick={() => openAnnotationView(annotation)}>
+					Go to annotation view
+				</button>
+			{/if}
 			{#if linked}
 				<button
 					type="button"
 					class="related"
 					onclick={(event) => {
 						if (linked && annotation)
-							select({ kind: 'article', id: linked.id, anchorId: annotation.id }, event.currentTarget);
-					}}
-				>Read {linked.title} <ArrowUpRight aria-hidden="true" /></button>
+							select(
+								{ kind: 'article', id: linked.id, anchorId: annotation.id },
+								event.currentTarget
+							);
+					}}>Read {linked.title} <ArrowUpRight aria-hidden="true" /></button
+				>
 			{/if}
+			{@render attachments(annotation.mediaIds ?? [], full)}
 		{:else if cue}
 			{#if cue.place || cue.period}<p class="reading-meta">
 					{[cue.place, cue.period].filter(Boolean).join(' · ')}
@@ -392,15 +585,68 @@
 				</details>{/if}
 		{:else if article}
 			{#if article.lead}<p class="preserve reading-lead">{article.lead}</p>{/if}
-			<StudioContentReader text={article.text} html={article.html} />
-			{#if full}
-				{#each article.mediaIds as id (id)}
-					{@const item = media.get(id)}
-					{#if item}<TourArticleMedia media={item} url={registry.resolve(item)} />{/if}
-				{/each}
-			{:else if article.mediaIds.length}
-				<p class="reading-meta">Media in the expanded view</p>
+			{#if article.tags?.length}<p class="reading-meta">{article.tags.join(' · ')}</p>{/if}
+			<TourArticleBody {article} {media} {full} {registry} {resolveSourceMedia} {language} />
+			{#if article.sourceUnavailable}
+				<p class="reading-meta">The referenced source article could not be opened in Studio.</p>
 			{/if}
+			{#if full && article.links?.length}
+				<nav aria-label="Related reading">
+					<ul>
+						{#each article.links as link}
+							{#if articles.some(({ id }) => id === link.articleId)}
+								<li>
+									<button
+										type="button"
+										class="related"
+										onclick={(event) =>
+											select({ kind: 'article', id: link.articleId }, event.currentTarget)}
+									>
+										{link.label}
+										<ArrowUpRight aria-hidden="true" />
+									</button>
+								</li>
+							{/if}
+						{/each}
+					</ul>
+				</nav>
+			{/if}
+			{#if featured}
+				<button
+					type="button"
+					class="related"
+					onclick={(event) => {
+						if (featured) select({ kind: 'annotation', id: featured.id }, event.currentTarget);
+					}}>Read hotspot: {featured.title}</button
+				>
+			{/if}
+		{/if}
+		{#if stop?.narrationId && !articleMediaIds.has(stop.narrationId) && !annotation?.mediaIds?.includes(stop.narrationId)}
+			{@render attachments([stop.narrationId], full)}
+		{/if}
+		{#if stop?.altText}
+			<details>
+				<summary>Scene description</summary>
+				<p class="preserve">{stop.altText}</p>
+			</details>
+		{/if}
+	{/snippet}
+
+	{#snippet attachments(ids: string[], full: boolean)}
+		{#if full}
+			{#each ids as id (id)}
+				{@const item = media.get(id)}
+				{#if item}
+					<TourArticleMedia
+						media={item}
+						url={registry.resolve(item)}
+						{resolveSourceMedia}
+						{language}
+					/>
+				{/if}
+			{/each}
+		{:else if ids.length}
+			<p class="reading-meta">Media in the expanded view</p>
 		{/if}
 	{/snippet}
 </div>
@@ -451,7 +697,9 @@
 		border: 2px solid var(--pin-colour, var(--signal));
 		border-radius: 50%;
 		background: var(--paper);
-		box-shadow: 0 0 0 2px #181818, 0 0.25rem 0.75rem #0008;
+		box-shadow:
+			0 0 0 2px #181818,
+			0 0.25rem 0.75rem #0008;
 		font-variant-numeric: tabular-nums;
 		font-weight: 650;
 	}
@@ -526,6 +774,7 @@
 	.panel-control:hover,
 	.icon-control:hover,
 	.related:hover,
+	.related[aria-pressed='true'],
 	.index-choice:hover,
 	.index-choice[aria-pressed='true'] {
 		background: #313131;
@@ -574,30 +823,30 @@
 		overflow: auto;
 	}
 
-	.reading-card:not(.centre, .anchored, .collapsed) {
+	.reading-card:not(.centre, .anchored, .left, .right, .collapsed) {
 		border-radius: 0 0 0.75rem 0.75rem;
 	}
 
-	.reading-card:not(.centre, .anchored) .card-content {
+	.reading-card:not(.centre, .anchored, .left, .right) .card-content {
 		grid-template-columns: minmax(0, 31%) minmax(0, 1fr) auto;
 		align-items: start;
 		padding-block: 0.75rem;
 		padding-inline: var(--safe-left) var(--safe-right);
 	}
 
-	.reading-card:not(.centre, .anchored) .reading-head {
+	.reading-card:not(.centre, .anchored, .left, .right) .reading-head {
 		display: contents;
 	}
 
-	.reading-card:not(.centre, .anchored) .reading-actions {
+	.reading-card:not(.centre, .anchored, .left, .right) .reading-actions {
 		grid-area: 1 / 3;
 	}
 
-	.reading-card:not(.centre, .anchored) .preview-copy {
+	.reading-card:not(.centre, .anchored, .left, .right) .preview-copy {
 		grid-area: 1 / 2;
 	}
 
-	.reading-card:not(.centre, .anchored) .card-content > .related {
+	.reading-card:not(.centre, .anchored, .left, .right) .card-content > .related {
 		grid-column: 2;
 	}
 
@@ -608,10 +857,25 @@
 		max-block-size: 78%;
 	}
 
+	.reading-card.left,
+	.reading-card.right {
+		inset: 3.75rem var(--safe-right) var(--safe-bottom) auto;
+		inline-size: min(24rem, 42%);
+		max-block-size: none;
+	}
+
+	.reading-card.left {
+		inset-inline: var(--safe-left) auto;
+	}
+
 	.reading-card.anchored {
 		--popup-width: min(24rem, 52cqw);
 		inset: calc(var(--pin-y) + 1.5rem) auto auto
-			clamp(var(--safe-left), calc(var(--pin-x) - 2rem), calc(100% - var(--popup-width) - var(--safe-right)));
+			clamp(
+				var(--safe-left),
+				calc(var(--pin-x) - 2rem),
+				calc(100% - var(--popup-width) - var(--safe-right))
+			);
 		inline-size: var(--popup-width);
 		max-block-size: calc(50% - 1.5rem - var(--gutter));
 	}
@@ -751,7 +1015,9 @@
 		.reading-card,
 		.reading-card.anchored,
 		.reading-card.anchored.above,
-		.reading-card.centre {
+		.reading-card.centre,
+		.reading-card.left,
+		.reading-card.right {
 			inset: calc(100% + 0.25rem) 0 auto;
 			transform: none;
 			inline-size: auto;

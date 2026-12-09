@@ -20,6 +20,10 @@ export type StageAsset = {
 	initialRotation?: SequencePoint;
 	/** Canonical metres per native unit, if supplied by the resolver. */
 	metresPerUnit?: number;
+	/** Selected glTF variant, indexed in the currently resolved asset. */
+	variant?: number;
+	/** Optional texture already resolved by the authorised edition catalogue. */
+	zoneMap?: { url: string; filename?: string; luminanceMask?: boolean };
 };
 
 export type StageAssetInfo = {
@@ -28,6 +32,7 @@ export type StageAssetInfo = {
 	/** Lowest world-space bound at the evaluated pose, in metres above/below ground Y=0. */
 	minimumY: number;
 	clips: { name: string; duration: number }[];
+	variantNames?: string[];
 };
 
 export type StageMeasurement = {
@@ -53,6 +58,8 @@ export type StageMarker = Pick<StageSurfaceHit, 'instanceId' | 'point'> & {
 	label: string;
 	/** Optional decorative six-digit CSS hex colour. */
 	colour?: string;
+	/** Optional leader endpoints in the same source frame, independent of the stored anchor. */
+	stem?: { from: SequencePoint; to: SequencePoint };
 };
 export type StageProjectedMarker = Pick<StageMarker, 'id' | 'label' | 'colour'> & {
 	/** CSS pixels from the top left of the canvas. */
@@ -68,6 +75,8 @@ export type StageProps = {
 	readonly?: boolean;
 	/** Use the tour aperture instead of the free scene-setup viewport. */
 	presentation?: boolean;
+	/** Scene setup may preview an authored idle orbit. Reader and timeline poses take priority. */
+	allowAutoOrbit?: boolean;
 	/** Exclusive mesh pick mode. Change the request ID to invalidate pending picks. */
 	surfacePick?: { id: string; instanceId?: string } | null;
 	onsurfacepick?: (hit: StageSurfaceHit) => void;

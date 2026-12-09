@@ -15,6 +15,15 @@
 	import { VideoEmbed, embedUrl } from '$lib/utils/editor-embed';
 	import { cleanStudioStory } from '$lib/utils/content-html';
 	import {
+		cleanStudioArticle,
+		studioArticleLink,
+		StudioArticleDocument,
+		StudioArticleMedia,
+		STUDIO_MEDIA_ALIGN,
+		type StudioMediaAlign,
+		type StudioMediaChoice
+	} from '$lib/components/playcanvas/content/studio-article';
+	import {
 		withComponentControls,
 		CmsActions,
 		CmsCallout,
@@ -103,6 +112,7 @@
 		onImageError?: (message: string) => void;
 		onchange?: (html: string, text: string) => void;
 		localStory?: boolean;
+		localArticleMedia?: readonly StudioMediaChoice[];
 		labelledBy?: string;
 		cmsComponents?: boolean;
 		cmsEditions?: { id: string; title: string }[];
@@ -119,6 +129,7 @@
 		onImageError,
 		onchange,
 		localStory = false,
+		localArticleMedia,
 		labelledBy,
 		cmsComponents = false,
 		cmsEditions = [],
@@ -129,6 +140,31 @@
 	let element: HTMLDivElement;
 	let editor: Editor | null = $state(null);
 	let transactionVersion = $state(0);
+	const articleMode = $derived(localStory && localArticleMedia !== undefined);
+	const cleanLocal = (html: string) =>
+		articleMode ? cleanStudioArticle(html) : cleanStudioStory(html);
+	const localLink = (url: string) => (articleMode ? studioArticleLink(url) : safeContentUrl(url));
+	let mediaToInsert = $state('');
+	let mediaError = $state('');
+	const articleBlocks = $derived.by(() => {
+		void transactionVersion;
+		const rows: { position: number; id: string; alignment: StudioMediaAlign }[] = [];
+		if (!articleMode) return rows;
+		editor?.state.doc.forEach((node, position) => {
+			if (node.type.name === 'studioArticleMedia')
+				rows.push({ position, id: node.attrs.id, alignment: node.attrs.align });
+		});
+		return rows;
+	});
+	const activeArticleBlock = $derived.by(() => {
+		void transactionVersion;
+		const selection = editor?.state.selection;
+		return selection instanceof NodeSelection
+			? articleBlocks.find(({ position }) => position === selection.from)
+			: undefined;
+	});
+	const articleMediaLabel = (id: string) =>
+		localArticleMedia?.find((item) => item.id === id)?.label ?? 'Missing article media';
 	const headingLevels = $derived<readonly (1 | 2 | 3 | 4)[]>(localStory ? [2, 3, 4] : [1, 2, 3]);
 	function isActive(name: string, attrs?: Record<string, unknown>) {
 		void transactionVersion;
@@ -232,14 +268,18 @@
 				StarterKit.configure({
 					link: false,
 					underline: false,
+					...(articleMode && { document: false }),
 					...(localStory && { heading: { levels: [2, 3, 4] } })
 				}),
 				Underline,
 				Link.configure({
 					openOnClick: false,
-					...(localStory && { isAllowedUri: (url: string) => !!safeContentUrl(url) })
+					...(localStory && { isAllowedUri: (url: string) => !!localLink(url) })
 				}),
 				Placeholder.configure({ placeholder }),
+				...(articleMode
+					? [StudioArticleDocument, StudioArticleMedia.configure({ label: articleMediaLabel })]
+					: []),
 				...(localStory
 					? []
 					: [
@@ -273,11 +313,11 @@
 							withComponentControls(CmsProjectFacts)
 						])
 			],
-			content: localStory ? cleanStudioStory(content) : content,
+			content: localStory ? cleanLocal(content) : content,
 			...(localStory && { parseOptions: { preserveWhitespace: 'full' } }),
 			editorProps: {
 				...(localStory && {
-					transformPastedHTML: cleanStudioStory,
+					transformPastedHTML: (html: string) => cleanLocal(html),
 					attributes: {
 						role: 'textbox',
 						'aria-multiline': 'true',
@@ -298,7 +338,7 @@
 			onUpdate: ({ editor: e }) => {
 				if (onchange) {
 					const html = e.getHTML();
-					onchange(localStory ? cleanStudioStory(html) : html, e.getText());
+					onchange(localStory ? cleanLocal(html) : html, e.getText());
 				}
 			}
 		});
@@ -308,11 +348,11 @@
 	// Update editor content when the content prop changes externally
 	$effect(() => {
 		// Toolbar transactions must not reapply a stale parent prop or erase redo history.
-		const incoming = localStory ? cleanStudioStory(content) : content;
+		const incoming = localStory ? cleanLocal(content) : content;
 		untrack(() => {
 			if (editor) {
 				const current = editor.getHTML();
-				if (incoming !== (localStory ? cleanStudioStory(current) : current)) {
+				if (incoming !== (localStory ? cleanLocal(current) : current)) {
 					editor.commands.setContent(incoming, {
 						emitUpdate: false,
 						...(localStory && { parseOptions: { preserveWhitespace: 'full' } })
@@ -355,12 +395,55 @@
 			editor.chain().focus().extendMarkRange('link').unsetLink().run();
 			return;
 		}
-		const href = localStory ? safeContentUrl(url) : url;
+		const href = localStory ? localLink(url) : url;
 		if (!href) {
 			linkError = 'Use a valid web or email link.';
 			return;
 		}
 		editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
+	}
+
+	function insertArticleMedia() {
+		if (!editor || !localArticleMedia?.some(({ id }) => id === mediaToInsert)) return;
+		const selection = editor.state.selection;
+		const from = selection.$from;
+		// Nested list and quote content cannot contain media; use the following top-level boundary.
+		const position =
+			selection instanceof NodeSelection
+				? selection.to
+				: from.depth > 1
+					? from.after(1)
+					: selection.from;
+		const inserted = editor
+			.chain()
+			.focus()
+			.insertContentAt(position, {
+				type: 'studioArticleMedia',
+				attrs: { id: mediaToInsert }
+			})
+			.run();
+		mediaError = inserted ? '' : 'Place the cursor in the article text before inserting media.';
+		if (inserted) mediaToInsert = '';
+	}
+
+	function moveArticleMedia(direction: -1 | 1) {
+		if (!editor || !activeArticleBlock) return;
+		const position = activeArticleBlock.position;
+		editor.commands.command(({ state, tr, dispatch }) => {
+			const rows: { position: number; size: number }[] = [];
+			state.doc.forEach((node, at) => rows.push({ position: at, size: node.nodeSize }));
+			const index = rows.findIndex((row) => row.position === position);
+			const neighbour = rows[index + direction];
+			const node = state.doc.nodeAt(position);
+			if (index < 0 || !neighbour || node?.type.name !== 'studioArticleMedia') return false;
+			const at =
+				direction < 0 ? neighbour.position : neighbour.position + neighbour.size - node.nodeSize;
+			if (dispatch) {
+				tr.delete(position, position + node.nodeSize).insert(at, node);
+				dispatch(tr.setSelection(NodeSelection.create(tr.doc, at)).scrollIntoView());
+			}
+			return true;
+		});
 	}
 
 	function addImage() {
@@ -1802,6 +1885,79 @@
 	</dialog>
 
 	<!-- Editor content -->
+	{#if articleMode}
+		<fieldset class="flex flex-wrap items-end gap-2 p-2">
+			<legend class="px-2 text-sm">Article media</legend>
+			<label class="grid gap-1 text-sm">
+				<span>Insert library media at the cursor</span>
+				<select class="select select-sm" bind:value={mediaToInsert}>
+					<option value="">Choose media</option>
+					{#each localArticleMedia ?? [] as item (item.id)}
+						<option value={item.id}>{item.label}</option>
+					{/each}
+				</select>
+			</label>
+			<button
+				class="btn btn-sm"
+				type="button"
+				disabled={!mediaToInsert}
+				onclick={insertArticleMedia}>Insert media</button
+			>
+			{#if articleBlocks.length}
+				<label class="grid gap-1 text-sm">
+					<span>Media in this article</span>
+					<select
+						class="select select-sm"
+						value={activeArticleBlock?.position.toString() ?? ''}
+						onchange={(event) => {
+							if (event.currentTarget.value !== '')
+								editor?.commands.setNodeSelection(Number(event.currentTarget.value));
+						}}
+					>
+						<option value="">Select a media block to edit</option>
+						{#each articleBlocks as block, index (block.position)}
+							<option value={block.position}>{index + 1}. {articleMediaLabel(block.id)}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+			{#if activeArticleBlock}
+				<label class="grid gap-1 text-sm">
+					<span>Media alignment</span>
+					<select
+						class="select select-sm"
+						value={activeArticleBlock.alignment}
+						onchange={(event) => {
+							const align = STUDIO_MEDIA_ALIGN.find((value) => value === event.currentTarget.value);
+							if (align) editor?.commands.updateAttributes('studioArticleMedia', { align });
+						}}
+					>
+						<option value="centre">Centre</option>
+						<option value="left">Left</option>
+						<option value="right">Right</option>
+					</select>
+				</label>
+				<button
+					class="btn btn-sm"
+					type="button"
+					disabled={activeArticleBlock.position === 0}
+					onclick={() => moveArticleMedia(-1)}>Move earlier</button
+				>
+				<button
+					class="btn btn-sm"
+					type="button"
+					disabled={editor?.state.selection.to === editor?.state.doc.content.size}
+					onclick={() => moveArticleMedia(1)}>Move later</button
+				>
+				<button
+					class="btn btn-sm"
+					type="button"
+					onclick={() => editor?.chain().focus().deleteSelection().run()}>Remove placement</button
+				>
+			{/if}
+			{#if mediaError}<p class="text-sm text-error" role="alert">{mediaError}</p>{/if}
+		</fieldset>
+	{/if}
 	<div class="relative">
 		{#if isUploadingImage}
 			<div
@@ -1822,6 +1978,15 @@
 </div>
 
 <style>
+	.editor-wrapper :global([data-studio-media]) {
+		margin-block: 0.75rem;
+		padding: 0.5rem;
+		border: 1px dashed var(--color-base-300);
+		border-radius: var(--radius-box);
+	}
+	.editor-wrapper :global([data-studio-media].ProseMirror-selectednode) {
+		outline: 2px solid var(--color-primary);
+	}
 	.editor-wrapper :global(.cms-component-node) {
 		min-width: 0;
 		margin: 1rem 0;

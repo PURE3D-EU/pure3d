@@ -1,4 +1,18 @@
 <script lang="ts">
+	import Aperture from '~icons/ph/aperture';
+	import Rotate from '~icons/ph/arrows-clockwise';
+	import Scale from '~icons/ph/arrows-out';
+	import Move from '~icons/ph/arrows-out-cardinal';
+	import Camera from '~icons/ph/camera';
+	import Clock from '~icons/ph/clock';
+	import Crosshair from '~icons/ph/crosshair';
+	import Cube from '~icons/ph/cube';
+	import Flag from '~icons/ph/flag';
+	import Link from '~icons/ph/link';
+	import Sliders from '~icons/ph/sliders-horizontal';
+	import Transcript from '~icons/ph/text-align-left';
+	import Video from '~icons/ph/video-camera';
+	import Waveform from '~icons/ph/waveform';
 	import StudioContentField from '$lib/components/playcanvas/content/StudioContentField.svelte';
 	import { sequenceEase } from './sequence-evaluate';
 	import {
@@ -98,12 +112,20 @@
 	let url = $state('');
 	let transcript = $state('');
 	let credit = $state('');
+	type AudioMode = NonNullable<SequenceAudioClip['mode']>;
+	let audioMode = $state<AudioMode>('narration');
+	let audioModel = $state<string>();
 	let clipName = $state('');
 	let key = $derived(selectedItem?.key);
 	let stop = $derived(selectedStop);
 	let item = $derived(selectedItem);
 	let cue = $derived(selectedCue);
 	let kind = $derived(selection.track.kind);
+	const trackIcons = {
+		camera: Camera, stops: Flag, audio: Waveform, story: Transcript,
+		animation: Video, environment: Sliders, model: Cube
+	};
+	const TrackIcon = $derived(trackIcons[kind]);
 	let field = $derived('field' in selection.track ? selection.track.field : undefined);
 	let limit = $derived(manualId ? MAX_SEQUENCE_SECONDS : doc.duration);
 	let animation = $derived(item?.animation);
@@ -116,6 +138,8 @@
 		url = '';
 		transcript = '';
 		credit = '';
+		audioMode = 'narration';
+		audioModel = undefined;
 		clipName = '';
 	});
 
@@ -154,7 +178,8 @@
 			...content,
 			id: crypto.randomUUID(),
 			stopId: manualId ?? undefined,
-			mode: 'narration'
+			mode: audioMode,
+			...(audioMode === 'spatial' ? { instanceId: audioModel, position: [0, 0, 0] } : {})
 		});
 	}
 
@@ -207,10 +232,17 @@
 	max?: number,
 	step: number | 'any' = 'any',
 	rate: number | typeof scaleScrubRate = step === 1 ? 0.25 : max === 1 ? 0.005 : 0.025,
-	prefix = false
+	prefix = false,
+	Icon?: typeof Camera
 )}
 	<label>
-		{#if prefix}<span>{name}</span>{:else}{name}{/if}
+		{#if prefix}
+			<span>{name}</span>
+		{:else if Icon}
+			<span class="studio-glyph-label"><Icon aria-hidden="true" /> {name}</span>
+		{:else}
+			{name}
+		{/if}
 		<input
 			type="number"
 			{min}
@@ -227,10 +259,17 @@
 	onchange: (value: SequencePoint, input: HTMLInputElement) => void,
 	min = -1e9,
 	max = 1e9,
-	rate: number | typeof scaleScrubRate = 0.01
+	rate: number | typeof scaleScrubRate = 0.01,
+	Icon?: typeof Camera
 )}
 	<fieldset>
-		<legend>{name}</legend>
+		<legend>
+			{#if Icon}
+				<span class="studio-glyph-label"><Icon aria-hidden="true" /> {name}</span>
+			{:else}
+				{name}
+			{/if}
+		</legend>
 		<div class="three">
 			{#each ['X', 'Y', 'Z'] as axis, index (axis)}
 				{@render number(
@@ -256,7 +295,7 @@
 	{@const mode = typeof easing === 'string' ? easing : easing.type}
 	{@const points = typeof easing === 'string' ? null : easing.points}
 	<fieldset>
-		<legend>Incoming motion</legend>
+		<legend><span class="studio-glyph-label"><Clock aria-hidden="true" /> Incoming motion</span></legend>
 		<label for={`${ui}-easing`}
 			>Easing
 			<select
@@ -324,20 +363,45 @@
 
 {#snippet audioFields()}
 	<label
-		>Public audio URL <input
+		><span class="studio-glyph-label"><Link aria-hidden="true" /> Public audio URL</span> <input
 			type="url"
 			bind:value={url}
 			maxlength="2048"
 			placeholder="https://"
 		/></label
 	>
-	<label>Transcript <textarea rows="3" bind:value={transcript} maxlength="20000"></textarea></label>
+	<label>
+		<span class="studio-glyph-label"><Transcript aria-hidden="true" /> Transcript</span>
+		<textarea rows="3" bind:value={transcript} maxlength="20000"></textarea>
+	</label>
 	<label>Credit <input bind:value={credit} maxlength="4000" /></label>
+{/snippet}
+
+{#snippet playbackMode(mode: AudioMode, onmode: (value: AudioMode) => void)}
+	<label>
+		<span class="studio-glyph-label"><Waveform aria-hidden="true" /> Playback</span>
+		<select value={mode} onchange={(event) => onmode(event.currentTarget.value === 'spatial' ? 'spatial' : 'narration')}>
+			<option value="narration">Narration</option>
+			<option value="spatial">Positional sound</option>
+		</select>
+	</label>
+{/snippet}
+
+{#snippet soundAnchor(instanceId: string | undefined, onanchor: (id: string | undefined) => void)}
+	<label>
+		<span class="studio-glyph-label"><Crosshair aria-hidden="true" /> Sound anchor</span>
+		<select value={instanceId ?? ''} onchange={(event) => onanchor(event.currentTarget.value || undefined)}>
+			<option value="">Scene point</option>
+			{#each doc.instances as instance (instance.id)}
+				<option value={instance.id}>Model: {instance.label}</option>
+			{/each}
+		</select>
+	</label>
 {/snippet}
 
 <aside id="timeline-ui-inspector" aria-label="Timeline inspector">
 	<header>
-		<h3>{label}</h3>
+		<h3 class="studio-glyph-title"><TrackIcon aria-hidden="true" /> {label}</h3>
 		<span>{selectedModel?.label ?? (manualId ? 'Stop local' : 'Sequence')}</span>
 	</header>
 	<div class="body">
@@ -435,6 +499,10 @@
 				</p>
 				{#if pending.track.kind === 'audio'}
 					{@render audioFields()}
+					{@render playbackMode(audioMode, (value) => (audioMode = value))}
+					{#if audioMode === 'spatial'}
+						{@render soundAnchor(audioModel, (id) => (audioModel = id))}
+					{/if}
 					<button class="primary" onclick={addAudio}>Place audio clip</button>
 				{:else if pending.track.kind === 'story'}
 					<label>Story title <input maxlength="200" bind:value={title} /></label>
@@ -582,7 +650,7 @@
 				{:else}
 					{@const audio = cue}
 					<label
-						>Public audio URL <input
+						><span class="studio-glyph-label"><Link aria-hidden="true" /> Public audio URL</span> <input
 							type="url"
 							value={audio.url}
 							maxlength="2048"
@@ -590,7 +658,7 @@
 						/></label
 					>
 					<label
-						>Transcript <textarea
+						><span class="studio-glyph-label"><Transcript aria-hidden="true" /> Transcript</span> <textarea
 							value={audio.transcript}
 							rows="3"
 							maxlength="20000"
@@ -606,23 +674,20 @@
 					>
 					<div class="two">
 						{@render number('Volume', audio.volume, (volume, input) => oncue({ ...audio, volume }, input), 0, 1)}
-						<label
-							>Mode
-							<select
-								value={audio.mode ?? 'narration'}
-								onchange={(event) =>
-									oncue({
-										...audio,
-										mode: event.currentTarget.value === 'spatial' ? 'spatial' : 'narration',
-										position: audio.position ?? [0, 0, 0]
-									})}
-							>
-								<option value="narration">Narration</option><option value="spatial">Spatial</option>
-							</select>
-						</label>
+						{@render playbackMode(audio.mode ?? 'narration', (mode) => oncue({
+							...audio, mode, position: mode === 'spatial' ? audio.position ?? [0, 0, 0] : audio.position
+						}))}
 					</div>
 					{#if audio.mode === 'spatial'}
-						{@render vector('Audio position (m)', audio.position ?? [0, 0, 0], (position, input) =>
+						{@render soundAnchor(audio.instanceId, (instanceId) =>
+							oncue({ ...audio, instanceId, position: [0, 0, 0] }))}
+						<p class="hint">
+							{audio.instanceId
+								? 'Coordinates start at the model origin in file units. The sound follows its transform and is silent until the model is loaded.'
+								: 'Coordinates are metres from the scene origin. The sound direction follows the camera.'}
+							The audio host must allow cross-origin access.
+						</p>
+						{@render vector(audio.instanceId ? 'Model point (file units)' : 'Scene point (m)', audio.position ?? [0, 0, 0], (position, input) =>
 							oncue({ ...audio, position }, input)
 						)}
 						{@render number(
@@ -674,14 +739,29 @@
 						setValue,
 						field === 'scale' ? 0.000001 : field === 'rotation' ? -36000 : -1e9,
 						field === 'scale' ? 10_000 : field === 'rotation' ? 36000 : 1e9,
-						field === 'scale' ? scaleScrubRate : field === 'rotation' ? 0.25 : 0.01
+						field === 'scale' ? scaleScrubRate : field === 'rotation' ? 0.25 : 0.01,
+						field === 'scale' ? Scale : field === 'rotation' ? Rotate : Move
 					)}
 					{@render easer(key.easing ?? 'linear')}
 				{:else if value && typeof value === 'object' && 'target' in value}
-					{@render vector('Camera position (m)', value.position, (position, input) =>
-						setValue({ ...value, position }, input)
+					{@render vector(
+						'Camera position (m)',
+						value.position,
+						(position, input) => setValue({ ...value, position }, input),
+						undefined,
+						undefined,
+						undefined,
+						Camera
 					)}
-					{@render vector('Look at (m)', value.target, (target, input) => setValue({ ...value, target }, input))}
+					{@render vector(
+						'Look at (m)',
+						value.target,
+						(target, input) => setValue({ ...value, target }, input),
+						undefined,
+						undefined,
+						undefined,
+						Crosshair
+					)}
 					{@render number(
 						'Field of view (°)',
 						value.fov ?? 45,
@@ -689,7 +769,9 @@
 						1,
 						150,
 						'any',
-						0.25
+						0.25,
+						false,
+						Aperture
 					)}
 					{@render easer(key.easing ?? 'linear')}
 				{:else if typeof value === 'string'}
