@@ -15,7 +15,8 @@ Development runs fully locally through Docker/OrbStack:
 - PocketBase: `http://localhost:60021`
 - MinIO S3 API: `http://localhost:60023`
 - MinIO console: `http://localhost:60024`
-- MinIO user: `pure3d`; set a unique `MINIO_ROOT_PASSWORD` in private `.env`
+- MinIO user: `pure3d`, password `pure3d-local-only` (override with `MINIO_ROOT_PASSWORD` in `.env`)
+- PocketBase admin: `admin@admin.local` / `pure3d-local-only` (override with `POCKETBASE_ADMIN_*` in `.env`)
 - Default bucket: `pure3d-assets`
 
 PocketBase is configured to use MinIO through its S3-compatible storage settings. The setup service applies these settings on `docker compose up`:
@@ -34,8 +35,9 @@ Use `http://minio:9000` for PocketBase because it runs inside the Docker network
 
 Run this after cloning, after dependency changes, or after changing local service/storage configuration:
 
-First copy `.env.example` to `.env` and set unique local `POCKETBASE_ADMIN_PASSWORD` and
-`MINIO_ROOT_PASSWORD` values. Compose refuses empty passwords. Never reuse production secrets.
+No `.env` is required. Without one (or with empty values) Compose uses the local-only
+password `pure3d-local-only` for PocketBase and MinIO. To change ports or passwords, copy
+`.env.example` to `.env` and edit it. Never put production secrets in it.
 Services publish only on loopback; do not expose this development stack to a shared network.
 
 ```sh

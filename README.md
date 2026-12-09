@@ -20,10 +20,11 @@ Install [Bun](https://bun.sh/), Docker with Docker Compose, and
 ```sh
 git clone https://github.com/PURE3D-EU/pure3d.git
 cd pure3d
-cp .env.example .env
-# Set unique local POCKETBASE_ADMIN_PASSWORD and MINIO_ROOT_PASSWORD values in .env.
 make dev
 ```
+
+No `.env` is needed: the local Docker services use built-in local-only passwords
+(`pure3d-local-only`). Copy `.env.example` to `.env` only to change ports or passwords.
 
 Open **https://127.0.0.1:60020**. This provisions the local PocketBase and MinIO services,
 installs Voyager, and starts the Docker frontend. Certificate setup may require administrator
@@ -40,7 +41,8 @@ changes affect production data. See [Live OVH opt-in](docs/development.md#live-o
 
 - Keep credentials, database backups, private assets and service data out of Git. Use private
   `.env` files and never reuse production credentials for development.
-- Bind local services to loopback and require explicit service passwords. Production access,
+- Bind local services to loopback; their default passwords are for local Docker only and
+  never apply to production. Production access,
   hook deployment and schema migrations require separate authorisation; frontend releases do
   not deploy backend protections.
 - Enforce permissions and private-record/file access in PocketBase, not just the UI. Reviewer

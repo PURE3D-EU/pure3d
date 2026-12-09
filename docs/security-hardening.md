@@ -21,10 +21,11 @@ Docker publishes PocketBase, MinIO and the frontend only on `127.0.0.1`. Native 
 targets also bind to loopback. Container-internal listeners remain reachable within the
 development Docker network. Do not expose the demo stack to an untrusted network.
 
-Compose now requires private local `POCKETBASE_ADMIN_PASSWORD` and `MINIO_ROOT_PASSWORD`
-values instead of supplying predictable fallback passwords. Existing `.env` files were not
-edited, and running services were not restarted. Supply missing local passwords before the
-next start; never reuse production credentials. The application-level demo accounts remain
+Update 2026-12-09: so a fresh clone can run `make dev` without setup, Compose again falls
+back to the local-only password `pure3d-local-only` for `POCKETBASE_ADMIN_PASSWORD` and
+`MINIO_ROOT_PASSWORD`. These services publish only on `127.0.0.1` and production uses its own
+deploy configuration, so the fallback never reaches a server. Set private values in `.env` if
+your machine is shared; never reuse production credentials. The application-level demo accounts remain
 an explicitly local development facility, not a production authentication method.
 
 The PocketBase image is pinned to the documented 0.40.3 rehearsal target and an inspected

@@ -1,6 +1,7 @@
 services:
   minio:
-    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    # MinIO no longer publishes images; pgsty/* is the maintained community build.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
     ports:
       - '127.0.0.1:${MINIO_API_PORT:-60023}:9000'
       - '127.0.0.1:${MINIO_CONSOLE_PORT:-60024}:9001'
@@ -8,19 +9,19 @@ services:
       - ./minio/data:/data
     environment:
       - MINIO_ROOT_USER=${MINIO_ROOT_USER:-pure3d}
-      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?Set a private local MinIO password in .env}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-pure3d-local-only}
     command: server /data --console-address ':9001'
     restart: unless-stopped
 
   minio-setup:
-    image: minio/mc:latest
+    image: pgsty/mc:RELEASE.2026-12-07T07-00-00Z@sha256:a06865b0188e26e91e710f38ade6025c71de209a90035607822f1518f949e6b9
     depends_on:
       - minio
     volumes:
       - ./:/app:ro
     environment:
       - MINIO_ROOT_USER=${MINIO_ROOT_USER:-pure3d}
-      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?Set a private local MinIO password in .env}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-pure3d-local-only}
       - R2_BUCKET=${R2_BUCKET:-pure3d-assets}
     entrypoint: ['/bin/sh', '/app/scripts/setup-minio.sh']
     restart: 'no'
@@ -35,7 +36,7 @@ services:
       - ./pocketbase-entrypoint.sh:/entrypoint.sh:ro
     environment:
       - POCKETBASE_ADMIN_EMAIL=${POCKETBASE_ADMIN_EMAIL:-admin@admin.local}
-      - POCKETBASE_ADMIN_PASSWORD=${POCKETBASE_ADMIN_PASSWORD:?Set a private local PocketBase password in .env}
+      - POCKETBASE_ADMIN_PASSWORD=${POCKETBASE_ADMIN_PASSWORD:-pure3d-local-only}
       - PUBLIC_POCKETBASE_URL=${PUBLIC_POCKETBASE_URL:-http://localhost:60021}
       - ORCID_ISSUER=${ORCID_ISSUER:-https://orcid.org}
       - SMTP_ENABLED=${SMTP_ENABLED:-false}
@@ -64,11 +65,11 @@ services:
       - POCKETBASE_URL=http://pocketbase:8090
       - PUBLIC_POCKETBASE_URL=${PUBLIC_POCKETBASE_URL:-http://localhost:60021}
       - POCKETBASE_ADMIN_EMAIL=${POCKETBASE_ADMIN_EMAIL:-admin@admin.local}
-      - POCKETBASE_ADMIN_PASSWORD=${POCKETBASE_ADMIN_PASSWORD:?Set a private local PocketBase password in .env}
+      - POCKETBASE_ADMIN_PASSWORD=${POCKETBASE_ADMIN_PASSWORD:-pure3d-local-only}
       - R2_ENDPOINT=${R2_ENDPOINT:-http://minio:9000}
       - R2_BUCKET=${R2_BUCKET:-pure3d-assets}
       - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID:-pure3d}
-      - R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY:-${MINIO_ROOT_PASSWORD:?Set a private local MinIO password in .env}}
+      - R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY:-${MINIO_ROOT_PASSWORD:-pure3d-local-only}}
     depends_on:
       minio-setup:
         condition: service_completed_successfully
