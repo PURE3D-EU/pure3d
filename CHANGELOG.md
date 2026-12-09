@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.14.1 - 2026-12-09
+
+### Fixes
+
+- brand PocketBase auth emails as PURE3D instead of Acme (58f27337)
+
+### Maintenance
+
+- style(my-work): use a 3:2 thumbnail on draft proposal cards (bac83cd4)
+- style(profile): give the profile header a subtle background (5fb58017)
+- chore(dev): default local-only passwords and community MinIO images (07979233)
+
 ## v2.14.0 - 2026-12-09
 
 ### Features
