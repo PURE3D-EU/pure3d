@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.12.0 - 2026-12-09
+
+### Features
+
+- give the timeline a calmer, rounded look (#138) (94701072)
+
+### Maintenance
+
+- docs(agents): forbid AI attribution in commits and pull requests (8eff72d4)
+
 ## v2.11.0 - 2026-12-09
 
 ### Features
