@@ -131,7 +131,6 @@
 
 	type Mode = 'setup' | 'timeline' | 'reader';
 	let mode = $state<Mode>(untrack(() => (editionContext ? 'setup' : 'reader')));
-	let stepPanel = $state(false);
 	const compact = new MediaQuery('(max-width: 48rem)');
 	const outlineWidth = new StudioPane('outline-width');
 	const outlineHeight = new StudioPane('outline-height');
@@ -338,7 +337,7 @@
 	let surfacePick = $state.raw<{ id: string; instanceId?: string } | null>(null);
 	let tapeStart = $state.raw<StageSurfaceHit>();
 	let pickingTape = $state(false);
-	const inspectionOpen = $derived(mode === 'timeline' && stepPanel && !playing);
+	const inspectionOpen = $derived(mode === 'timeline' && !playing);
 	const libraryOpen = $derived(inspectionOpen);
 	let editAnchors = $state(false);
 	let annotationPreview = $state.raw<TourAnnotation>();
@@ -810,7 +809,6 @@
 			useArchive(next);
 			past = [...history.slice(-39), previous];
 			mode = 'timeline';
-			stepPanel = true;
 			error = '';
 			status = 'Tour created as an independent local copy. Save the draft to keep it.';
 			tourDialog?.close();
@@ -1237,7 +1235,6 @@
 			if (sample === 'blank') next.environment.background = '#202329';
 			useArchive(studioArchive(next));
 			mode = sample === 'showcase' ? 'reader' : sample === 'tutorial' ? 'timeline' : 'setup';
-			stepPanel = sample === 'tutorial';
 			if (sample === 'tutorial' && next.stops[0]) selectStep(next.stops[0]);
 			status =
 				sample === 'showcase'
@@ -1442,13 +1439,10 @@
 		editStopId = stop.id;
 		openStop(stop);
 	}
-	function showSteps(edit: boolean) {
-		stepPanel = edit;
+	function showTour() {
 		switchMode('timeline');
-		if (edit) {
-			editStopId = readStop?.id ?? null;
-			if (!readStop && time === 0 && readerStops[0]) selectStep(readerStops[0]);
-		}
+		editStopId = readStop?.id ?? null;
+		if (!readStop && time === 0 && readerStops[0]) selectStep(readerStops[0]);
 	}
 	function edit(action: () => SequenceDocument, selectId?: string) {
 		try {
@@ -1607,7 +1601,7 @@
 <div
 	id="scene-sequence-studio"
 	hidden={!active}
-	class:with-timeline={mode === 'timeline' && !stepPanel}
+	class:with-timeline={mode === 'timeline'}
 	onpointerdowncapture={(event) => {
 		const owner = fieldPreview?.input;
 		const target = event.target;
@@ -1654,19 +1648,8 @@
 			>
 				<Cube aria-hidden="true" /> <span>Scene setup</span>
 			</button>
-			<button
-				class="studio-button"
-				aria-pressed={mode === 'timeline' && stepPanel}
-				onclick={() => showSteps(true)}
-			>
-				<ListNumbers aria-hidden="true" /> <span>Tour steps</span>
-			</button>
-			<button
-				class="studio-button"
-				aria-pressed={mode === 'timeline' && !stepPanel}
-				onclick={() => showSteps(false)}
-			>
-				<FilmStrip aria-hidden="true" /> <span>Tour timeline</span>
+			<button class="studio-button" aria-pressed={mode === 'timeline'} onclick={showTour}>
+				<FilmStrip aria-hidden="true" /> <span>Tour</span>
 			</button>
 			<button
 				class="studio-button"
@@ -2291,13 +2274,7 @@
 			>
 				<div class="studio-panel">
 					<header>
-						<span class="overline"
-							>{mode === 'reader'
-								? 'Read / tour'
-								: stepPanel
-									? 'Author / tour'
-									: 'Timed preview'}</span
-						>
+						<span class="overline">{mode === 'reader' ? 'Read / tour' : 'Author / tour'}</span>
 						<h2>{doc.title}</h2>
 					</header>
 					{#if mode === 'reader'}
@@ -2356,12 +2333,7 @@
 							</details>
 						{/if}
 					{/if}
-					{#if mode === 'timeline' && !stepPanel}
-						<p class="studio-hint">
-							Scrub the timeline to see the reader composition on the stage.
-						</p>
-					{/if}
-					{#if mode === 'timeline' && stepPanel}
+					{#if mode === 'timeline'}
 						{#if editableTour}
 							<details class="studio-group">
 								<summary class="studio-glyph-summary">
@@ -2563,7 +2535,7 @@
 		/>
 	{/snippet}
 
-	{#if mode === 'timeline' && !stepPanel}
+	{#if mode === 'timeline'}
 		<div class="studio-timeline">
 			<TimelineEditor
 				layoutPanes={timelinePanes}
@@ -2797,8 +2769,8 @@
 					and use Next at each pause; later steps advance manually.
 				</li>
 				<li>
-					Choose <strong>Tour steps</strong> to change the order, orbit and recapture a view, or create
-					a step from the stage.
+					Choose <strong>Tour</strong> to change the step order, orbit and recapture a view, create a
+					step from the stage, or fine-tune timing on the timeline.
 				</li>
 				<li>
 					Use the shared library to connect articles, attach your own accessible media and place

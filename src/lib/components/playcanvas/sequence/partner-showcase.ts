@@ -255,8 +255,8 @@ export function partnerShowcase() {
 			46.5,
 			49,
 			'Where would you look next?',
-			'The stage settles on the manuscript. Open Tour timeline, select the last camera key and make your own closing view.',
-			'The stage settles on the manuscript. In <strong>Tour timeline</strong>, select the last camera key and make your own closing view. Save a local draft; nothing is published.'
+			'The stage settles on the manuscript. Open Tour, select the last camera key in the timeline and make your own closing view.',
+			'The stage settles on the manuscript. In <strong>Tour</strong>, select the last camera key in the timeline and make your own closing view. Save a local draft; nothing is published.'
 		]
 	] as const;
 	doc.story = storyBeats.map(([id, start, end, title, text, html]) => ({
@@ -318,8 +318,8 @@ export function partnerShowcase() {
 				id: 'studio-notes',
 				title: 'Make another ending',
 				lead: 'The sequence is editable, not a recording.',
-				text: 'Open Tour timeline and select 48 seconds. Frame a different ending and capture a camera key. In Tour steps, try a new story or move the last pause. The same document drives the stage and reader. All draft saves are local.',
-				html: `<p>Open <strong>Tour timeline</strong> at 48 seconds. Frame a different ending and record a new camera key. Use <strong>Tour steps</strong> to link your own article or change when the tour pauses.</p><p>Look back at the <a href="${codexSource}">Codex Cospi</a>, <a href="${dollSource}">Baby Doll</a> and <a href="${cameraSource}">guest camera</a> sources. The display scale, light and spacing in this tour are editorial choices.</p>`,
+				text: 'Open Tour and select 48 seconds on the timeline. Frame a different ending and capture a camera key. In the step list, try a new story or move the last pause. The same document drives the stage and reader. All draft saves are local.',
+				html: `<p>Open <strong>Tour</strong> and go to 48 seconds on the timeline. Frame a different ending and record a new camera key. Use the step list beside it to link your own article or change when the tour pauses.</p><p>Look back at the <a href="${codexSource}">Codex Cospi</a>, <a href="${dollSource}">Baby Doll</a> and <a href="${cameraSource}">guest camera</a> sources. The display scale, light and spacing in this tour are editorial choices.</p>`,
 				mediaIds: []
 			}
 		],
