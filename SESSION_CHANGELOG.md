@@ -268,3 +268,4 @@
 - 2026-12-08 · OpenCode · Reviewed four earlier Studio screenshots and packaged the keyframe timeline, wireframe comparison, measurement and annotated reader views for presentation; these do not verify the latest slice or save/reopen.
 
 - 2026-12-08 · OpenCode · PURE3D Studio: added semantic Phosphor icons to inspector headings and property groups, with separately aligned chevrons on native disclosures. Focused Svelte diagnostics passed; visual layout was not browser-checked.
+- 2026-12-09 · Claude Code · Studio timeline restyle: calmer, rounded look (soft clip blocks, white playhead, borderless lanes, one toolbar row); Snap, Height, Length and New manual stop moved into a settings menu, shortcut hints into a tips menu, lane + buttons now appear on hover/focus. svelte-check 0 errors; Playwright checked hover, menus, zoom, length, manual stop, drag, nudge and delete. Opened as a PR, not deployed.
