@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.13.0 - 2026-12-09
+
+### Features
+
+- add icons to workspaces and Studio actions (1a27ab49)
+
 ## v2.12.0 - 2026-12-09
 
 ### Features
