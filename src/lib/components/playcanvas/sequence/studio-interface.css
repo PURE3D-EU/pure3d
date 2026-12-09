@@ -21,7 +21,8 @@
 	display: grid;
 }
 #scene-sequence-studio.with-timeline {
-	grid-template-rows: auto auto minmax(17rem, 1fr) auto auto;
+	/* Let a tall timeline take space from the stage. */
+	grid-template-rows: auto auto minmax(7rem, 1fr) auto auto;
 	overflow: auto;
 }
 
