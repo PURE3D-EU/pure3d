@@ -75,7 +75,7 @@ services:
         condition: service_completed_successfully
       pocketbase:
         condition: service_healthy
-    command: sh -c "bun install && bun scripts/create-pocketbase-collections.ts && bun scripts/migrate-documentation.ts && bun scripts/import-data.ts --onboarding-dir /app/data/import-onboarding"
+    command: sh -c "bun install && bun scripts/create-pocketbase-collections.ts && bun scripts/configure-auth-emails.ts --apply && bun scripts/migrate-documentation.ts && bun scripts/import-data.ts --onboarding-dir /app/data/import-onboarding"
     restart: 'no'
 
   voyager-setup:
