@@ -574,7 +574,7 @@
 										<article class="ds-card flex min-w-0 flex-col p-3">
 											<a
 												href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
-												class="relative block aspect-square overflow-hidden rounded-lg bg-base-200"
+												class="relative block aspect-[3/2] overflow-hidden rounded-lg bg-base-200"
 												aria-label={`Open workflow for ${edition.title || 'Untitled Proposal'}`}
 											>
 												{#if edition.thumbnail}
