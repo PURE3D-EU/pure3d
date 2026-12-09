@@ -1,4 +1,5 @@
 <script lang="ts">
+	import IconStudio from '~icons/lucide/clapperboard';
 	import ProposalQuestionnaire from '$lib/components/workflow/ProposalQuestionnaire.svelte';
 	import EditorialMessages from '$lib/components/workflow/EditorialMessages.svelte';
 	import { workflowStages } from '$lib/workflow/presentation';
@@ -65,6 +66,11 @@
 	import toast from 'svelte-french-toast';
 	import type { RecordModel } from 'pocketbase';
 
+	let { newProposal = false }: { newProposal?: boolean } = $props();
+	let createdProposalId = $state('');
+	let initialProposal = '';
+	let proposalAuthorId = '';
+
 	interface Edition {
 		id: string;
 		title: string;
@@ -105,7 +111,9 @@
 		globalRole: authStore.globalRole,
 		collectionRole
 	});
-	let canDelete = $derived(!!edition && (isSandbox || canDeleteEdition(roleContext)));
+	let canDelete = $derived(
+		!newProposal && !!edition && (isSandbox || canDeleteEdition(roleContext))
+	);
 	let showDeleteModal = $state(false);
 	let isDeleting = $state(false);
 	let unpublishDialog: HTMLDialogElement;
@@ -123,6 +131,7 @@
 	let conceptPeerReview = $state(false);
 	let conceptDcSubtitle = $state('');
 	let credits = $state<Credit[]>([]);
+	let authorEmails = $state<string[]>([]);
 	let editableCredits = $state<Credit[]>([]);
 	let creditsDialog: HTMLDialogElement;
 	let alphaRequestDialog: HTMLDialogElement;
@@ -228,12 +237,18 @@
 		if (editionAssetsBusy || coverBusy) return 'Asset work in progress';
 		if (effectiveSaveStatus === 'saving') return 'Saving...';
 		if (effectiveSaveStatus === 'unsaved') return 'Unsaved changes';
+		if (newProposal && !createdProposalId) return 'Not saved yet';
 		return 'All changes saved';
 	});
 	let saveStatusClass = $derived.by(() => {
 		if (effectiveSaveStatus === 'error') return 'text-error';
 		if (effectiveSaveStatus === 'unsaved') return 'text-warning';
-		if (effectiveSaveStatus === 'saving' || editionAssetsBusy || coverBusy)
+		if (
+			effectiveSaveStatus === 'saving' ||
+			editionAssetsBusy ||
+			coverBusy ||
+			(newProposal && !createdProposalId)
+		)
 			return 'text-base-content/60';
 		return 'text-success';
 	});
@@ -324,6 +339,7 @@
 			[EditionStatus.AlphaRevisions, EditionStatus.FinalRevisions].includes(edition.status)
 	);
 	let canSubmitConcept = $derived(edition?.status === EditionStatus.Draft && !isSandbox);
+	let showAuthorEmails = $derived(newProposal || isAuthor || isAdmin);
 	let canViewEdition = $derived(
 		edition !== null &&
 			(isSandbox ||
@@ -357,7 +373,10 @@
 
 	const nextWorkflowAction = $derived.by(() => {
 		if (!edition) return '';
-		if (canSubmitConcept) return 'Submit proposal for review when it is ready.';
+		if (canSubmitConcept)
+			return newProposal
+				? 'Save this draft before adding files or submitting it for review.'
+				: 'Submit proposal for review when it is ready.';
 		if (edition.status === EditionStatus.ConceptAccepted)
 			return 'Prepare the edition, then request Alpha Review when it is ready.';
 		if (edition.status === EditionStatus.AlphaRevisions)
@@ -396,6 +415,12 @@
 	});
 
 	function hasUnsavedChanges() {
+		if (newProposal)
+			return (
+				formReady &&
+				!createdProposalId &&
+				(isSaving || initialProposal !== JSON.stringify(buildProposalData()))
+			);
 		return (
 			formReady &&
 			!!edition &&
@@ -410,9 +435,13 @@
 
 	// SvelteKit requires this during component initialization, not from onMount.
 	beforeNavigate((navigation) => {
+		if (newProposal && isSaving && !createdProposalId && !navigation.willUnload) {
+			navigation.cancel();
+			return;
+		}
 		const from = navigation.from?.url;
 		const to = navigation.to?.url;
-		if (from && to && from.pathname === to.pathname &&
+		if (!newProposal && from && to && from.pathname === to.pathname &&
 			(from.searchParams.get('studio') === 'edition') !== (to.searchParams.get('studio') === 'edition'))
 			return; // The edition form and its autosave remain mounted under Studio.
 		if (hasUnsavedChanges() && !confirm('Leave with unsaved proposal changes?'))
@@ -483,13 +512,99 @@
 			event.returnValue = '';
 		};
 		window.addEventListener('beforeunload', beforeUnload);
-		void loadData();
+		if (newProposal) void prepareNewProposal();
+		else void loadData();
 		return () => {
 			workflowDisposed = true;
 			draft?.dispose();
 			window.removeEventListener('beforeunload', beforeUnload);
 		};
 	});
+
+	async function loadProposalOpenCalls() {
+		try {
+			proposalOpenCalls = await pb.collection('open_calls').getFullList({
+				filter: pb.filter('isPublished = true && (deadline = "" || deadline >= {:today})', {
+					today: `${new Date().toISOString().slice(0, 10)} 00:00:00.000Z`
+				}),
+				sort: 'order,deadline,title',
+				fields: 'id,title,deadline'
+			});
+		} catch {
+			// General submission remains available when the open-calls service is unavailable.
+			proposalOpenCalls = [];
+		}
+	}
+
+	async function lookupOwnOrcidEmail() {
+		const { email } = await pb.send<{ email: string | null }>('/api/pure3d/orcid/proposal-email', {
+			method: 'GET'
+		});
+		return email || '';
+	}
+
+	async function prefillOwnOrcidEmail() {
+		const user = authStore.user;
+		if (!user?.id || !user.orcidVerifiedAt) return;
+		const ownCreditIndex = () =>
+			credits.findIndex((credit) => credit.userId === user.id && credit.orcid === user.orcid);
+		const originalIndex = ownCreditIndex();
+		if (originalIndex < 0 || authorEmails[originalIndex]?.trim()) return;
+		const email = await lookupOwnOrcidEmail().catch(() => '');
+		if (
+			!email ||
+			workflowDisposed ||
+			authStore.appUserId !== user.id ||
+			isSaving ||
+			isSubmitting ||
+			(!newProposal && !canSubmitConcept)
+		)
+			return;
+		const index = ownCreditIndex();
+		if (index < 0 || authorEmails[index]?.trim()) return;
+		authorEmails = credits.map((_, i) => (i === index ? email : authorEmails[i] || ''));
+	}
+
+	async function prepareNewProposal() {
+		try {
+			const profile = await authStore.refreshSession();
+			if (workflowDisposed) return;
+			if (!profile.orcid || !profile.orcidVerifiedAt)
+				throw new Error('Sign in with a verified ORCID account to start a proposal.');
+			proposalAuthorId = profile.id;
+			credits = [
+				{
+					type: 'person',
+					name: profile.nickname || 'Author',
+					orcid: profile.orcid,
+					role: 'creator',
+					provenance: 'oauth',
+					userId: profile.id
+				}
+			];
+			if (profile.affiliation) authorAffiliations = { [profile.id]: profile.affiliation };
+			await Promise.all([loadProposalOpenCalls(), prefillOwnOrcidEmail()]);
+			if (workflowDisposed) return;
+			isAuthor = true;
+			edition = {
+				id: '',
+				title: '',
+				description: '',
+				status: EditionStatus.Draft,
+				collectionId: '',
+				collectionTitle: '',
+				peerReviewRequested: false,
+				created: '',
+				proposalSubmittedAt: ''
+			};
+			initialProposal = JSON.stringify(buildProposalData());
+			formReady = true;
+		} catch (error) {
+			saveError = error instanceof Error ? error.message : 'Could not open the proposal form.';
+		} finally {
+			isLoading = false;
+		}
+	}
 
 	async function loadData() {
 		draft?.dispose();
@@ -602,6 +717,19 @@
 				];
 			}
 			const creditedUserIds = credits.map((credit) => credit.userId).filter(Boolean) as string[];
+			const contacts = Array.isArray(edRecord.proposalAuthorContacts)
+				? edRecord.proposalAuthorContacts
+				: [];
+			authorEmails = credits.map((credit, index) => {
+				const contact = contacts[index]?.name === credit.name
+					? contacts[index]
+					: contacts.filter((entry) => entry?.name === credit.name).length === 1
+						? contacts.find((entry) => entry?.name === credit.name)
+						: undefined;
+				return contact?.name === credit.name && typeof contact.email === 'string'
+					? contact.email
+					: '';
+			});
 			if (creditedUserIds.length) {
 				const users = await pb.collection('users').getList(1, creditedUserIds.length, {
 					filter: creditedUserIds.map((id) => pb.filter('id = {:id}', { id })).join(' || ')
@@ -617,18 +745,7 @@
 				// The editor remains usable when an optional controlled vocabulary has not been imported.
 				metadataVocabulary = [];
 			}
-			try {
-				proposalOpenCalls = await pb.collection('open_calls').getFullList({
-					filter: pb.filter('isPublished = true && (deadline = "" || deadline >= {:today})', {
-						today: `${new Date().toISOString().slice(0, 10)} 00:00:00.000Z`
-					}),
-					sort: 'order,deadline,title',
-					fields: 'id,title,deadline'
-				});
-			} catch {
-				// General submission remains available while open calls are unavailable or not yet migrated.
-				proposalOpenCalls = [];
-			}
+			await loadProposalOpenCalls();
 
 			// Initialize viewer/scene data
 			editionPubNum = edRecord.pubNum || 0;
@@ -772,6 +889,13 @@
 				saveStatus = 'saved';
 				saveError = '';
 				formReady = true;
+				if (
+					canSubmitConcept &&
+					isAuthor &&
+					editionRecord &&
+					'proposalAuthorContacts' in editionRecord
+				)
+					void prefillOwnOrcidEmail();
 			}
 			isLoading = false;
 		}
@@ -779,10 +903,15 @@
 
 	// --- Concept Form Actions ---
 	function buildProposalData() {
+		const emails = credits.map((_, index) => authorEmails[index]?.trim() || '');
 		return {
 			title: conceptTitle.trim(),
 			dcTitle: conceptTitle.trim(),
 			credits: readCredits(credits),
+			...(showAuthorEmails &&
+				((editionRecord && 'proposalAuthorContacts' in editionRecord) || emails.some(Boolean))
+				? { proposalContactEmails: emails }
+				: {}),
 			proposalOpenCall,
 			proposalPurpose: proposalPurpose.trim(),
 			proposalModelReferences: proposalModelReferences.trim(),
@@ -799,6 +928,15 @@
 				.map((link) => link.trim())
 				.filter(Boolean)
 		};
+	}
+	function authorEmailError(emails: string[] | undefined, required = false) {
+		const format = /^[^\s@\x00-\x1f\x7f]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+		const index = emails?.findIndex((email) => email ? email.length > 254 || !format.test(email) : required) ?? -1;
+		return index < 0 ? '' : `Enter a valid email address for author ${index + 1}.`;
+	}
+	function draftWriteData(data: ReturnType<typeof activeFormData>) {
+		if (!('proposalContactEmails' in data) || !data.proposalContactEmails) return data;
+		return { ...data, proposalContactEmails: JSON.stringify(data.proposalContactEmails) };
 	}
 
 	function buildEditionData() {
@@ -838,13 +976,17 @@
 		const controller = new DraftAutosave(
 			activeFormData(),
 			async (data) => {
-				const creditError = validateCredits(data.credits, false);
+				const creditError = validateCredits(data.credits, false) ||
+					('proposalContactEmails' in data ? authorEmailError(data.proposalContactEmails) : '');
 				if (creditError) throw new Error(creditError);
 				const updated = await pb
 					.collection('editions')
-					.update(editionId, data, { requestKey: null });
+					.update(editionId, draftWriteData(data), { requestKey: null });
 				if (isProposal && !('proposalModelReferences' in updated))
 					throw new Error('The proposal database migration must be installed before saving.');
+				if ('proposalContactEmails' in data && data.proposalContactEmails?.some(Boolean) &&
+					!('proposalAuthorContacts' in updated))
+					throw new Error('Author email could not be saved. The proposal contact fields are not available.');
 				if (workflowDisposed || draft !== controller || edition?.id !== editionId) return;
 				editionRecord = updated;
 				edition.title = data.title;
@@ -876,6 +1018,47 @@
 	}
 
 	async function saveDraft() {
+		if (newProposal) {
+			if (!formReady || createdProposalId || isSaving || authStore.appUserId !== proposalAuthorId)
+				return;
+			const data = buildProposalData();
+			saveError = !data.title
+				? 'Enter a title before saving your draft.'
+				: validateCredits(data.credits, false) || authorEmailError(data.proposalContactEmails);
+			if (saveError) {
+				saveStatus = 'error';
+				if (!data.title) document.getElementById('proposal-title')?.focus();
+				return;
+			}
+			saveStatus = 'saving';
+			try {
+				const record = await pb.collection('editions').create(
+					{ ...draftWriteData(data), status: EditionStatus.Draft, isPublished: false },
+					{ requestKey: null }
+				);
+				if (workflowDisposed) return;
+				createdProposalId = record.id;
+				if (data.proposalContactEmails?.some(Boolean) && !('proposalAuthorContacts' in record)) {
+					saveStatus = 'error';
+					saveError = 'The draft was created, but author emails were not saved. Copy them before leaving this page.';
+					return;
+				}
+				saveStatus = 'saved';
+				toast.success('Draft saved');
+				await goto(resolve('/editions/[slug]/workflow', { slug: record.id }), {
+					replaceState: true
+				});
+			} catch (error) {
+				if (workflowDisposed) return;
+				saveStatus = 'error';
+				saveError = createdProposalId
+					? 'Your draft was saved. Use “Open saved draft” to continue.'
+					: error instanceof Error
+						? error.message
+						: 'Could not save your draft. Please try again.';
+			}
+			return;
+		}
 		await persistDraft({ showToast: true });
 	}
 
@@ -1001,7 +1184,8 @@
 
 	async function submitConcept() {
 		if (!edition || isSubmitting || isUploadingSupporting || isUploadingModel) return;
-		const creditError = validateCredits(credits, true);
+		const creditError = validateCredits(credits, true) ||
+			(showAuthorEmails ? authorEmailError(credits.map((_, i) => authorEmails[i]?.trim() || ''), true) : '');
 		if (creditError) {
 			toast.error(creditError);
 			return;
@@ -1040,7 +1224,7 @@
 			const updated = await pb.collection('editions').update(
 				edition.id,
 				{
-					...data,
+					...draftWriteData(data),
 					status: EditionStatus.ConceptSubmitted
 				},
 				{ requestKey: null }
@@ -1063,6 +1247,7 @@
 	}
 
 	function requestSubmit() {
+		if (newProposal) return;
 		if (!isUploadingSupporting && !isUploadingModel) submitDialog.showModal();
 		else toast.error('Wait for uploads and changes to finish saving, then submit again.');
 	}
@@ -1181,18 +1366,45 @@
 		<div class="flex items-center justify-center py-12">
 			<span class="loading loading-lg loading-spinner"></span>
 		</div>
+	{:else if newProposal && !edition}
+		<p class="text-error" role="alert">{saveError}</p>
+		<a class="link mt-4 inline-block" href={`${resolve('/profile')}#my-work`}>Back to My Work</a>
 	{:else if edition}
 		<!-- Breadcrumbs -->
-		<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+		<div
+			class="mb-4 flex flex-wrap items-center justify-between gap-3"
+			class:proposal-actions={canSubmitConcept && viewMode === 'concept-form'}
+		>
 			<nav class="breadcrumbs text-sm">
 				<ul>
 					<li><a href={resolve('/')} class="link link-hover">Home</a></li>
 					<li><a href={resolve('/editions')} class="link link-hover">Editions</a></li>
-					<li class="text-base-content/70">{edition.title || 'Untitled Edition'}</li>
+					<li class="text-base-content/70">
+						{newProposal ? 'New proposal' : edition.title || 'Untitled Edition'}
+					</li>
 				</ul>
 			</nav>
 			{#if viewMode === 'concept-form'}
 				<div class="ml-auto flex flex-wrap items-center gap-2">
+					{#if canSubmitConcept}
+						{#if newProposal && !createdProposalId}
+							<a class="btn btn-ghost btn-sm" href={`${resolve('/profile')}#my-work`}>Cancel</a>
+						{/if}
+						{#if createdProposalId}
+							<a
+								class="btn btn-primary btn-sm"
+								href={resolve('/editions/[slug]/workflow', { slug: createdProposalId })}
+								>Open saved draft</a
+							>
+						{:else}
+							<button
+								type="button"
+								class="btn btn-primary btn-sm"
+								disabled={isSaving || isSubmitting || isUploadingSupporting || isUploadingModel}
+								onclick={saveDraft}
+							>{isSaving ? 'Saving…' : 'Save draft'}</button>
+						{/if}
+					{/if}
 					{#if canViewEdition}
 						<a href={resolve('/editions/[slug]', { slug: edition.id })} class="btn btn-ghost btn-sm"
 							>View Edition</a
@@ -1208,6 +1420,10 @@
 				</div>
 			{/if}
 		</div>
+
+		{#if newProposal && saveStatus === 'error'}
+			<p class="mb-4 text-sm text-error" role="alert">{saveError}</p>
+		{/if}
 
 		<!-- Header -->
 		<div class="mb-6 flex flex-wrap items-start gap-4">
@@ -1372,7 +1588,7 @@
 			</p>
 		{/if}
 
-		{#if !isSandbox && (isAuthor || isAdmin || authStore.globalRole === GlobalRole.EditorialBoard)}
+		{#if !newProposal && !isSandbox && (isAuthor || isAdmin || authStore.globalRole === GlobalRole.EditorialBoard)}
 			<EditorialMessages
 				editionId={edition.id}
 				editorial={isAdmin || authStore.globalRole === GlobalRole.EditorialBoard}
@@ -1387,11 +1603,14 @@
 					class="space-y-5"
 					onsubmit={(event) => {
 						event.preventDefault();
-						requestSubmit();
+						if (!newProposal) requestSubmit();
 					}}
 				>
 					<fieldset
-						disabled={isSubmitting || isUploadingSupporting || isUploadingModel}
+						disabled={isSubmitting ||
+							isUploadingSupporting ||
+							isUploadingModel ||
+							(newProposal && (isSaving || !!createdProposalId))}
 						class="space-y-5"
 					>
 						<section
@@ -1402,15 +1621,24 @@
 								<h1 class="text-base font-semibold">Your proposal</h1>
 							</div>
 							<p class="text-sm text-base-content/65">
-								This draft is not public. People with access to the edition and the editorial team can
-								view it.
+								{#if newProposal}
+									Nothing is saved until you choose Save draft. Your saved draft will not be public.
+								{:else}
+									This draft is not public. People with access to the edition and the editorial team can
+									view it.
+								{/if}
 								<a class="link link-hover" href={resolve('/documentation/authoring-drafts')}>
 									Authoring guide</a
 								>
 							</p>
 							<label class="form-control">
 								<span class="label-text mb-1 font-semibold">Title</span>
-								<input class="input-bordered input w-full" bind:value={conceptTitle} required />
+								<input
+									id="proposal-title"
+									class="input-bordered input w-full"
+									bind:value={conceptTitle}
+									required
+								/>
 							</label>
 							<label class="form-control">
 								<span class="label-text mb-1 font-semibold">Proposal Type</span>
@@ -1440,6 +1668,8 @@
 								<div class="mt-3">
 									<CreditsEditor
 										bind:credits
+										bind:authorEmails
+										{showAuthorEmails}
 										disabled={isSubmitting}
 										authorsOnly
 										affiliations={authorAffiliations}
@@ -1546,6 +1776,8 @@
 													if (!uploading) resumeAutosave();
 												}}
 											/>
+										{:else if newProposal}
+											<p class="text-sm text-base-content/70">Save your draft to upload model files.</p>
 										{/if}
 									</div>
 									<label class="form-control">
@@ -1630,6 +1862,8 @@
 											</ul>
 										{/if}
 									</div>
+								{:else if newProposal}
+									<p class="text-sm text-base-content/70">Save your draft to add supporting files.</p>
 								{/if}
 							{/if}
 						</section>
@@ -1641,20 +1875,30 @@
 							aria-live="polite"
 						>
 							<span>{saveStatusText}</span>
-							{#if saveStatus === 'error'}<span>{saveError}</span><button
-									type="button"
-									class="link"
-									onclick={() => persistDraft({ showToast: false })}>Retry</button
-								>{/if}
+							{#if saveStatus === 'error' && !newProposal}
+								<span>{saveError}</span>
+								<button type="button" class="link" onclick={() => persistDraft({ showToast: false })}>Retry</button>
+							{/if}
 						</div>
-						<button
-							type="submit"
-							class="btn btn-primary"
-							disabled={isSubmitting || isUploadingSupporting || isUploadingModel}
-						>
-							{#if isSubmitting}<span class="loading loading-xs loading-spinner"></span>{/if}
-							Submit for Review
-						</button>
+						{#if newProposal}
+							<button
+								type="button"
+								class="btn btn-primary"
+								onclick={saveDraft}
+								disabled={isSaving || !!createdProposalId}
+							>
+								{isSaving ? 'Saving…' : 'Save draft'}
+							</button>
+						{:else}
+							<button
+								type="submit"
+								class="btn btn-primary"
+								disabled={isSubmitting || isUploadingSupporting || isUploadingModel}
+							>
+								{#if isSubmitting}<span class="loading loading-xs loading-spinner"></span>{/if}
+								Submit for Review
+							</button>
+						{/if}
 					</div>
 				</form>
 			{:else}
@@ -1763,13 +2007,13 @@
 											{#snippet studioLauncher(busy)}
 												{#if studioAllowed && verifiedStudioUser === authStore.appUserId}
 													{#if busy}
-														<button type="button" class="btn btn-outline btn-sm" disabled>Open in PURE3D Studio (experimental)</button>
+														<button type="button" class="btn btn-secondary" disabled><IconStudio class="size-5" aria-hidden="true" />Open in PURE3D Studio (experimental)</button>
 													{:else}
 														<a
 															bind:this={studioLauncherLink}
 															href={studioUrl(true)}
-															class="btn btn-outline btn-sm"
-															onclick={launchStudio}>Open in PURE3D Studio (experimental)</a>
+															class="btn btn-secondary"
+															onclick={launchStudio}><IconStudio class="size-5" aria-hidden="true" />Open in PURE3D Studio (experimental)</a>
 													{/if}
 												{/if}
 											{/snippet}
@@ -2761,7 +3005,7 @@
 			></button>
 		</div>
 	{/if}
-	{#if studioRequested && !isLoading && !editionAssetsBusy && edition && authStore.appUserId}
+	{#if !newProposal && studioRequested && !isLoading && !editionAssetsBusy && edition && authStore.appUserId}
 		{#key studioAllowed}
 			<EditionStudioHost
 				editionId={edition.id}
@@ -2775,6 +3019,17 @@
 </div>
 
 <style>
+	.proposal-actions {
+		position: sticky;
+		top: var(--site-header-height, 76px);
+		z-index: 30;
+		padding-block: 0.5rem;
+		background: var(--color-base-100);
+	}
+	#proposal :global(:is(input, select, textarea, button, a)) {
+		scroll-margin-block-start: calc(var(--site-header-height, 76px) + 6rem);
+	}
+
 	#proposal-models :global(.text-xs) {
 		font-size: 0.875rem;
 		line-height: 1.5;

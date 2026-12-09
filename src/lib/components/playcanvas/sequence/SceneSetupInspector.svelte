@@ -102,14 +102,14 @@
 					class="icon-action"
 					disabled={!info}
 					aria-label="Set on ground"
-					title="Set on ground"
+					data-studio-tip=""
 					onclick={onground}><Ground aria-hidden="true" /></button
 				>
 				<button
 					type="button"
 					class="icon-action"
 					aria-label="Reset pose"
-					title="Reset pose"
+					data-studio-tip=""
 					onclick={() => {
 						const { position, rotation, scale } = defaultSequenceTransform();
 						onupdate({ baseline: { ...instance.baseline, position, rotation, scale } });

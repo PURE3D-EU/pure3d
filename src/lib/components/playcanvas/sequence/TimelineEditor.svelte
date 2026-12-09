@@ -848,8 +848,8 @@
 			</button>
 			<button
 				class="lane-add"
-				title={`Add to ${label} at playhead`}
-				aria-label={`Add to ${label} at playhead`}
+				data-studio-tip=""
+				aria-label={`Add to ${label} at the playhead`}
 				onclick={() => add(track)}><PlusIcon aria-hidden="true" /></button
 			>
 		</div>
@@ -879,7 +879,7 @@
 					aria-pressed={selectedTrack === key &&
 						((drag || nudge ? selection.id : previewKeyId) ?? selection.id) === item.id}
 					aria-label={`${label}: ${item.label}, ${at}${range ? ` to ${timecode(position.end!)}` : ''}${item.wait ? ', wait for Next' : ''}`}
-					title={`${item.label} · ${at}${range ? ` – ${timecode(position.end!)}` : ''}`}
+					data-studio-tip={`Select ${item.label} at ${at}${range ? ` to ${timecode(position.end!)}` : ''}`}
 					style:left={`${position.start * axis}px`}
 					style:--level={item.level}
 					style:--item-width={range
@@ -942,14 +942,10 @@
 			<button
 				class="play"
 				disabled={!!manualId && (!onmanualseek || manualEnd === 0)}
-				title={manualId && manualEnd === 0
+				data-studio-tip={!playing && waiting ? undefined : manualId && manualEnd === 0
 					? 'Add a clip before playing this stop'
-					: playing
-						? 'Pause'
-						: waiting
-							? 'Next'
-							: 'Play'}
-				aria-label={playing ? 'Pause' : waiting ? 'Next' : 'Play'}
+					: ''}
+				aria-label={playing ? 'Pause' : waiting ? 'Next' : manualId ? 'Play this stop' : 'Play timeline'}
 				onclick={ontoggleplay}
 			>
 				{#if playing}<PauseIcon aria-hidden="true" />{:else if waiting}<span>Next</span
@@ -957,7 +953,7 @@
 			</button>
 			<button
 				class="ghost icon"
-				title="Jump to start"
+				data-studio-tip=""
 				aria-label="Jump to start"
 				onclick={() => scrub(0)}><StartIcon aria-hidden="true" /></button
 			>
@@ -1008,8 +1004,8 @@
 			<div class="zoom">
 				<button
 					class="ghost icon"
-					title="Zoom out"
-					aria-label="Zoom out"
+					data-studio-tip=""
+					aria-label="Zoom timeline out"
 					disabled={zoom <= 12}
 					onclick={() => (zoom = Math.max(12, zoom - 24))}
 					><ZoomOutIcon aria-hidden="true" /></button
@@ -1027,8 +1023,8 @@
 				>
 				<button
 					class="ghost icon"
-					title="Zoom in"
-					aria-label="Zoom in"
+					data-studio-tip=""
+					aria-label="Zoom timeline in"
 					disabled={zoom >= 192}
 					onclick={() => (zoom = Math.min(192, zoom + 24))}
 					><ZoomInIcon aria-hidden="true" /></button
@@ -1037,7 +1033,7 @@
 			<details class="menu" {@attach dismissable}>
 				<summary
 					class="ghost icon"
-					title="Mouse and keyboard tips"
+					data-studio-tip=""
 					aria-label="Mouse and keyboard tips"><HelpIcon aria-hidden="true" /></summary
 				>
 				<div class="menu-panel tips">
@@ -1069,7 +1065,7 @@
 				</div>
 			</details>
 			<details class="menu" {@attach dismissable}>
-				<summary class="ghost icon" title="Timeline settings" aria-label="Timeline settings"
+				<summary class="ghost icon" data-studio-tip="" aria-label="Timeline settings"
 					><SettingsIcon aria-hidden="true" /></summary
 				>
 				<div class="menu-panel settings">
@@ -1188,6 +1184,7 @@
 								<div class="group-label" class:scoped={selectedInstanceId === instance.id}>
 									<button
 										class="disclosure"
+										data-studio-tip=""
 										aria-label={`${expanded ? 'Collapse' : 'Expand'} ${instance.label}`}
 										aria-expanded={expanded}
 										onclick={() => (modelDisclosure[instance.id] = !expanded)}
@@ -1256,6 +1253,7 @@
 							<div class="group-label">
 								<button
 									class="disclosure"
+									data-studio-tip=""
 									aria-label={`${openEnvironment ? 'Collapse' : 'Expand'} environment`}
 									aria-expanded={openEnvironment}
 									onclick={() => (openEnvironment = !openEnvironment)}

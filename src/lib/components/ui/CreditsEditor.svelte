@@ -8,11 +8,15 @@
 		credits = $bindable<Credit[]>([]),
 		disabled = false,
 		authorsOnly = false,
+		authorEmails = $bindable<string[] | undefined>(undefined),
+		showAuthorEmails = false,
 		affiliations = {}
 	}: {
 		credits: Credit[];
 		disabled?: boolean;
 		authorsOnly?: boolean;
+		authorEmails?: string[];
+		showAuthorEmails?: boolean;
 		affiliations?: Record<string, string>;
 	} = $props();
 
@@ -23,6 +27,16 @@
 			reordered[index]
 		];
 		credits = reordered;
+		if (showAuthorEmails) {
+			const emails = credits.map((_, i) => authorEmails?.[i] || '');
+			[emails[index], emails[index + direction]] = [emails[index + direction], emails[index]];
+			authorEmails = emails;
+		}
+	}
+
+	function remove(index: number) {
+		credits = credits.filter((_, i) => i !== index);
+		if (showAuthorEmails) authorEmails = (authorEmails || []).filter((_, i) => i !== index);
 	}
 </script>
 
@@ -34,6 +48,12 @@
 		{:else}ORCID is optional for people. Organisations do not have ORCIDs. Contributors are
 			optional. Linking a user does not grant access.{/if}
 	</p>
+	{#if showAuthorEmails}
+		<p class="text-sm text-base-content/70">
+			Add a contact email for each author before submitting. Only the proposal’s authors and the
+			editorial team can see these addresses. They won’t appear on the published edition.
+		</p>
+	{/if}
 	{#each credits as credit, index (credit)}
 		<fieldset
 			{disabled}
@@ -50,7 +70,7 @@
 							<button type="button" class="btn btn-square btn-ghost btn-sm" disabled={index === 0} onclick={() => move(index, -1)} aria-label={`Move author ${index + 1} up`} title="Move up"><IconArrowUp class="size-4" aria-hidden="true" /></button>
 							<button type="button" class="btn btn-square btn-ghost btn-sm" disabled={index === credits.length - 1} onclick={() => move(index, 1)} aria-label={`Move author ${index + 1} down`} title="Move down"><IconArrowDown class="size-4" aria-hidden="true" /></button>
 						{/if}
-						<button type="button" class="btn btn-square btn-ghost btn-sm" onclick={() => (credits = credits.filter((_, i) => i !== index))} aria-label={`Remove author ${index + 1}`} title="Remove author"><IconTrash class="size-4" aria-hidden="true" /></button>
+						<button type="button" class="btn btn-square btn-ghost btn-sm" onclick={() => remove(index)} aria-label={`Remove author ${index + 1}`} title="Remove author"><IconTrash class="size-4" aria-hidden="true" /></button>
 					</div>
 				</div>
 			{/if}
@@ -98,6 +118,25 @@
 						aria-invalid={!!credit.orcid && !normalizeOrcid(credit.orcid)}
 					/></label
 				>
+				{#if showAuthorEmails}
+					<label class="form-control">
+						Email address
+						<input
+							type="email"
+							class="input-bordered input w-full"
+							value={authorEmails?.[index] || ''}
+							maxlength="254"
+							autocomplete="off"
+							required
+							oninput={(event) => {
+								const email = event.currentTarget.value;
+								authorEmails = credits.map((_, i) =>
+									i === index ? email : authorEmails?.[i] || ''
+								);
+							}}
+						/>
+					</label>
+				{/if}
 				{#if !authorsOnly}
 					<label class="form-control"
 						>Linked user ID (optional)<input

@@ -21,6 +21,9 @@ export default defineConfig(({ command, isPreview }) => ({
 		host: '127.0.0.1',
 		port: 60020,
 		allowedHosts: ['m3-max.tail33436f.ts.net'],
+		...(process.env.DEV_WATCH_POLLING === '1'
+			? { watch: { usePolling: true, useFsEvents: false } }
+			: {}),
 		...(command === 'serve' && !isPreview && process.env.DEV_HTTPS === '1'
 			? {
 					strictPort: true,

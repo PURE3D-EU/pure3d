@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import PocketBase from 'pocketbase';
 import { feedbackCategoryOptions } from '../src/lib/feedback-categories';
+import { verifiedProductionBackup } from './production-backup';
 
 const args = process.argv.slice(2).join(' ');
 const production = args === '--apply --production';
@@ -38,12 +39,7 @@ if (!added.length) {
 	console.log('Feedback categories are already installed.');
 } else {
 	if (production) {
-		const key = `feedback-categories-before-${Date.now()}.zip`;
-		await pb.backups.create(key);
-		const backup = (await pb.backups.getFullList()).find((entry) => entry.key === key);
-		if (!backup || backup.size <= 0)
-			throw new Error('Fresh production backup verification failed.');
-		console.log(`Verified production backup: ${backup.key} (${backup.size} bytes).`);
+		await verifiedProductionBackup(pb, 'feedback-categories-before');
 		const latest = await pb.collections.getOne('feedback');
 		if (
 			latest.id !== collection.id ||

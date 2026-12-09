@@ -12,6 +12,7 @@ import {
 } from './feedback-email-queue-schema';
 import { feedbackSubmissionFields } from './feedback-submission-schema';
 import { ensureEditorialMessages } from './editorial-messages-schema';
+import { proposalAuthorContactsField } from './proposal-contact-schema';
 import schema from '../pocketbase/pb_schema/collections.json';
 import { ensureNewsletter } from './newsletter-schema';
 import {
@@ -302,6 +303,7 @@ async function main() {
 		name: 'editions',
 		type: 'base',
 		fields: [
+			proposalAuthorContactsField,
 			{ name: 'mongoId', type: 'text', required: false },
 			{ name: 'title', type: 'text', required: true },
 			{ name: 'isPublished', type: 'bool', required: false },

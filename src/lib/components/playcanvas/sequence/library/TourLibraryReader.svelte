@@ -311,13 +311,14 @@
 					? pin.label
 					: `${pin.label}: ${annotations[index].title}`}
 				aria-expanded={annotation?.id === pin.id && !collapsed}
+				data-studio-tip={`${annotation?.id === pin.id && !collapsed ? 'Close' : 'Read'} hotspot: ${pin.label}`}
 				onclick={(event) =>
 					annotation?.id === pin.id && !collapsed
 						? dismiss()
 						: select({ kind: 'annotation', id: pin.id }, event.currentTarget)}
 			>
 				<span class="hotspot-number" aria-hidden="true">{index + 1}</span>
-				<span class="hotspot-label" aria-hidden="true">{pin.label}</span>
+				<span class="hotspot-label" aria-hidden="true" data-studio-tip-caption>{pin.label}</span>
 			</button>
 		{/if}
 	{/each}
@@ -331,10 +332,11 @@
 				style:top={`${clampPin(pin.y, height)}px`}
 				aria-label={`Read story: ${pin.label}`}
 				aria-expanded={cue?.id === pin.id && !collapsed}
+				data-studio-tip=""
 				onclick={(event) => select({ kind: 'story', id: pin.id }, event.currentTarget)}
 			>
 				<span class="hotspot-number"><BookOpen aria-hidden="true" /></span>
-				<span class="hotspot-label" aria-hidden="true">{pin.label}</span>
+				<span class="hotspot-label" aria-hidden="true" data-studio-tip-caption>{pin.label}</span>
 			</button>
 		{/if}
 	{/each}
@@ -488,6 +490,7 @@
 								class="icon-control"
 								bind:this={expandButton}
 								aria-label={`Read in full: ${title}`}
+								data-studio-tip=""
 								onclick={(event) => void readMore(event.currentTarget)}
 								><ArrowUpRight aria-hidden="true" /></button
 							>
@@ -495,6 +498,7 @@
 								type="button"
 								class="icon-control"
 								aria-label={choice ? `Close ${kind.toLowerCase()}` : 'Hide reading card'}
+								data-studio-tip=""
 								onclick={dismiss}><X aria-hidden="true" /></button
 							>
 						</div>
@@ -535,6 +539,7 @@
 					type="button"
 					class="icon-control"
 					aria-label="Close reading view"
+					data-studio-tip=""
 					onclick={() => dialog.close()}><X aria-hidden="true" /></button
 				>
 			</header>

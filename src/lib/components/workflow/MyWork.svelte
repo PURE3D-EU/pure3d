@@ -30,48 +30,7 @@
 	let activeTab = $state<'reviews' | 'editions' | 'sandboxes'>('editions');
 	let isLoading = $state(true);
 	let loadError = $state(false);
-	let isCreating = $state(false);
 	let isCreatingSandbox = $state(false);
-	let createdDraftId = $state('');
-
-	async function startProposal() {
-		if (isCreating || isLoading || loadError || !authStore.appUserId) return;
-		isCreating = true;
-		try {
-			if (!createdDraftId) {
-				const profile = await authStore.refreshSession();
-				if (!profile.orcid || !profile.orcidVerifiedAt) {
-					throw new Error(
-						'An ORCID-verified account is required to start a proposal. Sign out of the demo account and sign in with ORCID.'
-					);
-				}
-				const record = await pb.collection('editions').create({
-					title: 'Untitled Proposal',
-					dcTitle: 'Untitled Proposal',
-					status: EditionStatus.Draft,
-					isPublished: false,
-					credits: [
-						{
-							type: 'person',
-							name: profile.nickname || 'Author',
-							orcid: profile.orcid || null,
-							role: 'creator',
-							provenance: profile.orcidVerifiedAt ? 'oauth' : 'manual',
-							userId: profile.id
-						}
-					]
-				});
-				createdDraftId = record.id;
-			}
-			await goto(resolve('/editions/[slug]/workflow', { slug: createdDraftId }));
-		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : 'Could not start your proposal. Please try again.'
-			);
-		} finally {
-			isCreating = false;
-		}
-	}
 
 	async function createSandbox() {
 		if (isCreatingSandbox || !authStore.appUserId) return;
@@ -383,14 +342,7 @@
 				{/if}
 				{isCreatingSandbox ? 'Creating sandbox…' : 'New private sandbox'}
 			</button>
-			<button
-				type="button"
-				class="btn btn-primary"
-				onclick={startProposal}
-				disabled={isCreating || isLoading || loadError}
-			>
-				{isCreating ? 'Starting proposal…' : 'Start a new proposal'}
-			</button>
+			<a href={resolve('/editions/new/workflow')} class="btn btn-primary">Start a new proposal</a>
 		</div>
 	</div>
 
@@ -569,12 +521,14 @@
 								</div>
 							</div>
 							{#if group.editions.length}
-								<div class="grid grid-cols-1 items-start gap-6 sm:grid-cols-2 lg:grid-cols-3">
+								<div class="flex flex-col gap-4">
 									{#each group.editions as edition (edition.id)}
-										<article class="ds-card flex min-w-0 flex-col p-3">
+										<article
+											class="ds-card flex min-w-0 flex-col gap-4 p-3 sm:flex-row sm:items-stretch"
+										>
 											<a
 												href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
-												class="relative block aspect-[3/2] overflow-hidden rounded-lg bg-base-200"
+												class="relative block aspect-[3/2] w-full shrink-0 overflow-hidden rounded-lg bg-base-200 sm:w-52 sm:self-start"
 												aria-label={`Open workflow for ${edition.title || 'Untitled Proposal'}`}
 											>
 												{#if edition.thumbnail}
@@ -592,7 +546,7 @@
 															viewBox="0 0 24 24"
 															stroke-width="1.5"
 															stroke="currentColor"
-															class="size-16"
+															class="size-10"
 															aria-hidden="true"
 														>
 															<path
@@ -604,60 +558,64 @@
 													</div>
 												{/if}
 											</a>
-											<div class="mt-3 flex flex-col gap-3 rounded-md bg-base-200 p-3">
-												<div>
-													<a
-														class="font-semibold break-words link-hover"
-														href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
-														>{edition.title || 'Untitled Proposal'}</a
-													>
-													{#if edition.collectionTitle}
-														<p class="mt-1 text-sm text-base-content/60">
-															in {edition.collectionTitle}
-														</p>
-													{/if}
-												</div>
-												<StatusBadge status={edition.status} />
-												<p class="min-h-10 text-sm text-base-content/70">
-													{statusMessage(edition.status)}
-												</p>
-												<div class="flex flex-wrap items-center gap-2">
-													{#if edition.status === EditionStatus.Draft}
-														<button
-															type="button"
-															class="btn text-error btn-ghost btn-sm"
-															disabled={deletingId === edition.id}
-															onclick={() => deleteDraft(edition)}
-															aria-label={`Delete draft ${edition.title || 'Untitled Proposal'}`}
+											<div class="flex min-w-0 flex-1 flex-col gap-3">
+												<div class="flex flex-wrap items-start justify-between gap-3">
+													<div class="min-w-0 flex-1">
+														<a
+															class="text-lg font-semibold break-words link-hover"
+															href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
+															>{edition.title || 'Untitled Proposal'}</a
 														>
-															{deletingId === edition.id ? 'Deleting…' : 'Delete'}
-														</button>
-													{/if}
-													<a
-														href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
-														class="btn flex-1 btn-sm btn-primary"
-													>
-														{edition.status === EditionStatus.ConceptAccepted
-															? 'Build your edition'
-															: edition.status === EditionStatus.Draft
-																? 'Continue proposal'
-																: [
-																			EditionStatus.ConceptSubmitted,
-																			EditionStatus.EditorialReview
-																	  ].includes(edition.status)
-																	? 'View proposal'
-																	: edition.status === EditionStatus.AlphaReview
-																		? 'View edition'
-																		: 'View workflow'}
-													</a>
+														{#if edition.collectionTitle}
+															<p class="mt-0.5 text-sm text-base-content/60">
+																in {edition.collectionTitle}
+															</p>
+														{/if}
+														{#if edition.status !== EditionStatus.Draft}
+															<div class="mt-2 flex flex-wrap items-center gap-2">
+																<StatusBadge status={edition.status} />
+																<p class="text-sm text-base-content/70">
+																	{statusMessage(edition.status)}
+																</p>
+															</div>
+														{/if}
+													</div>
+													<div class="flex shrink-0 flex-wrap items-center gap-2">
+														{#if edition.status === EditionStatus.Draft}
+															<button
+																type="button"
+																class="btn text-error btn-ghost btn-sm"
+																disabled={deletingId === edition.id}
+																onclick={() => deleteDraft(edition)}
+																aria-label={`Delete draft ${edition.title || 'Untitled Proposal'}`}
+															>
+																{deletingId === edition.id ? 'Deleting…' : 'Delete'}
+															</button>
+														{/if}
+														<a
+															href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
+															class="btn btn-sm btn-primary"
+														>
+															{edition.status === EditionStatus.ConceptAccepted
+																? 'Build your edition'
+																: edition.status === EditionStatus.Draft
+																	? 'Continue proposal'
+																	: [
+																				EditionStatus.ConceptSubmitted,
+																				EditionStatus.EditorialReview
+																		  ].includes(edition.status)
+																		? 'View proposal'
+																		: edition.status === EditionStatus.AlphaReview
+																			? 'View edition'
+																			: 'View workflow'}
+														</a>
+													</div>
 												</div>
-											</div>
-											<details class="mt-3 rounded-md border border-base-300">
-												<summary
-													class="cursor-pointer rounded-md px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary"
-													>Progress</summary
+												<div
+													class="rounded-md border border-base-300 bg-base-200/40 px-3 pt-3 pb-1"
+													role="group"
+													aria-label="Progress"
 												>
-												<div class="px-3 pb-3">
 													<div class="overflow-x-auto pb-2">
 														<div class="min-w-[460px]">
 															<WorkflowTimeline
@@ -678,7 +636,7 @@
 															<AlphaReviewProgress editionId={edition.id} />
 														</div>{/if}
 												</div>
-											</details>
+											</div>
 										</article>
 									{/each}
 								</div>
@@ -769,8 +727,12 @@
 	.sandbox-active {
 		background-color: color-mix(in srgb, var(--color-base-100) 85%, #edc786);
 		background-image: url('/images/sandbox-doodles.svg'), url('/images/sandbox-grains.svg');
-		background-position: right bottom, left top;
-		background-size: 440px auto, 120px 120px;
+		background-position:
+			right bottom,
+			left top;
+		background-size:
+			440px auto,
+			120px 120px;
 		background-repeat: no-repeat, repeat;
 	}
 
@@ -780,7 +742,9 @@
 
 	@media (max-width: 640px) {
 		.sandbox-active {
-			background-size: 280px auto, 120px 120px;
+			background-size:
+				280px auto,
+				120px 120px;
 		}
 	}
 </style>

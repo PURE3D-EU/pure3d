@@ -188,12 +188,14 @@ export function defaultSequenceTransform(): SequenceTransform {
 	return { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], opacity: 1, visible: true };
 }
 
+const DEFAULT_AMBIENT_LIGHT = 1;
+
 export function defaultSequenceEnvironment(): SequenceEnvironment {
 	return {
 		grid: true,
 		ground: true,
 		background: '#e5e5e5',
-		ambient: 0.4,
+		ambient: DEFAULT_AMBIENT_LIGHT,
 		keyIntensity: 1,
 		keyAzimuth: 45,
 		keyElevation: 45,
@@ -550,7 +552,12 @@ export function validateSequence(value: unknown): SequenceDocument {
 			),
 		camera: nullable(camera),
 		cameraKeys: keys(duration, camera),
-		environment: (value, path) => shape(value, path, environmentReaders),
+		environment: (value, path) =>
+			shape(value, path, {
+				...environmentReaders,
+				ambient: (value, path) =>
+					environmentReaders.ambient(value === undefined ? DEFAULT_AMBIENT_LIGHT : value, path)
+			}),
 		environmentTracks: tracks(duration, environmentReaders),
 		visual: optional(validateSequenceVisual),
 		presentation: optional(validateSequencePresentation),

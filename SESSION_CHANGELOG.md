@@ -272,3 +272,50 @@
 - 2026-12-09 · Claude Code · Studio timeline restyle: calmer, rounded look (soft clip blocks, white playhead, borderless lanes, one toolbar row); Snap, Height, Length and New manual stop moved into a settings menu, shortcut hints into a tips menu, lane + buttons now appear on hover/focus. svelte-check 0 errors; Playwright checked hover, menus, zoom, length, manual stop, drag, nudge and delete. Opened as a PR, not deployed.
 - 2026-12-09 · Claude · Local dev out of the box: Compose now defaults POCKETBASE_ADMIN_PASSWORD and MINIO_ROOT_PASSWORD to the local-only `pure3d-local-only` (also in .env.example), and MinIO/mc moved to pinned pgsty/* images because minio/minio and minio/mc were removed from Docker Hub. Compose config verified without .env; image pulls not verified here (Docker Hub rate limit). make dev-prod unchanged.
 - 2026-12-09 · Claude · Auth email branding: added scripts/configure-auth-emails.ts, which sets PocketBase's application and sender name to PURE3D (the default "Acme" filled every verification, reset, email-change, OTP and login-alert email) and replaces any literal "Acme" in auth templates. Dry run by default; --apply writes and reads back; --production targets the approved prod origin. Local setup now runs it. Verified against a local PocketBase 0.40.3; production not yet applied.
+
+- 2026-12-09 · OpenCode · Newsletter: traced the live confirmation fallback to a history update before SvelteKit initialised. Moved token capture and URL cleanup to after navigation; local read-only preview showed Confirm subscription with the token removed from the URL. No subscription changes, emails, tests or deployment.
+
+- 2026-12-09 · OpenCode · Feedback: production read-back showed the category select is missing all five values used by the current forms, and recent submission requests returned HTTP 400. Installed feedback hooks match the checkout. No production writes or feedback sent; additive category migration requires approval.
+
+- 2026-12-09 · OpenCode · Feedback: with approval, applied the five missing categories in production after a fresh archive passed download, ZIP and SQLite integrity checks. Read back the select field with both legacy and new values and confirmed public API health; no feedback records or emails were created. Backup: feedback-categories-before-1796822501579.zip.
+
+- 2026-12-09 · OpenCode · Private proposal correspondence: confirmed by read-only production checks that the editorialMessages collection and both proposal-messages hooks are absent. No schema or deployment changes made.
+
+- 2026-12-09 · OpenCode · Private proposal correspondence: with approval, applied the additive private collection migration after ZIP/SQLite backup verification and deployed only the two correspondence hooks. Verified hashes, local/public health, locked collection rules, authorised read of the affected thread and anonymous denial. No messages, emails or existing proposal changes. Backups: editorial-messages-before-1796822682835.zip and /var/backups/pure3d-proposal-messages-hooks-egt52T.
+
+- 2026-12-09 · OpenCode · Proposal workflow: My Work now opens an unsaved proposal form; only Save draft creates the titled record and unlocks uploads, correspondence and review submission. Existing drafts and autosave remain unchanged. The local route responded and affected components compiled with no new warnings; no application tests, production data changes or deployment.
+
+- 2026-12-09 · OpenCode · Proposal author contacts: added private per-author email fields, required on submission but not on draft save, and displayed them in editorial review. Added a hidden-field migration and role-gated PocketBase validation; scoped Svelte compilation, hook syntax and migration dry run completed. No tests, migrations, deployment or emails.
+
+- 2026-12-09 · OpenCode · Proposal preview: removed a single-use import that failed against Vite’s stale module. A fresh transform includes the local validator; the existing dev server still serves its cached transform for the normal URL and needs a restart. No production changes.
+
+- 2026-12-09 · OpenCode · Edition view: moved the parent collection link from the title area to below the 3D viewer, outside the viewer card. Breadcrumb unchanged; scoped diff check passed.
+
+- 2026-12-09 · OpenCode · PURE3D Studio: added scoped hover/focus tips for icon controls, removed the duplicate outline heading, and labelled the editable Studio title by active list kind. No browser verification.
+- 2026-12-09 · OpenCode · PURE3D Studio lighting: made omitted baseline ambient light default to 1 for new scenes, reset and import validation; explicit values and the Voyager rig override remain intact.
+
+- 2026-12-09 · OpenCode · Confirmed Studio preview on port 60020 serves a stale compiled component with the removed heading; checked current source separately. No restart or draft changes performed.
+
+- 2026-12-09 · OpenCode · Proposal workflow: made the breadcrumbs and draft actions sticky below the measured site header; added scroll clearance for proposal controls. Scoped diff check passed.
+
+- 2026-12-09 · OpenCode · Edition Studio HMR diagnosis: the canonical Vite transform stayed stale while a distinct query compiled current source, and the same listener completed a Vite WebSocket handshake. Isolated the failure to server-side invalidation; native watcher versus invalidation handling remains unproven. No restart or source edit.
+
+- 2026-12-09 · OpenCode · Edition Studio HMR: reproduced missing watcher events on a fresh native Vite process; added opt-in polling and verified both in-place and atomic replacement edits triggered file-change logs, canonical recompilation and WebSocket JS updates on port 60020. Probe source restored byte-for-byte; no signed-in browser or production calls.
+
+- 2026-12-09 · OpenCode · Checked Vite upgrade options against live registry and installed Svelte plugin peer ranges; no dependencies changed.
+
+- 2026-12-09 · OpenCode · Checked published SVX inventory for multi-scene evidence: 67 populated scene-node/setup records across 67 documents; native importer selects the document’s active scene.
+
+- 2026-12-09 · OpenCode · ORCID author contacts: checked ORCID’s official email visibility rules and confirmed the current sign-in flow does not import email. Recommended keeping proposal contact emails private and entered explicitly when unavailable; no code or data changes.
+
+- 2026-12-09 · OpenCode · Traced Voyager scene loading and saving: it selects document.scene, writes one root scene, and PURE3D supplies one scene file per edition view.
+
+- 2026-12-09 · OpenCode · Opened and verified PURE3D issue #140 about multi-scene editions, labelled question in the new Studio — Future decisions milestone.
+
+- 2026-12-09 · OpenCode · Opened and verified PURE3D issue #141 on IIIF Presentation 4.0 versus SVX, labelled question in the PURE3D Studio milestone.
+
+- 2026-12-09 · OpenCode · ORCID proposal email: added a rate-limited own-account lookup for verified public ORCID addresses, with first-draft prefill and an explicit saved-draft action. Checked the public API response shape without returning addresses, hook syntax and scoped Svelte compilation. No production changes, emails or tests.
+
+- 2026-12-09 · OpenCode · ORCID proposal email: checked the production lookup route without authentication to diagnose the preview message; no account or deployment changes.
+
+- 2026-12-09 · OpenCode · ORCID proposal email: removed the manual lookup action and failure notice. A verified public own-account address can prefill an empty field automatically; private or unavailable ORCID addresses leave it editable and blank. Scoped diff check passed; no deployment.

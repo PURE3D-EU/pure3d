@@ -81,6 +81,18 @@
 				{/each}
 			</div>
 		</div>
+		{#if Array.isArray(record.proposalAuthorContacts) && record.proposalAuthorContacts.some((contact) => contact.email)}
+			<div>
+				<h3 class="text-sm font-semibold">Private author emails</h3>
+				<ul class="mt-1 space-y-1 text-sm">
+					{#each record.proposalAuthorContacts as contact, index (index)}
+						{#if contact.email}
+							<li class="wrap-anywhere">{contact.name}: {contact.email}</li>
+						{/if}
+					{/each}
+				</ul>
+			</div>
+		{/if}
 	</section>
 
 	<ProposalQuestionnaire

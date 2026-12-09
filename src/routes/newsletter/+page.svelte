@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { replaceState } from '$app/navigation';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { pb } from '$lib/database/client';
 	let action = $state('');
@@ -9,12 +8,22 @@
 	let busy = $state(false);
 	let done = $state(false);
 	let error = $state('');
-	onMount(() => {
-		const params = new URLSearchParams(window.location.hash.slice(1));
-		action = params.has('confirm') ? 'confirm' : params.has('unsubscribe') ? 'unsubscribe' : '';
-		token = params.get(action) || '';
-		// Keep private tokens out of browser history and subsequent referrers.
-		replaceState(resolve('/newsletter'), page.state);
+	afterNavigate(() => {
+		const url = new URL(window.location.href);
+		const params = new URLSearchParams(url.hash.slice(1));
+		const nextAction = params.has('confirm')
+			? 'confirm'
+			: params.has('unsubscribe')
+				? 'unsubscribe'
+				: '';
+		if (!nextAction) return;
+		action = nextAction;
+		token = params.get(nextAction) || '';
+		done = false;
+		error = '';
+		// Strip the private token only once the router has finished mounting the page.
+		url.hash = '';
+		replaceState(url, page.state);
 	});
 	async function submit() {
 		if (busy) return;

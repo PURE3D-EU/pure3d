@@ -734,18 +734,6 @@
 						{edition.dcInstitution.join(', ')}
 					</p>
 				{/if}
-				<!-- Parent collection -->
-				{#if collectionLink}
-					<a
-						href={resolve('/collections/[slug]', { slug: collectionLink.id })}
-						data-sveltekit-preload-data="hover"
-						class="btn mt-4 max-w-full btn-outline btn-sm"
-						title="View all editions in this collection"
-					>
-						<LibraryBigIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
-						<span class="truncate">Part of the collection: {collectionLink.title}</span>
-					</a>
-				{/if}
 			</div>
 			<div class="flex shrink-0 flex-col gap-2">
 				{#if canManagePage}
@@ -1206,6 +1194,17 @@
 						{/if}
 					{/key}
 				</div>
+				{#if collectionLink && !isFullWindow}
+					<a
+						href={resolve('/collections/[slug]', { slug: collectionLink.id })}
+						data-sveltekit-preload-data="hover"
+						class="btn max-w-full btn-outline btn-sm"
+						title="View all editions in this collection"
+					>
+						<LibraryBigIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
+						<span class="truncate">Part of the collection: {collectionLink.title}</span>
+					</a>
+				{/if}
 			</div>
 
 			<!-- Right Column - Tabs and Content -->

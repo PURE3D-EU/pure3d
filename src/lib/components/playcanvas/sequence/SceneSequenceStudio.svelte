@@ -62,6 +62,7 @@
 	import StudioSplitter from './StudioSplitter.svelte';
 	import { StudioPane } from './studio-pane.svelte';
 	import { provideStudioFields } from './studio-fields.svelte';
+	import { studioTooltips } from './studio-tooltip';
 	import { activeSequenceStop, evaluateSequence } from './sequence-evaluate';
 	import {
 		MAX_SEQUENCE_BYTES,
@@ -1600,6 +1601,7 @@
 
 <div
 	id="scene-sequence-studio"
+	{@attach studioTooltips}
 	hidden={!active}
 	class:with-timeline={mode === 'timeline'}
 	onpointerdowncapture={(event) => {
@@ -1624,10 +1626,11 @@
 					class="studio-button"
 					data-studio-return
 					aria-label="Close Studio and return to edition workflow"
+					data-studio-tip=""
 					onclick={onclose}>←</button
 				>
 			{:else}
-				<a href={resolve('/3d-lab')} class="studio-button" aria-label="Back to 3D Lab">←</a>
+				<a href={resolve('/3d-lab')} class="studio-button" aria-label="Back to 3D Lab" data-studio-tip="">←</a>
 			{/if}
 			<div>
 				<h1>PURE3D <span>Studio</span></h1>
@@ -1811,12 +1814,12 @@
 		{#snippet outlineDock()}
 			<aside id="studio-scene-outline" class="studio-outline" aria-label="Scene outline">
 				<div class="studio-panel">
-					<header>
-						<span class="overline">Scene / 01</span>
-						<h2>{doc.title}</h2>
-					</header>
 					<label class="studio-field"
-						><span>Scene title</span><input
+						><span>{archive.reading?.kind === 'tour'
+								? 'Tour title'
+								: archive.reading?.kind === 'annotations' || archive.reading?.kind === 'articles'
+									? 'Reading list title'
+									: 'Scene title'}</span><input
 							value={doc.title}
 							maxlength="200"
 							onchange={(event) => {
@@ -2106,14 +2109,14 @@
 						{#each tools as item (item.id)}
 							<button
 								class="studio-button"
-								title={item.label}
 								aria-label={item.label}
+								data-studio-tip=""
 								aria-pressed={tool === item.id}
 								disabled={['move', 'rotate', 'scale'].includes(item.id) && !instance}
 								onclick={() => {
 									tool = item.id;
 									measurement = null;
-								}}><item.icon aria-hidden="true" /><span>{item.label}</span></button
+								}}><item.icon aria-hidden="true" /><span data-studio-tip-caption>{item.label}</span></button
 							>
 						{/each}
 					</div>

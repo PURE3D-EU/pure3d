@@ -940,6 +940,22 @@
 	</div>
 {/snippet}
 
+{#snippet proposalAuthors(edition: WfEdition)}
+	<dt class="font-semibold">Authors</dt>
+	<dd>
+		{edition.authorNames || 'Not provided'}
+		{#if Array.isArray(edition.record.proposalAuthorContacts) && edition.record.proposalAuthorContacts.some((contact) => contact.email)}
+			<ul class="mt-1 space-y-1 text-xs" aria-label="Private author emails">
+				{#each edition.record.proposalAuthorContacts as contact, index (index)}
+					{#if contact.email}
+						<li class="wrap-anywhere">{contact.name}: {contact.email}</li>
+					{/if}
+				{/each}
+			</ul>
+		{/if}
+	</dd>
+{/snippet}
+
 {#snippet editionSummary(edition: WfEdition, linkLabel: string)}
 	<aside class="space-y-4 rounded-box border border-base-300 bg-base-200/30 p-4">
 		<h3 class="font-semibold">Edition summary</h3>
@@ -958,8 +974,7 @@
 					</time>
 				</dd>
 			{/if}
-			<dt class="font-semibold">Authors</dt>
-			<dd>{edition.authorNames || 'Not provided'}</dd>
+			{@render proposalAuthors(edition)}
 			{#if edition.collectionTitle}
 				<dt class="font-semibold">Collection</dt>
 				<dd>{edition.collectionTitle}</dd>
@@ -1213,8 +1228,7 @@
 						</aside>
 						<div class="space-y-4">
 							<dl class="grid grid-cols-[5rem_1fr] gap-x-3 gap-y-2 text-sm">
-								<dt class="font-semibold">Authors</dt>
-								<dd>{edition.authorNames || 'Not provided'}</dd>
+								{@render proposalAuthors(edition)}
 								<dt class="font-semibold">Purpose</dt>
 								<dd class="line-clamp-3 break-words">{edition.record.proposalPurpose || 'Not provided'}</dd>
 							</dl>

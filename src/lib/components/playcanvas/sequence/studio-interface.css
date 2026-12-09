@@ -1,3 +1,25 @@
+.studio-tooltip {
+	position: fixed;
+	inset: 0 auto auto 0;
+	z-index: 10000;
+	margin: 0;
+	box-sizing: border-box;
+	inline-size: max-content;
+	max-inline-size: min(18rem, var(--studio-tip-view-width, calc(100vw - 1rem)));
+	padding: 0.25rem 0.5rem;
+	border: 1px solid var(--studio-muted, #bebdbb);
+	border-radius: 0.375rem;
+	background: var(--studio-inset, #181818);
+	color: #fff;
+	font: 500 0.75rem / 1.4 var(--font-sans, system-ui);
+	overflow-wrap: anywhere;
+	pointer-events: auto;
+}
+
+.studio-tooltip[hidden] {
+	display: none;
+}
+
 #scene-sequence-studio {
 	--studio-inset: #181818;
 	--studio-panel: #202020;

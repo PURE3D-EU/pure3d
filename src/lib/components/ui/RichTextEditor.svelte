@@ -112,6 +112,7 @@
 		onImageError?: (message: string) => void;
 		onchange?: (html: string, text: string) => void;
 		localStory?: boolean;
+		studioTooltips?: boolean;
 		localArticleMedia?: readonly StudioMediaChoice[];
 		labelledBy?: string;
 		cmsComponents?: boolean;
@@ -129,6 +130,7 @@
 		onImageError,
 		onchange,
 		localStory = false,
+		studioTooltips = false,
 		localArticleMedia,
 		labelledBy,
 		cmsComponents = false,
@@ -1030,7 +1032,8 @@
 				class:is-active={isActive('bold')}
 				aria-label="Bold"
 				aria-pressed={isActive('bold')}
-				title="Bold"
+				title={studioTooltips ? undefined : 'Bold'}
+				data-studio-tip={studioTooltips ? (isActive('bold') ? 'Remove bold' : 'Apply bold') : undefined}
 				disabled={!editor}
 				onclick={() => editor?.chain().focus().toggleBold().run()}><BoldIcon /></button
 			>
@@ -1040,7 +1043,8 @@
 				class:is-active={isActive('italic')}
 				aria-label="Italic"
 				aria-pressed={isActive('italic')}
-				title="Italic"
+				title={studioTooltips ? undefined : 'Italic'}
+				data-studio-tip={studioTooltips ? (isActive('italic') ? 'Remove italics' : 'Apply italics') : undefined}
 				disabled={!editor}
 				onclick={() => editor?.chain().focus().toggleItalic().run()}><ItalicIcon /></button
 			>
@@ -1050,7 +1054,8 @@
 				class:is-active={isActive('underline')}
 				aria-label="Underline"
 				aria-pressed={isActive('underline')}
-				title="Underline"
+				title={studioTooltips ? undefined : 'Underline'}
+				data-studio-tip={studioTooltips ? (isActive('underline') ? 'Remove underline' : 'Underline text') : undefined}
 				disabled={!editor}
 				onclick={() => editor?.chain().focus().toggleUnderline().run()}><UnderlineIcon /></button
 			>
@@ -1064,7 +1069,10 @@
 					class:is-active={isActive('heading', { level })}
 					aria-label={`Heading ${level}`}
 					aria-pressed={isActive('heading', { level })}
-					title={`Heading ${level}`}
+					title={studioTooltips ? undefined : `Heading ${level}`}
+					data-studio-tip={studioTooltips
+						? `${isActive('heading', { level }) ? 'Remove' : 'Apply'} heading ${level}`
+						: undefined}
 					disabled={!editor}
 					onclick={() => editor?.chain().focus().toggleHeading({ level }).run()}
 				>
@@ -1081,7 +1089,8 @@
 				class:is-active={isActive('bulletList')}
 				aria-label="Bulleted list"
 				aria-pressed={isActive('bulletList')}
-				title="Bulleted list"
+				title={studioTooltips ? undefined : 'Bulleted list'}
+				data-studio-tip={studioTooltips ? (isActive('bulletList') ? 'Remove bulleted list' : 'Make a bulleted list') : undefined}
 				disabled={!editor}
 				onclick={() => editor?.chain().focus().toggleBulletList().run()}><ListIcon /></button
 			>
@@ -1091,7 +1100,8 @@
 				class:is-active={isActive('orderedList')}
 				aria-label="Numbered list"
 				aria-pressed={isActive('orderedList')}
-				title="Numbered list"
+				title={studioTooltips ? undefined : 'Numbered list'}
+				data-studio-tip={studioTooltips ? (isActive('orderedList') ? 'Remove numbered list' : 'Make a numbered list') : undefined}
 				disabled={!editor}
 				onclick={() => editor?.chain().focus().toggleOrderedList().run()}
 				><ListOrderedIcon /></button
@@ -1102,7 +1112,8 @@
 				class:is-active={isActive('blockquote')}
 				aria-label="Block quote"
 				aria-pressed={isActive('blockquote')}
-				title="Block quote"
+				title={studioTooltips ? undefined : 'Block quote'}
+				data-studio-tip={studioTooltips ? (isActive('blockquote') ? 'Remove block quote' : 'Format as a block quote') : undefined}
 				disabled={!editor}
 				onclick={() => editor?.chain().focus().toggleBlockquote().run()}><QuoteIcon /></button
 			>
@@ -1115,7 +1126,8 @@
 				class:is-active={isActive('link')}
 				aria-label="Add or edit link"
 				aria-pressed={isActive('link')}
-				title="Add or edit link"
+				title={studioTooltips ? undefined : 'Add or edit link'}
+				data-studio-tip={studioTooltips ? (isActive('link') ? 'Edit link' : 'Add link') : undefined}
 				disabled={!editor}
 				onclick={setLink}><LinkIcon /></button
 			>
@@ -1151,7 +1163,8 @@
 				type="button"
 				class="toolbar-button"
 				aria-label="Insert divider"
-				title="Insert divider"
+				title={studioTooltips ? undefined : 'Insert divider'}
+				data-studio-tip={studioTooltips ? '' : undefined}
 				disabled={!editor}
 				onclick={() => editor?.chain().focus().setHorizontalRule().run()}
 				><SeparatorHorizontalIcon /></button

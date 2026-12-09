@@ -335,6 +335,7 @@ function createRequest(e) {
 		if (e.record.getBool('isPublished')) bad('New editions must start as drafts');
 		e.record.set('status', 'draft');
 		proposal.validateOpenCallSelection(e.app, e.record);
+		proposal.prepareAuthorContacts(e.record, e.requestInfo().body.proposalContactEmails);
 		for (const field of [
 			'publishedAt',
 			'publishedBy',
@@ -409,6 +410,12 @@ function updateRequest(e) {
 		if (edition) {
 			r.ignoreUnchangedFields(true);
 			require('./alpha-review-service.cjs').prepareEdition(e);
+			const emails = e.requestInfo().body.proposalContactEmails;
+			if (emails !== undefined) {
+				if (!(access.admin || access.author) ||
+					!['draft', 'concept_rejected'].includes(r.original().getString('status'))) deny();
+				proposal.prepareAuthorContacts(r, emails);
+			}
 			const changedFields = e.collection.fields
 				.filter((field) => changed(r, field.name))
 				.map((field) => field.name);
@@ -829,6 +836,44 @@ function jwks(e) {
 	}
 }
 
+function proposalEmail(e) {
+	const user = actor(e);
+	if (!checked(() => verifiedAccount(e.app, user))) deny();
+	const id = checked(() => v.canonicalOrcid(user.getString('orcid'))).slice(18);
+	const { publicApi } = v.orcidEndpoints($os.getenv('ORCID_ISSUER') || 'https://orcid.org');
+	const now = Date.now();
+	let admitted = false;
+	e.app.store().setFunc('pure3d.orcid.proposalEmailLimits', (old) => {
+		const recent = (old ? JSON.parse(String(old)) : []).filter((entry) => entry.time > now - 60_000);
+		if (recent.length < 60 && !recent.some((entry) => entry.id === user.id && entry.time > now - 5_000)) {
+			recent.push({ id: user.id, time: now });
+			admitted = true;
+		}
+		return JSON.stringify(recent);
+	});
+	if (!admitted) throw new TooManyRequestsError('Wait a moment before checking ORCID again.');
+	e.response.header().set('Cache-Control', 'private, no-store');
+
+	try {
+		const response = $http.send({
+			url: publicApi + '/v3.0/' + id + '/email',
+			headers: { Accept: 'application/json' },
+			timeout: 4
+		});
+		if (response.statusCode !== 200 || !Array.isArray(response.json?.email))
+			throw new Error('Public ORCID email lookup failed');
+		const visible = response.json.email.filter((entry) =>
+			entry?.visibility === 'PUBLIC' && entry.verified === true &&
+			typeof entry.email === 'string' && proposal.validAuthorEmail(entry.email)
+		);
+		const contact = visible.find((entry) => entry.primary === true) ||
+			(visible.length === 1 ? visible[0] : null);
+		return e.json(200, { email: contact?.email || null });
+	} catch {
+		throw new ApiError(502, 'ORCID email is temporarily unavailable.');
+	}
+}
+
 function refresh(e) {
 	const user = actor(e);
 	if (!checked(() => verifiedAccount(e.app, user)))
@@ -894,5 +939,6 @@ module.exports = {
 	deleteUser,
 	pending,
 	curate,
+	proposalEmail,
 	refresh
 };

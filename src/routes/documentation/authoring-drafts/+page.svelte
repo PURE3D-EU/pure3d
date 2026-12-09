@@ -29,6 +29,11 @@
 			to reopen your saved answers.
 		</p>
 		<p>
+			For a new proposal, enter a title and choose <strong>Save draft</strong> when you’re ready
+			to create it. Opening the form does not create a draft. After saving, you can add files and
+			submit for review.
+		</p>
+		<p>
 			Describe the model, the story you want to tell, why 3D helps, and who the edition is for. Wait
 			for your changes to save before leaving. Drafts are not public. Submit the proposal when it is
 			ready for editorial review.

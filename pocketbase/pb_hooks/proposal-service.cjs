@@ -18,6 +18,7 @@ const proposalFields = [
 	'proposalModelScenes',
 	'proposalModels',
 	'proposalAuthorAffiliations',
+	'proposalAuthorContacts',
 	'proposalSnapshot',
 	'proposalSubmittedAt'
 ];
@@ -74,6 +75,31 @@ function list(record, field) {
 	}
 	const value = json(record, field);
 	return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
+}
+function validAuthorEmail(value) {
+	return value.length <= 254 && /^[^\s@\x00-\x1f\x7f]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(value);
+}
+function prepareAuthorContacts(record, input) {
+	if (input === undefined) return;
+	if (!record.collection().fields.getByName('proposalAuthorContacts'))
+		throw new BadRequestError('The proposal contact fields are not installed yet.');
+	let emails;
+	try {
+		if (typeof input === 'string' && input.length <= 60_000) emails = JSON.parse(input);
+	} catch {
+		throw new BadRequestError('Check the author contact details.');
+	}
+	const credits = json(record, 'credits');
+	if (!Array.isArray(emails) || !Array.isArray(credits) || emails.length !== credits.length || emails.length > 200)
+		throw new BadRequestError('Provide one contact email entry per author.');
+	record.set('proposalAuthorContacts', emails.map((email, index) => {
+		if (!credits[index] || typeof credits[index].name !== 'string' || typeof email !== 'string')
+			throw new BadRequestError('Check the author contact details.');
+		email = email.trim();
+		if (email && !validAuthorEmail(email))
+			throw new BadRequestError(`Enter a valid email address for author ${index + 1}.`);
+		return { name: credits[index].name, email };
+	}));
 }
 function openCallId(record) {
 	const value = record.get ? record.get('proposalOpenCall') : record.proposalOpenCall;
@@ -181,6 +207,15 @@ function submissionErrors(record, app) {
 	return [];
 }
 function validateSubmission(record, app) {
+	if (record.collection().fields.getByName('proposalAuthorContacts')) {
+		const credits = json(record, 'credits');
+		const contacts = json(record, 'proposalAuthorContacts');
+		if (Array.isArray(credits) && credits.some((credit, index) =>
+			credit?.role === 'creator' &&
+			(contacts?.[index]?.name !== credit.name || typeof contacts[index]?.email !== 'string' ||
+				!validAuthorEmail(contacts[index].email))
+		)) throw new BadRequestError('Enter an email address for each author before submitting.');
+	}
 	const errors = submissionErrors(record, app);
 	if (errors.length) throw new BadRequestError(errors[0]);
 }
@@ -228,6 +263,8 @@ function syncModels(record) {
 
 module.exports = {
 	proposalFields,
+	validAuthorEmail,
+	prepareAuthorContacts,
 	submissionErrors,
 	validateSubmission,
 	validateOpenCallSelection,

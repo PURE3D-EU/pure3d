@@ -4,6 +4,7 @@
 	import { base } from '$app/paths';
 	import type { RecordModel } from 'pocketbase';
 	import { pb } from '$lib/database/client';
+	import IconCheckModel from '~icons/lucide/scan-search';
 	import VoyagerViewer from '$lib/components/voyager/VoyagerViewer.svelte';
 	import type { ModelAnalysis, ModelOptimisationResult } from '$lib/utils/model-optimisation';
 
@@ -44,6 +45,14 @@
 	let snapshot: RecordModel;
 	let controller: AbortController | null = null;
 	const MAX_BYTES = 256 * 1024 * 1024;
+	// Optimisation is paused for now: the dialog is a check-only report and the
+	// optimise options are shown greyed out as "Coming soon". Set to true to re-enable.
+	const OPTIMISE_ENABLED = false;
+	const findings = $derived(
+		(analysis?.findings ?? []).filter(
+			(finding) => OPTIMISE_ENABLED || finding.title !== 'Conservative optimisation'
+		)
+	);
 	beforeNavigate((navigation) => {
 		if (saving) navigation.cancel();
 	});
@@ -192,7 +201,7 @@
 		if (copyUrl) URL.revokeObjectURL(copyUrl);
 	});
 	async function optimise() {
-		if (!source || busy || !analysis?.canOptimise) return;
+		if (!OPTIMISE_ENABLED || !source || busy || !analysis?.canOptimise) return;
 		clearCopy();
 		error = '';
 		message = '';
@@ -286,7 +295,9 @@
 
 <div id="model-optimisation-modal">
 	<button type="button" class="btn btn-outline" {disabled} onclick={open}
-		>Check &amp; optimise model</button
+		><IconCheckModel class="size-5" aria-hidden="true" />{OPTIMISE_ENABLED
+			? 'Check & optimise model'
+			: 'Check model'}</button
 	>
 	<dialog
 		bind:this={modal}
@@ -301,9 +312,13 @@
 			<header class="flex items-start justify-between gap-4 px-5 pt-5">
 				<div>
 					<p class="mb-2 text-xs tracking-widest text-base-content/60 uppercase">Model tools</p>
-					<h2 id="model-optimisation-title" class="font-serif text-3xl">Check &amp; optimise</h2>
+					<h2 id="model-optimisation-title" class="font-serif text-3xl">
+						{OPTIMISE_ENABLED ? 'Check & optimise' : 'Check model'}
+					</h2>
 					<p class="mt-2 text-sm text-base-content/70">
-						A lighter viewing copy. Your original stays intact.
+						{OPTIMISE_ENABLED
+							? 'A lighter viewing copy. Your original stays intact.'
+							: 'A quick health report for this model. Nothing is changed.'}
 					</p>
 				</div>
 				<button
@@ -354,7 +369,7 @@
 							</div>
 						</dl>
 						<ul class="space-y-3" aria-label="Model health findings">
-							{#each analysis.findings as finding}<li class="flex gap-3 text-sm">
+							{#each findings as finding}<li class="flex gap-3 text-sm">
 									<span
 										class:text-warning={finding.tone === 'warning'}
 										class:text-error={finding.tone === 'error'}
@@ -370,11 +385,18 @@
 						</ul>
 						<fieldset
 							class="space-y-2 border-t border-base-300 pt-4"
-							disabled={!analysis.canOptimise || saving}
+							class:opacity-50={!OPTIMISE_ENABLED}
+							disabled={!OPTIMISE_ENABLED || !analysis.canOptimise || saving}
 						>
-							<legend class="mb-2 text-sm font-semibold">How should we optimise?</legend>
+							<legend class="mb-2 flex items-center gap-2 text-sm font-semibold">
+								{OPTIMISE_ENABLED ? 'How should we optimise?' : 'Optimise'}
+								{#if !OPTIMISE_ENABLED}<span class="badge badge-ghost badge-sm font-normal"
+										>Coming soon</span
+									>{/if}
+							</legend>
 							<label
-								class="flex cursor-pointer gap-3 rounded-lg border p-3"
+								class="flex gap-3 rounded-lg border p-3"
+								class:cursor-pointer={OPTIMISE_ENABLED}
 								class:border-primary={mode === 'lossless'}
 								class:border-base-300={mode !== 'lossless'}
 								class:bg-base-200={mode === 'lossless'}
@@ -393,7 +415,8 @@
 								></label
 							>
 							<label
-								class="flex cursor-pointer gap-3 rounded-lg border p-3"
+								class="flex gap-3 rounded-lg border p-3"
+								class:cursor-pointer={OPTIMISE_ENABLED}
 								class:border-primary={mode === 'textures'}
 								class:border-base-300={mode !== 'textures'}
 								class:bg-base-200={mode === 'textures'}
@@ -513,7 +536,9 @@
 						not guarantee faster rendering.
 					</p>
 				{/if}
-				{#if !capable && !busy}<p class="rounded-lg bg-base-200 p-3 text-xs text-base-content/70">
+				{#if OPTIMISE_ENABLED && !capable && !busy}<p
+						class="rounded-lg bg-base-200 p-3 text-xs text-base-content/70"
+					>
 						Preview and download work on this device. Applying or restoring a viewing copy requires
 						the model optimisation backend update to be installed separately.
 					</p>{/if}
@@ -541,11 +566,15 @@
 			<footer
 				class="flex flex-wrap items-center justify-between gap-3 border-t border-base-300 p-5"
 			>
-				<span class="text-xs text-base-content/60">Original model preserved</span>
+				<span class="text-xs text-base-content/60"
+					>{OPTIMISE_ENABLED ? 'Original model preserved' : 'Nothing is changed'}</span
+				>
 				<div class="flex gap-2">
 					<button
 						type="button"
-						class="btn btn-outline"
+						class="btn"
+						class:btn-outline={OPTIMISE_ENABLED || busy}
+						class:btn-primary={!OPTIMISE_ENABLED && !busy}
 						disabled={saving}
 						onclick={() => {
 							if (result) clearCopy();
@@ -561,7 +590,7 @@
 								saving ||
 								result.file.size >= (analysis?.size ?? 0)}
 							onclick={() => save('apply')}>{saving ? 'Saving…' : 'Use copy for viewing'}</button
-						>{:else if analysis}<button
+						>{:else if analysis && OPTIMISE_ENABLED}<button
 							type="button"
 							class="btn btn-primary"
 							disabled={!!busy || saving || !analysis.canOptimise}

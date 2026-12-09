@@ -177,6 +177,9 @@ onRecordEnrich((e) => {
 			...require(__hooks + '/alpha-review-service.cjs').editionFields,
 			...require(__hooks + '/publication-service.cjs').fields
 		);
+	if (access.admin || access.board || access.author)
+		e.record.unhide('proposalAuthorContacts');
+	else e.record.hide('proposalAuthorContacts');
 	return e.next();
 }, 'editions');
 
@@ -429,6 +432,13 @@ onRecordDeleteRequest((e) => {
 		throw new ForbiddenError('ORCID is the account identity and cannot be unlinked');
 	return e.next();
 }, '_externalAuths');
+
+routerAdd(
+	'GET',
+	'/api/pure3d/orcid/proposal-email',
+	(e) => require(__hooks + '/orcid-service.cjs').proposalEmail(e),
+	$apis.requireAuth('users')
+);
 
 routerAdd(
 	'POST',

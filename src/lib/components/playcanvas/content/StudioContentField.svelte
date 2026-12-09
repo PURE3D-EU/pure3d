@@ -34,6 +34,7 @@
 	<p id={labelId} class="text-sm font-medium">{label}</p>
 	<RichTextEditor
 		localStory
+		studioTooltips
 		localArticleMedia={articleMedia}
 		labelledBy={labelId}
 		{content}
