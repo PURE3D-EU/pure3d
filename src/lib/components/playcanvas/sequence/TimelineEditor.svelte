@@ -134,8 +134,9 @@
 	let snap = $state(0.25);
 	const stacked = new MediaQuery('(max-width: 850px)');
 	let workspaceWidth = $state(1200);
+	// The timeline can grow until only a small strip of the stage remains above it.
 	const heightMax = $derived(
-		Math.max(216, Math.min(480, (innerHeight.current ?? 800) - (stacked.current ? 0 : 400)))
+		Math.max(216, (innerHeight.current ?? 800) - (stacked.current ? 160 : 300))
 	);
 	const height = $derived(layoutPanes.height.size(144, heightMax, 264));
 	const inspectorMin = $derived(stacked.current ? 144 : 216);
