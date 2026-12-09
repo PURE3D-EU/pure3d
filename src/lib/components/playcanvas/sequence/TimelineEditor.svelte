@@ -13,6 +13,10 @@
 	import StoryIcon from '~icons/ph/article';
 	import AudioIcon from '~icons/ph/waveform';
 	import CaretIcon from '~icons/ph/caret-right';
+	import ZoomInIcon from '~icons/ph/magnifying-glass-plus';
+	import ZoomOutIcon from '~icons/ph/magnifying-glass-minus';
+	import HelpIcon from '~icons/ph/question';
+	import SettingsIcon from '~icons/ph/sliders-horizontal';
 	import {
 		MAX_SEQUENCE_SECONDS,
 		moveSequenceStop,
@@ -135,10 +139,7 @@
 	const height = $derived(layoutPanes.height.size(144, heightMax, 264));
 	const inspectorMin = $derived(stacked.current ? 144 : 216);
 	const inspectorMax = $derived(
-		Math.max(
-			inspectorMin,
-			stacked.current ? 480 : Math.min(600, Math.floor(workspaceWidth * 0.48))
-		)
+		Math.max(inspectorMin, stacked.current ? 480 : Math.min(600, Math.floor(workspaceWidth * 0.48)))
 	);
 	const inspectorPane = $derived(
 		stacked.current ? layoutPanes.inspectorHeight : layoutPanes.inspectorWidth
@@ -150,7 +151,9 @@
 	let visibleWidth = $state(720);
 	let scrollHost: HTMLDivElement | undefined = $state();
 	const headMax = $derived(Math.max(100, Math.min(360, Math.floor(visibleWidth * 0.48))));
-	const headWidth = $derived(layoutPanes.labelWidth.size(100, headMax, stacked.current ? 132 : 154));
+	const headWidth = $derived(
+		layoutPanes.labelWidth.size(100, headMax, stacked.current ? 132 : 154)
+	);
 	let localManualId = $state<string | null>(null);
 	let localManualTime = $state(0);
 	let moveLinked = $state(true);
@@ -448,18 +451,24 @@
 	function writeCue(cue: SequenceAudioClip | SequenceStoryClip, input?: HTMLInputElement) {
 		const success =
 			'title' in cue
-				? commit({
-						...doc,
-						story: doc.story.some(({ id }) => id === cue.id)
-							? doc.story.map((entry) => (entry.id === cue.id ? cue : entry))
-							: [...doc.story, cue]
-					}, input)
-				: commit({
-						...doc,
-						audio: doc.audio.some(({ id }) => id === cue.id)
-							? doc.audio.map((entry) => (entry.id === cue.id ? cue : entry))
-							: [...doc.audio, cue]
-					}, input);
+				? commit(
+						{
+							...doc,
+							story: doc.story.some(({ id }) => id === cue.id)
+								? doc.story.map((entry) => (entry.id === cue.id ? cue : entry))
+								: [...doc.story, cue]
+						},
+						input
+					)
+				: commit(
+						{
+							...doc,
+							audio: doc.audio.some(({ id }) => id === cue.id)
+								? doc.audio.map((entry) => (entry.id === cue.id ? cue : entry))
+								: [...doc.audio, cue]
+						},
+						input
+					);
 		if (success && !input) select({ kind: 'title' in cue ? 'story' : 'audio' }, cue.id);
 	}
 
@@ -477,8 +486,8 @@
 					keys.map((key) => (key.time === id ? next : key))
 				),
 				input
-			)
-			&& !input
+			) &&
+			!input
 		)
 			select(track, next.time);
 	}
@@ -494,31 +503,32 @@
 		if (track.kind !== 'animation') return;
 		if (item?.start === start && item.end === end) {
 			// A clip property edit is not a range edit. Keep its separator and neighbouring keys.
-			commit({
-				...doc,
-				instances: doc.instances.map((model) =>
-					model.id === track.instanceId
-						? {
-								...model,
-								tracks: {
-									...model.tracks,
-									animation: model.tracks.animation?.map((key) =>
-										key.time === start ? { ...key, value } : key
-									)
+			commit(
+				{
+					...doc,
+					instances: doc.instances.map((model) =>
+						model.id === track.instanceId
+							? {
+									...model,
+									tracks: {
+										...model.tracks,
+										animation: model.tracks.animation?.map((key) =>
+											key.time === start ? { ...key, value } : key
+										)
+									}
 								}
-							}
-						: model
-				)
-			}, input);
+							: model
+					)
+				},
+				input
+			);
 			return;
 		}
 		if (end <= start) {
 			notice = 'An animation needs room for a positive range.';
 			return;
 		}
-		if (
-			tryEdit(() => writeAnimation(doc, track, item, { start, end, value }))
-		)
+		if (tryEdit(() => writeAnimation(doc, track, item, { start, end, value })))
 			select(track, start);
 	}
 
@@ -576,8 +586,14 @@
 				previewKeyId = undefined;
 				if (!applied) return;
 				if (nextId !== original.id && committed !== base)
-					retimed.set(committed, { from: new WeakRef(base), track, before: original.id, after: nextId });
-				if (trackId(selection.track) === trackId(track) && selection.id === id) select(track, nextId);
+					retimed.set(committed, {
+						from: new WeakRef(base),
+						track,
+						before: original.id,
+						after: nextId
+					});
+				if (trackId(selection.track) === trackId(track) && selection.id === id)
+					select(track, nextId);
 			});
 			previewKeyId = nextId;
 			notice = '';
@@ -763,6 +779,34 @@
 			: item;
 	}
 
+	function percent(value: number, min: number, max: number) {
+		return `${max > min ? ((clamp(value, min, max) - min) / (max - min)) * 100 : 0}%`;
+	}
+
+	/** Close a disclosure menu on an outside press, Escape or a completed action inside it. */
+	function dismissable(menu: HTMLDetailsElement) {
+		const outside = (event: PointerEvent) => {
+			if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
+		};
+		const key = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape' || !menu.open) return;
+			event.stopPropagation();
+			menu.open = false;
+			menu.querySelector('summary')?.focus();
+		};
+		const action = (event: MouseEvent) => {
+			if ((event.target as HTMLElement).closest('.menu-action')) menu.open = false;
+		};
+		document.addEventListener('pointerdown', outside, true);
+		menu.addEventListener('keydown', key);
+		menu.addEventListener('click', action);
+		return () => {
+			document.removeEventListener('pointerdown', outside, true);
+			menu.removeEventListener('keydown', key);
+			menu.removeEventListener('click', action);
+		};
+	}
+
 	function activeLabel(track: TimelineTrack) {
 		if (track.kind === 'environment')
 			return (
@@ -830,7 +874,8 @@
 					class:range
 					class:marker={track.kind === 'stops'}
 					class:wait={item.wait}
-					aria-pressed={selectedTrack === key && ((drag || nudge ? selection.id : previewKeyId) ?? selection.id) === item.id}
+					aria-pressed={selectedTrack === key &&
+						((drag || nudge ? selection.id : previewKeyId) ?? selection.id) === item.id}
 					aria-label={`${label}: ${item.label}, ${at}${range ? ` to ${timecode(position.end!)}` : ''}${item.wait ? ', wait for Next' : ''}`}
 					title={`${item.label} · ${at}${range ? ` – ${timecode(position.end!)}` : ''}`}
 					style:left={`${position.start * axis}px`}
@@ -849,7 +894,8 @@
 					onlostpointercapture={cancelDrag}
 					onkeydown={(event) => itemKey(event, track, item)}
 					onkeyup={(event) => {
-						if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') void finishNudge(false, true);
+						if (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+							void finishNudge(false, true);
 					}}
 					onblur={() => {
 						if (nudge) void finishNudge();
@@ -889,14 +935,8 @@
 		/>
 	{/if}
 	<header class="toolbar">
-		<div class="heading">
-			<h2>Timeline</h2>
-			<span class="clock-status">{manualId ? 'Stop local' : 'Sequence'}</span>
-		</div>
+		<h2 class="visually-hidden">Timeline</h2>
 		<div class="transport">
-			<button title="Jump to start" aria-label="Jump to start" onclick={() => scrub(0)}
-				><StartIcon aria-hidden="true" /></button
-			>
 			<button
 				class="play"
 				disabled={!!manualId && (!onmanualseek || manualEnd === 0)}
@@ -913,6 +953,12 @@
 				{#if playing}<PauseIcon aria-hidden="true" />{:else if waiting}<span>Next</span
 					>{:else}<PlayIcon aria-hidden="true" />{/if}
 			</button>
+			<button
+				class="ghost icon"
+				title="Jump to start"
+				aria-label="Jump to start"
+				onclick={() => scrub(0)}><StartIcon aria-hidden="true" /></button
+			>
 			<div class="timecode">
 				<span>{timecode(cursor)}</span><span class="duration"> / {timecode(playbackEnd)}</span>
 			</div>
@@ -926,41 +972,152 @@
 				step="any"
 				disabled={playbackEnd === 0}
 				value={cursor}
+				style:--progress={percent(cursor, 0, playbackEnd)}
 				oninput={(event) => scrub(event.currentTarget.valueAsNumber)}
 			/>
 		</div>
-		<div class="settings">
-			<label for={`${uiId}-zoom`}
-				>Zoom <input
-					id={`${uiId}-zoom`}
-					type="range"
-					min="12"
-					max="192"
-					step="4"
-					bind:value={zoom}
-				/></label
-			>
-			<label for={`${uiId}-snap`}
-				>Snap
-				<select id={`${uiId}-snap`} bind:value={snap}>
-					<option value={0}>Off</option>
-					<option value={0.05}>0.05 s</option>
-					<option value={0.25}>0.25 s</option>
-					<option value={0.5}>0.5 s</option>
-					<option value={1}>1 s</option>
+		<div class="clock">
+			<label for={`${uiId}-clock`}
+				><span class="visually-hidden">Clock</span>
+				<select
+					id={`${uiId}-clock`}
+					title="Choose which clock the timeline shows"
+					class:local={!!manualId}
+					value={manualId ?? ''}
+					onchange={(event) => {
+						const id = event.currentTarget.value;
+						useClock(id || null);
+						select(stopsRow.track, id || undefined);
+					}}
+				>
+					<option value="">Main sequence</option>
+					{#each doc.stops.filter(({ time }) => time === null) as stop (stop.id)}
+						<option value={stop.id}>{stop.label} · Manual</option>
+					{/each}
 				</select>
 			</label>
-			<label for={`${uiId}-height`}
-				>Height <input
-					id={`${uiId}-height`}
-					type="range"
-					min="144"
-					max={heightMax}
-					value={height}
-					oninput={(event) => layoutPanes.height.resize(event.currentTarget.valueAsNumber, false)}
-					onchange={(event) => layoutPanes.height.resize(event.currentTarget.valueAsNumber)}
-				/></label
-			>
+			{#if manualId}
+				<button class="ghost" onclick={() => select(stopsRow.track, manualId!)}>Edit stop</button>
+			{/if}
+		</div>
+		<div class="tools">
+			<div class="zoom">
+				<button
+					class="ghost icon"
+					title="Zoom out"
+					aria-label="Zoom out"
+					disabled={zoom <= 12}
+					onclick={() => (zoom = Math.max(12, zoom - 24))}
+					><ZoomOutIcon aria-hidden="true" /></button
+				>
+				<label for={`${uiId}-zoom`}
+					><span class="visually-hidden">Zoom</span><input
+						id={`${uiId}-zoom`}
+						type="range"
+						min="12"
+						max="192"
+						step="4"
+						style:--progress={percent(zoom, 12, 192)}
+						bind:value={zoom}
+					/></label
+				>
+				<button
+					class="ghost icon"
+					title="Zoom in"
+					aria-label="Zoom in"
+					disabled={zoom >= 192}
+					onclick={() => (zoom = Math.min(192, zoom + 24))}
+					><ZoomInIcon aria-hidden="true" /></button
+				>
+			</div>
+			<details class="menu" {@attach dismissable}>
+				<summary
+					class="ghost icon"
+					title="Mouse and keyboard tips"
+					aria-label="Mouse and keyboard tips"><HelpIcon aria-hidden="true" /></summary
+				>
+				<div class="menu-panel tips">
+					<h3>Working with the timeline</h3>
+					<dl>
+						<dt>Drag</dt>
+						<dd>Move a clip, key or marker</dd>
+						<dt>Drag an edge</dt>
+						<dd>Trim a clip</dd>
+						<dt>Alt while dragging</dt>
+						<dd>Ignore snapping</dd>
+						<dt>Double-click a lane</dt>
+						<dd>Add at that time</dd>
+						<dt>Double-click an item</dt>
+						<dd>Move the playhead to it</dd>
+						<dt><kbd>←</kbd> <kbd>→</kbd></dt>
+						<dd>Nudge the selection</dd>
+						<dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt>
+						<dd>Trim the end</dd>
+						<dt><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt>
+						<dd>Trim the start</dd>
+						<dt><kbd>Delete</kbd></dt>
+						<dd>Remove the selection</dd>
+						<dt><kbd>Esc</kbd></dt>
+						<dd>Cancel a drag or nudge</dd>
+						<dt><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt>
+						<dd>Reorder a model</dd>
+					</dl>
+				</div>
+			</details>
+			<details class="menu" {@attach dismissable}>
+				<summary class="ghost icon" title="Timeline settings" aria-label="Timeline settings"
+					><SettingsIcon aria-hidden="true" /></summary
+				>
+				<div class="menu-panel settings">
+					{#if !manualId}
+						<button class="menu-action" onclick={addManualStop}
+							><PlusIcon aria-hidden="true" /> New manual stop</button
+						>
+						<label class="field" for={`${uiId}-duration`}
+							>Length
+							<span class="unit"
+								><input
+									id={`${uiId}-duration`}
+									type="number"
+									title="Sequence length, in seconds"
+									min={minDuration}
+									max={MAX_SEQUENCE_SECONDS}
+									step="any"
+									value={duration}
+									{@attach scrubDraft(0.05, true)}
+									onchange={(event) =>
+										numeric(event.currentTarget, duration, (value) => {
+											if (commit({ ...doc, duration: value }) && cursor > value) scrub(value);
+										})}
+								/> s</span
+							>
+						</label>
+					{/if}
+					<label class="field" for={`${uiId}-snap`}
+						>Snap
+						<select id={`${uiId}-snap`} bind:value={snap}>
+							<option value={0}>Off</option>
+							<option value={0.05}>0.05 s</option>
+							<option value={0.25}>0.25 s</option>
+							<option value={0.5}>0.5 s</option>
+							<option value={1}>1 s</option>
+						</select>
+					</label>
+					<label class="field" for={`${uiId}-height`}
+						>Height <input
+							id={`${uiId}-height`}
+							type="range"
+							min="144"
+							max={heightMax}
+							value={height}
+							style:--progress={percent(height, 144, heightMax)}
+							oninput={(event) =>
+								layoutPanes.height.resize(event.currentTarget.valueAsNumber, false)}
+							onchange={(event) => layoutPanes.height.resize(event.currentTarget.valueAsNumber)}
+						/></label
+					>
+				</div>
+			</details>
 		</div>
 	</header>
 
@@ -972,47 +1129,6 @@
 		style:--timeline-side-size={`${inspectorSize}px`}
 	>
 		<div id={`${uiId}-tracks`} class="track-workspace">
-			<div class="clock-bar">
-				<label for={`${uiId}-clock`}
-					>Clock
-					<select
-						id={`${uiId}-clock`}
-						value={manualId ?? ''}
-						onchange={(event) => {
-							const id = event.currentTarget.value;
-							useClock(id || null);
-							select(stopsRow.track, id || undefined);
-						}}
-					>
-						<option value="">Main sequence</option>
-						{#each doc.stops.filter(({ time }) => time === null) as stop (stop.id)}
-							<option value={stop.id}>{stop.label} · Manual</option>
-						{/each}
-					</select>
-				</label>
-				{#if manualId}
-					<button onclick={() => select(stopsRow.track, manualId!)}>Edit stop</button>
-				{:else}
-					<button onclick={addManualStop}><PlusIcon aria-hidden="true" /> Manual stop</button>
-					<label class="duration-field" for={`${uiId}-duration`}
-						>Length
-						<input
-							id={`${uiId}-duration`}
-							type="number"
-							title="Sequence length, in seconds"
-							min={minDuration}
-							max={MAX_SEQUENCE_SECONDS}
-							step="any"
-							value={duration}
-							{@attach scrubDraft(0.05, true)}
-							onchange={(event) =>
-								numeric(event.currentTarget, duration, (value) => {
-									if (commit({ ...doc, duration: value }) && cursor > value) scrub(value);
-								})}
-						/> s
-					</label>
-				{/if}
-			</div>
 			<div
 				class="track-scroll"
 				bind:this={scrollHost}
@@ -1234,10 +1350,8 @@
 			onresize={inspectorPane.resize}
 		/>
 	{/snippet}
-	<p class="editor-footer" aria-live="polite">
-		{#if notice}<span class="notice">{notice}</span>
-		{:else}Drag to move · Drag an edge to trim · ← → nudge · Shift + ← → trim end · Alt + Shift
-			trims start{/if}
+	<p class="editor-footer" class:active={!!notice} aria-live="polite">
+		{#if notice}<span class="notice">{notice}</span>{/if}
 	</p>
 	<dialog
 		bind:this={removeDialog}
@@ -1263,133 +1377,345 @@
 </section>
 
 <style>
+	/*
+	 * A calm, rounded timeline: soft clip blocks on an open canvas, few borders, and secondary
+	 * controls that appear on hover, on focus or in the toolbar menus.
+	 */
 	section {
 		--accent: #a7d8bc;
-		--line: #404040;
-		color: #f0f0f0;
-		background: #181818;
-		border: 1px solid var(--line);
+		--surface: #181818;
+		--raised: #242426;
+		--hover: rgb(255 255 255 / 0.07);
+		--soft-line: rgb(255 255 255 / 0.07);
+		--muted: #a3a3a3;
+		--playhead: #f4f4f2;
+		--radius: 10px;
+		color: #ededed;
+		background: var(--surface);
+		border-block-start: 1px solid var(--soft-line);
 		font-size: 0.75rem;
 		line-height: 1.35;
 		min-inline-size: 0;
 		isolation: isolate;
 	}
 
+	/* Lift an open menu above the neighbouring Studio panes and splitters. */
+	section:has(.menu[open]) {
+		position: relative;
+		z-index: 30;
+	}
+
+	.visually-hidden {
+		position: absolute;
+		inline-size: 1px;
+		block-size: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	/* Toolbar */
+
 	.toolbar,
 	.transport,
-	.heading,
-	.settings,
-	.clock-bar,
-	.clock-bar label,
-	.settings label {
+	.clock,
+	.tools,
+	.zoom {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 6px;
 	}
 
 	.toolbar {
 		flex-wrap: wrap;
-		min-block-size: 44px;
-		padding: 4px 12px;
-		background: #272727;
-		border-block-end: 1px solid var(--line);
-		column-gap: 16px;
+		min-block-size: 52px;
+		padding: 8px 12px;
+		column-gap: 20px;
+		row-gap: 6px;
 	}
 
-	h2 {
-		font-size: 0.875rem;
-		font-weight: 650;
+	.transport {
+		gap: 8px;
 	}
 
-	.clock-status {
-		color: var(--accent);
-		background: #313131;
-		border-radius: 4px;
-		padding: 2px 8px;
-	}
-
-	.settings {
-		flex-wrap: wrap;
+	.tools {
 		margin-inline-start: auto;
-	}
-
-	.settings label,
-	.clock-bar label,
-	.duration,
-	.editor-footer {
-		color: #c3c3c3;
-	}
-
-	input[type='range'] {
-		inline-size: 60px;
-		min-block-size: 30px;
-		accent-color: var(--accent);
-	}
-
-	input.scrub {
-		inline-size: 72px;
-	}
-
-	.timecode {
-		color: var(--accent);
-		white-space: nowrap;
-		font-family: ui-monospace, monospace;
-		font-variant-numeric: tabular-nums;
 	}
 
 	button,
 	select,
+	summary,
 	input[type='number'] {
 		min-block-size: 28px;
-		border-radius: 4px;
+		border-radius: 999px;
 		color: inherit;
 	}
 
-	button {
+	button,
+	summary {
 		cursor: pointer;
 	}
 
 	button:disabled {
-		opacity: 0.48;
+		opacity: 0.4;
 		cursor: default;
 	}
 
 	button:focus-visible,
 	select:focus-visible,
+	summary:focus-visible,
 	input:focus-visible {
 		outline: 2px solid var(--accent);
-		outline-offset: -2px;
+		outline-offset: 1px;
+	}
+
+	.ghost {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		padding-inline: 10px;
+		background: transparent;
+		color: #d6d6d6;
+		transition: background-color 120ms ease;
+	}
+
+	.ghost.icon {
+		inline-size: 32px;
+		min-block-size: 32px;
+		padding: 0;
+		font-size: 1rem;
+	}
+
+	.ghost:hover:not(:disabled),
+	.menu[open] > summary {
+		background: var(--hover);
+		color: #fff;
+	}
+
+	.play {
+		display: grid;
+		place-items: center;
+		inline-size: 36px;
+		min-inline-size: 36px;
+		block-size: 36px;
+		padding: 0;
+		background: var(--accent);
+		color: #141414;
+		font-size: 1rem;
+		font-weight: 650;
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+		transition:
+			transform 120ms ease,
+			background-color 120ms ease;
+	}
+
+	.play:has(span) {
+		inline-size: auto;
+		padding-inline: 14px;
+		font-size: 0.75rem;
+	}
+
+	.play:hover:not(:disabled) {
+		background: #c4ead6;
+		transform: scale(1.05);
+	}
+
+	.timecode {
+		margin-inline: 4px;
+		white-space: nowrap;
+		font-family: ui-monospace, monospace;
+		font-size: 0.8125rem;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.timecode .duration {
+		margin-inline-start: 0.35em;
+		color: var(--muted);
+	}
+
+	input[type='range'] {
+		appearance: none;
+		inline-size: 72px;
+		block-size: 20px;
+		background: transparent;
+		cursor: pointer;
+	}
+
+	input[type='range']::-webkit-slider-runnable-track {
+		block-size: 4px;
+		border-radius: 999px;
+		background: linear-gradient(
+			to right,
+			#d9d9d9 var(--progress, 0%),
+			rgb(255 255 255 / 0.16) var(--progress, 0%)
+		);
+	}
+
+	input[type='range']::-moz-range-track {
+		block-size: 4px;
+		border-radius: 999px;
+		background: rgb(255 255 255 / 0.16);
+	}
+
+	input[type='range']::-moz-range-progress {
+		block-size: 4px;
+		border-radius: 999px;
+		background: #d9d9d9;
+	}
+
+	input[type='range']::-webkit-slider-thumb {
+		appearance: none;
+		inline-size: 12px;
+		block-size: 12px;
+		margin-block-start: -4px;
+		border: 0;
+		border-radius: 50%;
+		background: #fff;
+		box-shadow: 0 1px 3px rgb(0 0 0 / 0.45);
+	}
+
+	input[type='range']::-moz-range-thumb {
+		inline-size: 12px;
+		block-size: 12px;
+		border: 0;
+		border-radius: 50%;
+		background: #fff;
+		box-shadow: 0 1px 3px rgb(0 0 0 / 0.45);
+	}
+
+	input[type='range']:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+
+	input.scrub {
+		inline-size: 96px;
 	}
 
 	select,
-	input[type='number'],
-	.clock-bar > button,
-	.transport button,
-	dialog button {
-		border: 1px solid #525252;
-		background: #272727;
-		padding-inline: 8px;
+	input[type='number'] {
+		border: 0;
+		background: var(--hover);
+		padding-inline: 12px;
 	}
 
-	.transport button {
+	.clock select {
+		max-inline-size: min(240px, 34vw);
+		text-overflow: ellipsis;
+		font-weight: 550;
+	}
+
+	.clock select.local {
+		background: color-mix(in srgb, var(--accent), transparent 82%);
+		color: var(--accent);
+	}
+
+	/* Toolbar menus */
+
+	.menu {
+		position: relative;
+	}
+
+	.menu > summary {
+		list-style: none;
+	}
+
+	.menu > summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.menu-panel {
+		position: absolute;
+		/* The timeline sits at the bottom of the Studio, so menus open upwards. */
+		inset-block-end: calc(100% + 8px);
+		inset-inline-end: 0;
+		z-index: 20;
+		max-block-size: min(70vh, 520px);
+		overflow: auto;
 		display: grid;
-		place-items: center;
-		min-inline-size: 30px;
+		gap: 10px;
+		min-inline-size: 240px;
+		padding: 12px;
+		border: 1px solid var(--soft-line);
+		border-radius: 14px;
+		background: var(--raised);
+		box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
 	}
 
-	.transport .play {
-		background: var(--accent);
-		border-color: var(--accent);
-		color: #181818;
+	.field {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		color: var(--muted);
 	}
 
-	.transport .play:hover:not(:disabled) {
-		background: #c4ead6;
+	.field select,
+	.field .unit {
+		color: #ededed;
 	}
 
-	button:not(.play):hover:not(:disabled) {
-		background-color: #3a3a3a;
+	.field input[type='range'] {
+		inline-size: 120px;
 	}
+
+	.unit input {
+		inline-size: 76px;
+	}
+
+	.menu-action {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding-inline: 12px;
+		min-block-size: 32px;
+		background: var(--hover);
+		font-weight: 550;
+	}
+
+	.menu-action:hover {
+		background: rgb(255 255 255 / 0.12);
+	}
+
+	.tips {
+		min-inline-size: min(320px, calc(100vw - 32px));
+	}
+
+	.tips h3 {
+		font-size: 0.8125rem;
+		font-weight: 650;
+	}
+
+	.tips dl {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 6px 14px;
+		align-items: center;
+	}
+
+	.tips dt {
+		white-space: nowrap;
+		color: #ededed;
+	}
+
+	.tips dd {
+		color: var(--muted);
+	}
+
+	kbd {
+		display: inline-block;
+		min-inline-size: 20px;
+		padding: 1px 5px;
+		border-radius: 5px;
+		background: var(--hover);
+		box-shadow: inset 0 -1px rgb(255 255 255 / 0.1);
+		font: inherit;
+		font-size: 0.6875rem;
+		text-align: center;
+	}
+
+	/* Workspace */
 
 	.workspace {
 		display: grid;
@@ -1403,40 +1729,17 @@
 
 	.track-workspace {
 		display: grid;
-		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr);
 		min-inline-size: 0;
 		min-block-size: 0;
-	}
-
-	.clock-bar {
-		padding: 4px 8px;
-		background: #1f1f1f;
-		flex-wrap: wrap;
-		border-block-end: 1px solid var(--line);
-	}
-
-	.clock-bar select {
-		max-inline-size: min(240px, 34vw);
-		text-overflow: ellipsis;
-	}
-
-	.clock-bar > button {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-	}
-
-	.duration-field {
-		margin-inline-start: auto;
-	}
-
-	.duration-field input {
-		inline-size: 68px;
 	}
 
 	.track-scroll {
 		overflow: auto;
 		overscroll-behavior: contain;
+		scrollbar-width: thin;
+		scrollbar-color: rgb(255 255 255 / 0.2) transparent;
+		padding-block-end: 8px;
 	}
 
 	.track-grid {
@@ -1456,6 +1759,7 @@
 		position: sticky;
 		inset-block-start: 0;
 		z-index: 4;
+		background: var(--surface);
 	}
 
 	.ruler-label,
@@ -1465,18 +1769,15 @@
 		inset-inline-start: 0;
 		z-index: 2;
 		min-inline-size: 0;
-		border-inline-end: 1px solid var(--line);
-		border-block-end: 1px solid var(--line);
-		background: #272727;
+		background: var(--surface);
 	}
 
 	.ruler-label {
 		display: flex;
 		align-items: center;
-		padding-inline: 12px 32px;
-		font-size: 0.75rem;
-		font-weight: 650;
-		color: #d3d3d3;
+		padding-inline: 14px 32px;
+		font-size: 0.6875rem;
+		color: var(--muted);
 	}
 
 	.ruler-label :global(.track-label-split) {
@@ -1494,82 +1795,98 @@
 	.group-body {
 		position: relative;
 		min-inline-size: 0;
+		/* Leave room so keys and the playhead at 0 s are not cut in half. */
+		margin-inline-start: 12px;
 		overflow: clip;
-		border-block-end: 1px solid var(--line);
+		overflow-clip-margin: 12px;
 	}
 
 	.ruler {
-		min-block-size: 32px;
+		min-block-size: 30px;
 		border-radius: 0;
-		background: #272727;
-		color: #d4d4d4;
+		background: transparent;
+		color: var(--muted);
 		cursor: ew-resize;
 		touch-action: pan-y;
 	}
 
 	.tick {
 		position: absolute;
-		inset-block-end: 0;
-		block-size: 24px;
-		border-inline-start: 1px solid #747474;
+		inset-block-start: 6px;
 		padding-inline-start: 4px;
-		font-family: ui-monospace, monospace;
+		font-size: 0.6875rem;
+		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
+	}
+
+	.tick::before {
+		position: absolute;
+		inset-block-start: 14px;
+		inset-inline-start: 0;
+		inline-size: 1px;
+		block-size: 6px;
+		border-radius: 1px;
+		background: rgb(255 255 255 / 0.28);
+		content: '';
 	}
 
 	.needle {
 		position: absolute;
 		inset-block: 0;
-		inline-size: 1px;
+		inline-size: 2px;
+		margin-inline-start: -1px;
 		z-index: 2;
-		background: var(--accent);
+		border-radius: 1px;
+		background: var(--playhead);
+		box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25);
 		pointer-events: none;
 	}
 
 	.needle.head::after {
 		position: absolute;
-		inset-block-start: 0;
-		inset-inline-start: -4px;
-		inline-size: 9px;
-		block-size: 10px;
-		clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
-		background: var(--accent);
+		inset-block-start: 3px;
+		inset-inline-start: -5px;
+		inline-size: 12px;
+		block-size: 12px;
+		border-radius: 50%;
+		background: var(--playhead);
+		box-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
 		content: '';
 	}
 
+	/* Lanes */
+
 	.lane {
 		--track-colour: #a7d8bc;
-		--track-fill: #2a4639;
-		--slot: 30px;
-		min-block-size: calc(var(--levels) * var(--slot) + 2px);
+		--slot: 34px;
+		min-block-size: calc(var(--levels) * var(--slot));
 	}
 
 	.lane[data-kind='stops'] {
-		--track-colour: #ffd28e;
+		--track-colour: #f6cf8c;
 	}
 	.lane[data-kind='story'] {
-		--track-colour: #e2bdff;
-		--track-fill: #483456;
+		--track-colour: #d7b4f5;
 	}
 	.lane[data-kind='audio'] {
-		--track-colour: #8fdbef;
-		--track-fill: #254550;
+		--track-colour: #8fd3e8;
 	}
 	.lane[data-kind='camera'] {
-		--track-colour: #b6cbff;
+		--track-colour: #aec4fb;
 	}
 	.lane[data-kind='environment'] {
-		--track-colour: #e1cc91;
+		--track-colour: #e3cc8e;
 	}
 	.lane[data-kind='animation'] {
-		--track-colour: #edb2c7;
-		--track-fill: #513441;
+		--track-colour: #eeb0c6;
 	}
 
 	.lane-label,
 	.group-label {
 		display: flex;
 		align-items: start;
+		gap: 2px;
+		padding-inline: 6px 4px;
 	}
 
 	.lane-label button,
@@ -1577,16 +1894,27 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		block-size: var(--slot, 30px);
-		border-radius: 0;
+		block-size: calc(var(--slot, 34px) - 6px);
+		margin-block-start: 3px;
 	}
 
 	.label-button,
 	.group-name {
-		text-align: start;
+		flex: 1;
 		min-inline-size: 0;
 		padding-inline: 8px;
-		flex: 1;
+		border-radius: 8px;
+		text-align: start;
+		color: var(--muted);
+		transition:
+			background-color 120ms ease,
+			color 120ms ease;
+	}
+
+	.label-button:hover,
+	.group-name:hover {
+		background: var(--hover);
+		color: #ededed;
 	}
 
 	.label-button span,
@@ -1599,14 +1927,47 @@
 	.label-button :global(svg),
 	.group-name :global(svg) {
 		flex: none;
+		font-size: 0.875rem;
 		color: var(--track-colour, var(--accent));
+	}
+
+	.current .label-button,
+	.scoped .group-name {
+		background: var(--hover);
+		color: #fff;
 	}
 
 	.lane-add,
 	.disclosure {
 		justify-content: center;
-		min-inline-size: 28px;
-		color: #c7c7c7;
+		inline-size: 26px;
+		min-inline-size: 26px;
+		padding: 0;
+		border-radius: 50%;
+		color: #cfcfcf;
+	}
+
+	.lane-add {
+		opacity: 0;
+		transition:
+			opacity 120ms ease,
+			background-color 120ms ease;
+	}
+
+	.lane:hover .lane-add,
+	.lane.current .lane-add,
+	.lane-add:focus-visible {
+		opacity: 1;
+	}
+
+	.lane-add:hover,
+	.disclosure:hover {
+		background: var(--hover);
+		color: #fff;
+	}
+
+	.disclosure :global(svg) {
+		transition: transform 150ms ease;
 	}
 
 	.disclosure[aria-expanded='true'] :global(svg) {
@@ -1614,60 +1975,59 @@
 	}
 
 	.nested .label-button {
-		padding-inline-start: 24px;
+		padding-inline-start: 22px;
 	}
 
 	.property-dot {
-		inline-size: 4px;
-		block-size: 4px;
+		inline-size: 6px;
+		block-size: 6px;
 		border-radius: 50%;
 		background: var(--track-colour);
 		flex: none;
 	}
 
 	.lane-body {
-		background: #1f1f1f;
-		background-image: repeating-linear-gradient(
-			to right,
-			#343434 0 1px,
-			transparent 1px var(--grid-step)
-		);
+		margin-block: 2px;
+		border-radius: var(--radius);
+		transition: background-color 120ms ease;
 	}
 
-	.current .lane-body,
-	.current .lane-label,
-	.scoped {
-		background-color: #313131;
+	.lane:hover .lane-body {
+		background: rgb(255 255 255 / 0.025);
+	}
+
+	.current .lane-body {
+		background: rgb(255 255 255 / 0.045);
 	}
 
 	.group {
-		background: #181818;
+		margin-block-start: 8px;
 	}
 
-	.group-label {
-		font-weight: 650;
+	.group-name {
+		font-weight: 600;
+		color: #dedede;
 	}
 
-	.group.over .group-label {
-		box-shadow: inset 0 2px var(--accent);
+	.group.over .group-name {
+		box-shadow: inset 0 0 0 2px var(--accent);
 	}
 
 	.lane-empty {
 		position: absolute;
 		inset: 0;
 		border-radius: 0;
-	}
-
-	.lane-body .lane-empty:hover {
 		background: transparent;
 	}
 
 	.lane-tip {
 		position: absolute;
-		inset: 7px auto auto 24px;
-		color: #c3c3c3;
+		inset: 9px auto auto 24px;
+		color: var(--muted);
 		pointer-events: none;
 	}
+
+	/* Clips, keys and markers */
 
 	.item {
 		position: absolute;
@@ -1677,86 +2037,131 @@
 		align-items: center;
 		justify-content: center;
 		inline-size: var(--item-width);
-		min-block-size: 24px;
-		block-size: calc(var(--slot) - 6px);
+		min-block-size: 22px;
+		block-size: calc(var(--slot) - 10px);
 		transform: translateX(-50%);
 		touch-action: pan-y;
 		cursor: grab;
 		color: var(--track-colour);
+		border-radius: 8px;
+		transition:
+			box-shadow 120ms ease,
+			background-color 120ms ease;
 	}
 
 	.item:active {
 		cursor: grabbing;
 	}
+
 	.item:focus-visible,
 	.item[aria-pressed='true'] {
 		z-index: 3;
 	}
-	.item[aria-pressed='true'] {
-		outline: 1px solid var(--track-colour);
-		outline-offset: -2px;
+
+	.item:focus-visible {
+		outline-offset: 2px;
 	}
 
 	.item.range {
 		display: grid;
-		grid-template-columns: min(8px, 24%) minmax(0, 1fr) min(8px, 24%);
+		grid-template-columns: min(10px, 24%) minmax(0, 1fr) min(10px, 24%);
 		justify-content: stretch;
 		transform: none;
-		border: 1px solid var(--track-colour);
-		background: var(--track-fill);
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--track-colour) 36%, #1c1c1e);
+		color: color-mix(in srgb, var(--track-colour) 30%, #fff);
+		font-weight: 550;
 		text-align: start;
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--track-colour) 22%, transparent);
 	}
 
 	.item.range:hover:not(:disabled) {
-		background: color-mix(in srgb, var(--track-fill), var(--track-colour) 17%);
+		background: color-mix(in srgb, var(--track-colour) 46%, #1c1c1e);
+	}
+
+	.item.range[aria-pressed='true'] {
+		box-shadow:
+			0 0 0 2px var(--playhead),
+			0 4px 12px rgb(0 0 0 / 0.4);
 	}
 
 	.item-text {
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
+		padding-inline: 2px;
 	}
 
 	.edge {
+		display: grid;
+		place-items: center;
 		cursor: ew-resize;
 		block-size: 100%;
 	}
 
-	.edge:hover {
-		background: color-mix(in srgb, var(--track-colour), transparent 70%);
+	.edge::after {
+		inline-size: 3px;
+		block-size: 45%;
+		border-radius: 2px;
+		background: currentColor;
+		opacity: 0;
+		content: '';
+		transition: opacity 120ms ease;
+		pointer-events: none;
+	}
+
+	.item.range:hover .edge::after,
+	.item.range[aria-pressed='true'] .edge::after {
+		opacity: 0.75;
 	}
 
 	.diamond {
 		inline-size: 10px;
 		block-size: 10px;
+		border-radius: 2px;
 		background: currentColor;
+		box-shadow: 0 0 0 2px var(--surface);
 		transform: rotate(45deg);
+		transition: transform 120ms ease;
+	}
+
+	.item:hover .diamond {
+		transform: rotate(45deg) scale(1.2);
+	}
+
+	.item:not(.range)[aria-pressed='true'] {
+		background: rgb(255 255 255 / 0.1);
+		box-shadow: inset 0 0 0 2px var(--playhead);
 	}
 
 	.marker:not(.wait) {
-		color: #bcbcbc;
-	}
-
-	.clock-hint,
-	.editor-footer {
-		padding: 4px 12px;
+		color: #b5b5b5;
 	}
 
 	.clock-hint {
 		position: sticky;
 		inset-inline-start: 0;
 		inline-size: min(320px, 85vw);
-		color: #c3c3c3;
+		padding: 6px 14px;
+		color: var(--muted);
 	}
 
-	.editor-footer {
-		min-block-size: 24px;
-		background: #1f1f1f;
-		border-block-start: 1px solid var(--line);
+	/* Notices appear only when there is something to say. */
+	.editor-footer:not(.active) {
+		block-size: 0;
+		overflow: hidden;
+	}
+
+	.editor-footer.active {
+		padding: 6px 12px 8px;
 	}
 
 	.notice {
-		color: #ffd28e;
+		display: inline-block;
+		padding: 4px 12px;
+		border-radius: 999px;
+		background: color-mix(in srgb, #f6cf8c 16%, transparent);
+		color: #f6cf8c;
 	}
 
 	dialog {
@@ -1764,30 +2169,44 @@
 		inset: 0;
 		margin: auto;
 		max-inline-size: min(360px, calc(100vw - 32px));
-		border: 1px solid #747474;
-		border-radius: 8px;
-		background: #272727;
+		border: 1px solid var(--soft-line);
+		border-radius: 16px;
+		background: #242426;
 		color: #f0f0f0;
-		padding: 16px;
+		padding: 20px;
+		box-shadow: 0 20px 48px rgb(0 0 0 / 0.5);
 	}
 
 	dialog::backdrop {
-		background: #0009;
+		background: rgb(0 0 0 / 0.55);
 	}
 	dialog h3 {
 		font-size: 1rem;
 		font-weight: 650;
 	}
 	dialog p {
-		margin-block: 8px 16px;
+		margin-block: 8px 18px;
+		color: #cfcfcf;
 	}
 	dialog form {
 		display: flex;
 		justify-content: end;
 		gap: 8px;
 	}
+	dialog button {
+		min-block-size: 32px;
+		padding-inline: 16px;
+		background: var(--hover);
+	}
+	dialog button:hover {
+		background: rgb(255 255 255 / 0.12);
+	}
 	dialog .danger {
+		background: color-mix(in srgb, #ff8f8f 18%, transparent);
 		color: #ffb8b8;
+	}
+	dialog .danger:hover {
+		background: color-mix(in srgb, #ff8f8f 28%, transparent);
 	}
 
 	@media (max-width: 850px) {
@@ -1807,27 +2226,38 @@
 	}
 	@media (pointer: coarse) {
 		.lane {
-			--slot: 38px;
+			--slot: 40px;
+		}
+		.lane-add {
+			opacity: 1;
 		}
 		.toolbar button,
-		.clock-bar button,
-		.clock-bar select,
-		.clock-bar input {
+		.toolbar summary,
+		.toolbar select {
 			min-block-size: 36px;
 		}
+		.ghost.icon {
+			inline-size: 36px;
+		}
 	}
-	@media (max-width: 480px) {
-		.settings {
+	@media (max-width: 560px) {
+		.toolbar {
+			column-gap: 8px;
+		}
+		.tools {
 			margin-inline-start: 0;
 		}
-		.toolbar {
-			gap: 4px 12px;
+		input.scrub,
+		.zoom input[type='range'] {
+			inline-size: 56px;
 		}
 		.nested .label-button {
 			padding-inline-start: 12px;
 		}
-		.duration-field {
-			margin-inline-start: 0;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		section * {
+			transition: none !important;
 		}
 	}
 </style>
