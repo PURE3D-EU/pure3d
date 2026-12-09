@@ -24,6 +24,7 @@
 	import { cachePrefix } from '$lib/database/client';
 	import { getEditionCoverUrl } from '$lib/utils/asset-urls';
 	import FlaskConicalIcon from '~icons/lucide/flask-conical';
+	import LibraryBigIcon from '~icons/lucide/library-big';
 	import {
 		createRuntimeScene,
 		loadEditionScene,
@@ -142,6 +143,11 @@
 	// Make these reactive so they update when data changes on navigation
 	let edition = $derived(data.edition);
 	let siblingEditions = $derived(data.siblingEditions ?? []);
+	let collectionLink = $derived(
+		edition.collectionId && edition.collectionTitle
+			? { id: edition.collectionId, title: edition.collectionTitle }
+			: null
+	);
 	let viewerHelp = $derived(data.viewerHelp);
 	let viewerHelpVideoUrl = $derived(data.viewerHelpVideoUrl);
 	const editionCoverUrl = $derived(
@@ -631,13 +637,30 @@
 									>Home</a
 								>
 							</li>
-							<li>
-								<a
-									href={resolve('/editions')}
-									data-sveltekit-preload-data="hover"
-									class="link link-hover">Editions</a
-								>
-							</li>
+							{#if collectionLink}
+								<li>
+									<a
+										href={resolve('/collections')}
+										data-sveltekit-preload-data="hover"
+										class="link link-hover">Collections</a
+									>
+								</li>
+								<li class="min-w-0">
+									<a
+										href={resolve('/collections/[slug]', { slug: collectionLink.id })}
+										data-sveltekit-preload-data="hover"
+										class="link truncate link-hover">{collectionLink.title}</a
+									>
+								</li>
+							{:else}
+								<li>
+									<a
+										href={resolve('/editions')}
+										data-sveltekit-preload-data="hover"
+										class="link link-hover">Editions</a
+									>
+								</li>
+							{/if}
 							<li class="text-base-content/70">{edition.title}</li>
 						</ul>
 					</nav>
@@ -710,6 +733,18 @@
 					<p class="mt-1 text-sm text-base-content/45">
 						{edition.dcInstitution.join(', ')}
 					</p>
+				{/if}
+				<!-- Parent collection -->
+				{#if collectionLink}
+					<a
+						href={resolve('/collections/[slug]', { slug: collectionLink.id })}
+						data-sveltekit-preload-data="hover"
+						class="btn mt-4 max-w-full btn-outline btn-sm"
+						title="View all editions in this collection"
+					>
+						<LibraryBigIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
+						<span class="truncate">Part of the collection: {collectionLink.title}</span>
+					</a>
 				{/if}
 			</div>
 			<div class="flex shrink-0 flex-col gap-2">
