@@ -9,11 +9,14 @@ import type {
 	MeshInstance,
 	Plane,
 	StandardMaterial,
+	Texture,
 	Vec3
 } from 'playcanvas';
 import type { EvaluatedAnimation, SequencePoint } from './sequence-model';
 import type { InspectionClip, InspectionMaterial, ObjectInspection } from './inspection/inspection';
 import type { StageAsset, StageAssetInfo } from './stage-types';
+import type { SequenceVisualMaterial } from './svx-visual';
+import { applySvxZoneMap, makeSvxMaterialBinding } from './svx-assets/material-runtime';
 
 type Engine = typeof import('playcanvas');
 
@@ -40,8 +43,12 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 	let model: Entity | undefined;
 	const tracks: { name: string; track: AnimTrack }[] = [];
 	const clonedMaterials = new Map<StandardMaterial, StandardMaterial>();
+	const overlayMaterials = new Map<StandardMaterial, StandardMaterial>();
 	const inspectionMaterials = new Map<InspectionMaterial, StandardMaterial>();
 	const originals = new Map<MeshInstance, { material: StandardMaterial; renderStyle: number }>();
+	let variants: ReturnType<typeof makeSvxMaterialBinding> | undefined;
+	let zoneMap: Texture | undefined;
+	let additiveZoneMap = false;
 	const resetPose: (() => void)[] = [];
 	let clipName: string | null = null;
 	let clipTime = NaN;
@@ -51,6 +58,9 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 	let clipSettings: InspectionClip | undefined;
 	let clipKey = '';
 	let clipPlane: Plane | undefined;
+	let sectionPlane: Plane | undefined;
+	let appliedPlanes: [Plane | undefined, Plane | undefined] = [undefined, undefined];
+	let materialKey = '';
 	const inverse = new pc.Mat4();
 	const normal = new pc.Vec3();
 	const planePoint = new pc.Vec3();
@@ -59,7 +69,7 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 	try {
 		if (source.kind === 'mesh') {
 			const container = asset.resource as ContainerResource;
-			model = container.instantiateRenderEntity();
+			model = container.instantiateRenderEntity({ castShadows: true, receiveShadows: true });
 			native.addChild(model);
 			// A GLB's embedded cameras and lights must not override sequence settings.
 			for (const component of [
@@ -70,6 +80,7 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 			}
 			meshInstances = model.findComponents('render').flatMap((render) => render.meshInstances);
 			if (!meshInstances.length) throw new Error('No renderable mesh.');
+			variants = makeSvxMaterialBinding(pc, container, meshInstances);
 
 			// The root/native transform is still identity: these are uncalibrated source coordinates.
 			bounds = meshInstances[0].aabb.clone();
@@ -208,28 +219,29 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 			if (clipPlane) {
 				clipPlane = undefined;
 				clipKey = '';
-				for (const mesh of meshInstances) mesh.clippingPlanes = [];
 			}
-			return;
+		} else {
+			const { axis, position, invert } = clipSettings;
+			const matrix = native.getWorldTransform();
+			const key = `${axis}:${position}:${invert}:${matrix.data}`;
+			if (key !== clipKey) {
+				clipKey = key;
+				const index = axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
+				const data = inverse.copy(matrix).invert().data;
+				// An inverse-transpose preserves the normal under non-uniform authored scaling.
+				normal
+					.set(data[index], data[index + 4], data[index + 8])
+					.normalize()
+					.mulScalar(invert ? 1 : -1);
+				const coordinate = bounds.getMin()[axis] + 2 * bounds.halfExtents[axis] * position;
+				planePoint.set(0, 0, 0)[axis] = coordinate;
+				matrix.transformPoint(planePoint, planePoint);
+				clipPlane = new pc.Plane().setFromPointNormal(planePoint, normal);
+			}
 		}
-		const { axis, position, invert } = clipSettings;
-		const matrix = native.getWorldTransform();
-		const key = `${axis}:${position}:${invert}:${matrix.data}`;
-		if (key === clipKey) return;
-		clipKey = key;
-		const index = axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
-		const data = inverse.copy(matrix).invert().data;
-		// Inverse-transpose normal and ordinary point transformation preserve the cut under
-		// source correction and non-uniform authored scaling, including live gizmo drags.
-		normal
-			.set(data[index], data[index + 4], data[index + 8])
-			.normalize()
-			.mulScalar(invert ? 1 : -1);
-		const coordinate = bounds.getMin()[axis] + 2 * bounds.halfExtents[axis] * position;
-		planePoint.set(0, 0, 0)[axis] = coordinate;
-		matrix.transformPoint(planePoint, planePoint);
-		clipPlane = (clipPlane ?? new pc.Plane()).setFromPointNormal(planePoint, normal);
-		const planes = [clipPlane];
+		if (appliedPlanes[0] === sectionPlane && appliedPlanes[1] === clipPlane) return;
+		appliedPlanes = [sectionPlane, clipPlane];
+		const planes = [sectionPlane, clipPlane].filter((plane): plane is Plane => !!plane);
 		for (const mesh of meshInstances) mesh.clippingPlanes = planes;
 	}
 
@@ -238,6 +250,34 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 		splat,
 		meshInstances,
 		clips,
+		variantNames: variants?.names,
+		hasReflectiveTextures() {
+			return Array.from(originals.values()).some(
+				({ material }) => !!material.glossMap || !!material.metalnessMap
+			);
+		},
+		selectVariant(index?: number) {
+			if (!variants?.select(index)) return;
+			for (const mesh of meshInstances) {
+				const source = originals.get(mesh);
+				if (mesh.material instanceof pc.StandardMaterial)
+					originals.set(mesh, {
+						material: mesh.material,
+						renderStyle: source?.renderStyle ?? pc.RENDERSTYLE_SOLID
+					});
+				else originals.delete(mesh);
+			}
+			lastOpacity = NaN;
+		},
+		selectZoneMap(texture?: Texture, luminanceMask = false) {
+			if (texture === zoneMap && luminanceMask === additiveZoneMap) return;
+			zoneMap = texture;
+			additiveZoneMap = luminanceMask;
+			lastOpacity = NaN;
+			// A cleared or replaced map is detached before releasing its texture.
+			for (const material of overlayMaterials.values())
+				applySvxZoneMap(pc, material, texture, luminanceMask);
+		},
 		dimensions(scale: SequencePoint, metresPerUnit: number) {
 			return tuple(corrected.halfExtents).map(
 				(half, i) => 2 * half * metresPerUnit * Math.abs(scale[i])
@@ -248,9 +288,17 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 		},
 		refreshClip,
 		clipsPoint(point: Vec3) {
-			return !!clipPlane && clipPlane.normal.dot(point) + clipPlane.distance < 0;
+			return [sectionPlane, clipPlane].some(
+				(plane) => !!plane && plane.normal.dot(point) + plane.distance < 0
+			);
 		},
-		setAppearance(opacity: number, inspection?: ObjectInspection) {
+		setAppearance(
+			opacity: number,
+			inspection?: ObjectInspection,
+			section?: Plane,
+			visual?: SequenceVisualMaterial,
+			replaceAssetOpacity = false
+		) {
 			if (splat) {
 				if (lastOpacity !== opacity) {
 					lastOpacity = opacity;
@@ -259,14 +307,23 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 				}
 				return;
 			}
+			sectionPlane = section;
 			clipSettings = inspection?.clip;
 			refreshClip();
 			const mode = inspection?.material;
-			const doubleSided = !!clipSettings || mode === 'xray';
-			if (opacity === lastOpacity && mode === materialMode && twoSided === doubleSided) return;
+			const doubleSided = !!clipSettings || !!sectionPlane || mode === 'xray';
+			const key = JSON.stringify([visual ?? null, replaceAssetOpacity]);
+			if (
+				opacity === lastOpacity &&
+				mode === materialMode &&
+				twoSided === doubleSided &&
+				key === materialKey
+			)
+				return;
 			lastOpacity = opacity;
 			materialMode = mode;
 			twoSided = doubleSided;
+			materialKey = key;
 			const replacement = mode && override(mode);
 			const update = (material: StandardMaterial, original?: StandardMaterial) => {
 				const blend = opacity < 1 || mode === 'xray';
@@ -276,27 +333,60 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 						: pc.BLEND_NORMAL
 					: (original?.blendType ?? pc.BLEND_NONE);
 				material.depthWrite = !blend && (original?.depthWrite ?? true);
-				material.opacity = (original?.opacity ?? 1) * opacity;
+				material.opacity = original && !replaceAssetOpacity ? original.opacity * opacity : opacity;
 				material.alphaTest = (original?.alphaTest ?? 0) * opacity;
-				material.cull = doubleSided ? pc.CULLFACE_NONE : (original?.cull ?? pc.CULLFACE_BACK);
-				material.twoSidedLighting = doubleSided || (original?.twoSidedLighting ?? false);
+				const faces = original ? visual?.doubleSided : undefined;
+				material.cull =
+					doubleSided || faces
+						? pc.CULLFACE_NONE
+						: faces === false
+							? pc.CULLFACE_BACK
+							: (original?.cull ?? pc.CULLFACE_BACK);
+				material.twoSidedLighting = doubleSided || (faces ?? !!original?.twoSidedLighting);
+				if (original) {
+					material.diffuse = visual?.colour
+						? new pc.Color().fromString(visual.colour)
+						: original.diffuse.clone();
+					material.gloss =
+						visual?.roughness !== undefined
+							? original.glossInvert
+								? visual.roughness
+								: 1 - visual.roughness
+							: original.gloss;
+					material.metalness = visual?.metalness ?? original.metalness;
+					material.useMetalness = visual?.metalness !== undefined || original.useMetalness;
+					material.aoIntensity = visual?.occlusion ?? original.aoIntensity;
+				}
 				material.update();
 			};
 			if (replacement) update(replacement);
 			const updated = new Set<StandardMaterial>();
 			for (const [mesh, { material, renderStyle }] of originals) {
 				let next = replacement || material;
+				const textured = !!zoneMap && !!mesh.mesh?.vertexBuffer?.format.hasUv(0);
 				// Picking temporarily enables depth writes. Keep even originally translucent
 				// materials stage-owned, so that pass cannot touch a shared container material.
-				if (!replacement && (opacity < 1 || doubleSided || !material.depthWrite)) {
-					next = clonedMaterials.get(material) ?? material.clone();
-					clonedMaterials.set(material, next);
+				if (
+					!replacement &&
+					(textured ||
+						visual ||
+						replaceAssetOpacity ||
+						opacity < 1 ||
+						doubleSided ||
+						!material.depthWrite)
+				) {
+					const cache = textured ? overlayMaterials : clonedMaterials;
+					next = cache.get(material) ?? material.clone();
+					if (textured && !cache.has(material)) applySvxZoneMap(pc, next, zoneMap, additiveZoneMap);
+					cache.set(material, next);
 					if (!updated.has(next)) {
 						update(next, material);
 						updated.add(next);
 					}
 				}
 				if (mesh.material !== next) mesh.material = next;
+				// Blend fades and diagnostic modes must not leave opaque silhouettes on the floor.
+				mesh.castShadows = !mode && opacity === 1 && next.blendType === pc.BLEND_NONE;
 				const style =
 					mode === 'wireframe' &&
 					mesh.mesh?.primitive[pc.RENDERSTYLE_SOLID]?.type === pc.PRIMITIVE_TRIANGLES
@@ -332,6 +422,7 @@ export function makeStageAsset(pc: Engine, root: Entity, source: StageAsset, ass
 		destroy() {
 			native.destroy();
 			for (const material of clonedMaterials.values()) material.destroy();
+			for (const material of overlayMaterials.values()) material.destroy();
 			for (const material of inspectionMaterials.values()) material.destroy();
 		}
 	};

@@ -355,12 +355,11 @@
 	{:else if authStore.isAuthenticated && profileData}
 		<div class="container mx-auto max-w-5xl px-4 py-8">
 			<section class="overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm">
-				<div class="h-24 bg-gradient-to-r from-base-300 via-base-200 to-base-100"></div>
-				<div class="flex flex-col gap-6 p-6 pt-0 sm:flex-row sm:items-end">
-					<div class="-mt-12 shrink-0">
+				<div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 sm:px-5">
+					<div class="shrink-0">
 						<div class="placeholder avatar relative block">
 							{#if profilePicturePreviewUrl || profileData.profilePictureUrl}
-								<div class="w-32 rounded-full bg-base-200 ring-4 ring-base-100">
+								<div class="w-16 rounded-full bg-base-200">
 									<img
 										src={profilePicturePreviewUrl || profileData.profilePictureUrl}
 										alt="{profileData.displayName} profile"
@@ -368,15 +367,15 @@
 								</div>
 							{:else}
 								<div
-									class="flex size-32 items-center justify-center rounded-full bg-base-200 text-base-content ring-4 ring-base-100"
+									class="flex size-16 items-center justify-center rounded-full bg-base-200 text-base-content"
 								>
-									<span class="text-4xl">{profileData.displayName.charAt(0).toUpperCase()}</span>
+									<span class="text-2xl">{profileData.displayName.charAt(0).toUpperCase()}</span>
 								</div>
 							{/if}
 							{#if !isEditing}
 								<button
 									type="button"
-									class="btn absolute right-0 bottom-0 btn-circle border border-base-300 bg-base-100 btn-sm"
+									class="btn absolute -right-1 -bottom-1 btn-circle border border-base-300 bg-base-100 btn-xs"
 									onclick={startEdit}
 									aria-label="Edit profile photo"
 									title="Edit profile photo"
@@ -385,7 +384,7 @@
 							{/if}
 						</div>
 						{#if isEditing}
-							<label class="btn mt-3 w-32 overflow-hidden btn-outline btn-xs">
+							<label class="btn mt-2 btn-outline btn-xs">
 								{profilePictureFile ? 'Photo selected' : 'Photo'}
 								<input
 									type="file"
@@ -397,7 +396,7 @@
 						{/if}
 					</div>
 
-					<div class="min-w-0 flex-1">
+					<div class="min-w-0 flex-[1_1_10rem]">
 						{#if isEditing}
 							<div class="max-w-2xl">
 								<div class="flex flex-wrap items-center gap-2">
@@ -407,7 +406,7 @@
 										readonly
 										type="text"
 										bind:value={tempData.username}
-										class="input-bordered input h-auto min-h-0 w-auto max-w-full bg-base-100 px-3 py-1 text-3xl leading-tight font-bold"
+										class="input-bordered input h-auto min-h-0 w-auto max-w-full bg-base-100 px-3 py-1 text-xl leading-tight font-bold"
 										placeholder="Display name"
 									/>
 									<span class="badge badge-neutral"
@@ -441,7 +440,9 @@
 							</div>
 						{:else}
 							<div class="flex flex-wrap items-center gap-2">
-								<h1 class="text-3xl leading-tight font-bold">{profileData.displayName}</h1>
+								<h1 class="text-xl leading-tight font-bold wrap-anywhere sm:text-2xl">
+									{profileData.displayName}
+								</h1>
 								<span class="badge badge-neutral"
 									>{ROLE_LABELS[profileData.role] || profileData.role}</span
 								>
@@ -450,12 +451,12 @@
 								{/if}
 							</div>
 							{#if profileData.titleRole || profileData.affiliation}
-								<p class="mt-2 text-base text-base-content/70">
+								<p class="mt-1 text-sm text-base-content/70">
 									{[profileData.titleRole, profileData.affiliation].filter(Boolean).join(' at ')}
 								</p>
 							{/if}
 						{/if}
-						<p class="mt-1 text-sm text-base-content/50">
+						<p class="mt-1 text-xs wrap-anywhere text-base-content/65">
 							{profileData.email} · Member since {profileData.joinDate}
 						</p>
 					</div>
@@ -519,11 +520,13 @@
 					</div>
 				{/if}
 
-				<div class="grid gap-8 border-t border-base-300 p-6 lg:grid-cols-[1fr_20rem]">
+				<div
+					class="grid gap-3 border-t border-base-300 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:gap-6 sm:px-5"
+				>
 					<div class="space-y-6">
 						<div>
 							<div class="flex items-center gap-2">
-								<h3 class="text-sm font-semibold tracking-wide text-base-content/50 uppercase">
+								<h3 class="text-xs font-semibold tracking-wide text-base-content/65 uppercase">
 									Bio
 								</h3>
 								<button
@@ -546,9 +549,11 @@
 									placeholder="Short public biography"
 								></textarea>
 							{:else if profileData.bio}
-								<p class="mt-2 whitespace-pre-line text-base-content/80">{profileData.bio}</p>
+								<p class="mt-1 text-sm whitespace-pre-line text-base-content/80">
+									{profileData.bio}
+								</p>
 							{:else}
-								<p class="mt-2 text-base-content/50">No public biography on ORCID.</p>
+								<p class="mt-1 text-sm text-base-content/65">No public biography on ORCID.</p>
 							{/if}
 						</div>
 					</div>
@@ -556,7 +561,7 @@
 					<aside class="space-y-3">
 						<div>
 							<div class="flex items-center justify-between gap-2">
-								<span class="text-xs font-semibold tracking-wide text-base-content/50 uppercase"
+								<span class="text-xs font-semibold tracking-wide text-base-content/65 uppercase"
 									>Profile links</span
 								>
 							</div>
@@ -583,7 +588,7 @@
 									placeholder="One link per line"
 								></textarea>
 							{:else if profileData.orcid || profileData.socials}
-								<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+								<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
 									{#if profileData.orcid}
 										<a
 											class="link text-sm underline-offset-4"
@@ -609,7 +614,7 @@
 									{/each}
 								</div>
 							{:else}
-								<p class="mt-3 text-base-content/50">No public ORCID links.</p>
+								<p class="mt-1 text-sm text-base-content/65">No public ORCID links.</p>
 							{/if}
 						</div>
 					</aside>

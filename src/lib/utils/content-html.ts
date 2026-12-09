@@ -30,7 +30,7 @@ studioPurifier?.addHook('afterSanitizeAttributes', (node) => {
 	node.setAttribute('rel', 'noopener noreferrer');
 });
 
-export function cleanStudioStory(html: string): string {
+export function cleanStudioStory(html: string, articleMedia = false): string {
 	// Match the local editor schema, not the public CMS's live components or remote media.
 	const cleaned = studioPurifier?.sanitize(normaliseFormattingTags(html), {
 		ALLOWED_TAGS: [
@@ -50,9 +50,15 @@ export function cleanStudioStory(html: string): string {
 			'a',
 			'hr',
 			'pre',
-			'code'
+			'code',
+			...(articleMedia ? ['div'] : [])
 		],
-		ALLOWED_ATTR: ['href', 'title', 'start'],
+		ALLOWED_ATTR: [
+			'href',
+			'title',
+			'start',
+			...(articleMedia ? ['data-studio-media', 'data-media-align'] : [])
+		],
 		ALLOW_DATA_ATTR: false,
 		ALLOW_ARIA_ATTR: false
 	});

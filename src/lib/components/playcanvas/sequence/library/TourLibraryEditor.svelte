@@ -20,6 +20,7 @@
 	} from './tour-library';
 	import { TOUR_MEDIA_ACCEPT, type TourMediaRegistry } from './tour-media';
 	import { scrubDraft } from '../studio-fields.svelte';
+	import { orderedSvxTags } from '../svx-tags';
 
 	type PickRequest = { id: string; instanceId?: string };
 	type Tab = 'Articles' | 'Media' | 'Annotations';
@@ -30,6 +31,7 @@
 		library,
 		stopId,
 		instances,
+		modelTags = [],
 		registry,
 		onchange,
 		onpreview,
@@ -38,6 +40,7 @@
 		library?: TourLibrary;
 		stopId?: string | null;
 		instances: readonly { id: string; label: string }[];
+		modelTags?: readonly string[];
 		registry: TourMediaRegistry;
 		onchange: (library: TourLibrary) => void | boolean;
 		onpreview?: (annotation?: TourAnnotation) => void;
@@ -60,22 +63,30 @@
 	const items = $derived(library ?? empty);
 	const stop = $derived(libraryStop(library, stopId));
 	const tagOptions = $derived(
-		[
-			...new Set([...items.annotations.flatMap(({ tags }) => tags), ...(stop?.visibleTags ?? [])])
-		].sort((a, b) => a.localeCompare(b, 'en-GB'))
+		orderedSvxTags(
+			[
+				...modelTags,
+				...items.annotations.flatMap(({ tags }) => tags),
+				...(stop?.visibleTags ?? [])
+			],
+			items.sceneTags?.sortedTags
+		)
 	);
+	const useSceneTags = $derived(!!items.sceneTags || modelTags.length > 0);
 	$effect(() => {
 		const draft = tab === 'Annotations' && previewing ? annotation : null;
 		const saved = draft && items.annotations.find(({ id }) => id === draft.id);
-		const point = draft?.anchor.localPoint;
+		const anchor = draft?.anchor;
+		const point = anchor?.localPoint;
 		const valid = point?.every((value) => Number.isFinite(value) && Math.abs(value) <= 1e12);
 		if (draft && !valid) return;
-		const preview =
-			draft && point && valid
+		const preview: TourAnnotation | undefined =
+			draft && anchor && point && valid
 				? {
 						...(saved || { id: draft.id, title: 'Unsaved annotation', description: '', tags: [] }),
-						anchor: { instanceId: draft.anchor.instanceId, localPoint: [...point] as typeof point },
-						colour: draft.colour
+						anchor: { instanceId: anchor.instanceId, localPoint: [...point] as typeof point },
+						colour: draft.colour,
+						marker: draft.marker && { ...draft.marker, direction: [...draft.marker.direction] }
 					}
 				: undefined;
 		untrack(() => onpreview?.(preview));
@@ -116,7 +127,7 @@
 	function editArticle(id: string) {
 		const item = items.articles.find((entry) => entry.id === id);
 		article = item
-			? { ...item, mediaIds: [...item.mediaIds] }
+			? { ...item, mediaIds: [...item.mediaIds], links: item.links?.map((link) => ({ ...link })) }
 			: { id: crypto.randomUUID(), title: '', lead: '', text: '', mediaIds: [] };
 		error = '';
 	}
@@ -129,7 +140,18 @@
 	}
 
 	function mediaName(item: TourMedia) {
-		return item.file?.name ?? 'Codex tour diagram';
+		return item.caption || item.file?.name || item.source?.name || 'Codex tour diagram';
+	}
+
+	function parseTags(value: string) {
+		return [
+			...new Set(
+				value
+					.split(',')
+					.map((tag) => tag.trim())
+					.filter(Boolean)
+			)
+		];
 	}
 
 	async function localFile(event: Event, relink?: TourMedia) {
@@ -169,10 +191,13 @@
 		change(
 			{
 				...items,
-				stops:
-					updated.articleId || updated.visibleTags !== undefined || updated.placement === 'centre'
-						? [...other, updated]
-						: other
+				stops: Object.entries(updated).some(
+					([key, value]) => key !== 'stopId' && value !== undefined
+				)
+					? items.stops.some((entry) => entry.stopId === stopId)
+						? items.stops.map((entry) => (entry.stopId === stopId ? updated : entry))
+						: [...items.stops, updated]
+					: other
 			},
 			'Stop settings applied.'
 		);
@@ -195,8 +220,10 @@
 		previewing = false;
 		annotation = {
 			...item,
-			anchor: { ...item.anchor, localPoint: [...item.anchor.localPoint] },
-			tags: [...item.tags]
+			anchor: item.anchor && { ...item.anchor, localPoint: [...item.anchor.localPoint] },
+			tags: [...item.tags],
+			marker: item.marker && { ...item.marker, direction: [...item.marker.direction] },
+			mediaIds: item.mediaIds && [...item.mediaIds]
 		};
 		error = '';
 		tagDraft = item.tags.join(', ');
@@ -239,6 +266,133 @@
 
 <section id="tour-library-editor" class="studio-group min-w-0">
 	<h3>Tour library</h3>
+	<label class="studio-field">
+		<span>Default article placement</span>
+		<select
+			value={items.articlePlacement ?? 'side'}
+			onchange={(event) => {
+				const placement = event.currentTarget.value;
+				if (
+					placement === 'side' ||
+					placement === 'left' ||
+					placement === 'right' ||
+					placement === 'centre'
+				)
+					change({ ...items, articlePlacement: placement }, 'Default article placement applied.');
+			}}
+		>
+			<option value="side">Reading shelf</option>
+			<option value="left">Left panel</option>
+			<option value="right">Right panel</option>
+			<option value="centre">Centre overlay</option>
+		</select>
+	</label>
+	{#if items.media.some((item) => tourMediaKind(item) === 'audio')}
+		<label class="studio-field">
+			<span>Scene audio introduction</span>
+			<select
+				value={items.sceneNarrationId ?? ''}
+				onchange={(event) =>
+					change(
+						{
+							...items,
+							sceneNarrationId: event.currentTarget.value || undefined
+						},
+						'Audio introduction updated in the draft.'
+					)}
+			>
+				<option value="">None</option>
+				{#each items.media.filter((item) => tourMediaKind(item) === 'audio') as item (item.id)}
+					<option value={item.id}>{mediaName(item)}</option>
+				{/each}
+			</select>
+		</label>
+		<p class="studio-hint">
+			The reader chooses when to play the introduction. It is not a spatial sound or a timed cue.
+		</p>
+	{/if}
+	{#if useSceneTags || tagOptions.length}
+		<details class="studio-group">
+			<summary>Scene tag defaults</summary>
+			<form
+				class="studio-group"
+				aria-label="Scene tag defaults"
+				onsubmit={(event) => {
+					event.preventDefault();
+					const data = new FormData(event.currentTarget);
+					change(
+						{
+							...items,
+							sceneTags: {
+								activeTags: parseTags(String(data.get('active-tags') ?? '')),
+								sortedTags: parseTags(String(data.get('tag-order') ?? '')),
+								radioTags: data.has('radio-tags')
+							}
+						},
+						'Scene tag defaults applied to this reading list.'
+					);
+				}}
+			>
+				<label class="studio-field">
+					<span>Initially selected tags, separated by commas</span>
+					<input name="active-tags" value={items.sceneTags?.activeTags.join(', ') ?? ''} />
+				</label>
+				<label class="studio-field">
+					<span>Ordered tag labels, separated by commas</span>
+					<input name="tag-order" value={items.sceneTags?.sortedTags.join(', ') ?? ''} />
+				</label>
+				<p class="studio-hint">
+					Unlisted tags appear first in scene order, followed by listed tags in this order.
+				</p>
+				<label class="flex items-center gap-2">
+					<input name="radio-tags" type="checkbox" checked={items.sceneTags?.radioTags ?? false} />
+					A new choice replaces the reader’s tag selection
+				</label>
+				<button type="submit" class="studio-button">Apply tag defaults</button>
+			</form>
+		</details>
+	{/if}
+	{#if items.provenance}
+		{@const origin = items.provenance}
+		<details class="studio-group" open={!!origin.lead}>
+			<summary>
+				{origin.kind === 'tour' ? 'Authored Voyager tour' : 'Generated reading list'} · {origin.language}
+			</summary>
+			{#if origin.kind === 'tour'}
+				{#if origin.sourceTourIndex !== undefined}
+					<p class="studio-hint">Voyager tour {origin.sourceTourIndex + 1} in the source scene.</p>
+				{/if}
+				<form
+					class="studio-group"
+					onsubmit={(event) => {
+						event.preventDefault();
+						const data = new FormData(event.currentTarget);
+						change(
+							{
+								...items,
+								provenance: {
+									...origin,
+									lead: String(data.get('lead') ?? ''),
+									tags: parseTags(String(data.get('tags') ?? ''))
+								}
+							},
+							'Tour introduction applied to the draft.'
+						);
+					}}
+				>
+					<label class="studio-field">
+						<span>Tour introduction</span>
+						<textarea name="lead" rows="2" value={origin.lead ?? ''} maxlength="2000"></textarea>
+					</label>
+					<label class="studio-field">
+						<span>Tour tags, separated by commas</span>
+						<input name="tags" value={origin.tags?.join(', ') ?? ''} />
+					</label>
+					<button type="submit" class="studio-button">Apply tour introduction</button>
+				</form>
+			{/if}
+		</details>
+	{/if}
 	<div class="studio-actions" role="group" aria-label="Library views">
 		{#each tabs as item (item)}
 			<button
@@ -285,11 +439,27 @@
 						e.preventDefault();
 						if (article)
 							change(
-								{ ...items, articles: upsert(items.articles, article) },
+								{
+									...items,
+									articles: upsert(items.articles, {
+										...article,
+										tags: parseTags(
+											String(new FormData(e.currentTarget as HTMLFormElement).get('tags') ?? '')
+										)
+									})
+								},
 								'Article applied to the draft.'
 							);
 					}}
 				>
+					{#if article.origin}
+						<p class="studio-hint wrap-anywhere">
+							Voyager article: {article.origin.id} · {article.origin.language}
+						</p>
+					{/if}
+					{#if article.sourceUnavailable}
+						<p class="studio-hint">The referenced source article could not be opened in Studio.</p>
+					{/if}
 					<label class="studio-field"
 						><span>Title</span><input bind:value={article.title} maxlength="160" required /></label
 					>
@@ -297,16 +467,55 @@
 						><span>Lead</span><textarea bind:value={article.lead} maxlength="1000" rows="2"
 						></textarea></label
 					>
+					<label class="studio-field">
+						<span>Article tags, separated by commas</span>
+						<input name="tags" value={article.tags?.join(', ') ?? ''} />
+					</label>
 					<StudioContentField
 						text={article.text}
 						html={article.html}
 						label="Article body"
+						articleMedia={items.media.map((item) => ({ id: item.id, label: mediaName(item) }))}
 						onchange={({ text, html }) => {
-							if (article) Object.assign(article, { text, html });
+							if (article) Object.assign(article, { text, html, sourceUnavailable: undefined });
 						}}
 					/>
 					<label class="studio-field">
-						<span>Insert an attachment after the body</span>
+						<span>Add related reading</span>
+						<select
+							value=""
+							disabled={(article.links?.length ?? 0) >= MAX_ARTICLE_MEDIA}
+							onchange={(e: SelectEvent) => {
+								const target = items.articles.find(({ id }) => id === e.currentTarget.value);
+								if (article && target)
+									article.links = [
+										...(article.links ?? []),
+										{ label: target.title, articleId: target.id }
+									];
+								e.currentTarget.value = '';
+							}}
+						>
+							<option value="">Choose an article</option>
+							{#each items.articles.filter(({ id, origin }) => id !== article?.id && (!article?.origin || !origin || article.origin.language === origin.language)) as item (item.id)}
+								<option value={item.id}>{item.title}</option>
+							{/each}
+						</select>
+					</label>
+					{#each article.links ?? [] as link, index}
+						<label class="studio-field">
+							<span>Related reading label</span>
+							<input bind:value={link.label} required maxlength="500" />
+						</label>
+						<button
+							type="button"
+							class="studio-button"
+							onclick={() => article?.links?.splice(index, 1)}
+						>
+							Remove related reading
+						</button>
+					{/each}
+					<label class="studio-field">
+						<span>Attach after the body</span>
 						<select
 							value=""
 							disabled={article.mediaIds.length >= MAX_ARTICLE_MEDIA}
@@ -322,6 +531,7 @@
 							{/each}
 						</select>
 					</label>
+					<p class="studio-hint">Media already placed in the article will not repeat below it.</p>
 					{#if !items.media.length}<p class="studio-hint">Add a file in Media first.</p>{/if}
 					<ol class="space-y-2" aria-label="Article attachments">
 						{#each article.mediaIds as id, index (id)}
@@ -391,7 +601,9 @@
 					<option value="">None selected</option>
 					{#each items.media as item (item.id)}
 						<option value={item.id}
-							>{mediaName(item)}{registry.resolve(item) ? '' : ' (needs relinking)'}</option
+							>{mediaName(item)}{item.source || registry.resolve(item)
+								? ''
+								: ' (needs relinking)'}</option
 						>
 					{/each}
 				</select>
@@ -413,6 +625,11 @@
 					}}
 				>
 					<p class="font-semibold wrap-anywhere">{mediaName(media)}</p>
+					{#if media.source}
+						<p class="studio-hint">
+							Edition media · resolved in the reader, without storing a file link.
+						</p>
+					{/if}
 					{#if media.file && !registry.resolve(media)}
 						<label class="studio-field"
 							><span>Relink original file</span><input
@@ -440,7 +657,7 @@
 							><span>Alternative text</span><input
 								bind:value={media.alt}
 								maxlength="500"
-								required
+								required={!media.source}
 							/></label
 						>
 					{:else}
@@ -453,7 +670,7 @@
 								bind:value={media.transcript}
 								maxlength={MAX_STUDIO_CONTENT_TEXT_LENGTH}
 								rows="4"
-								required
+								required={!media.source}
 							></textarea></label
 						>
 					{/if}
@@ -474,7 +691,7 @@
 								maxlength={MAX_CAPTION_LENGTH}
 								rows="4"
 								spellcheck="false"
-								required={!media.silent}
+								required={!media.source && !media.silent}
 							></textarea></label
 						>
 					{/if}
@@ -518,22 +735,21 @@
 					onsubmit={(e: SubmitEvent) => {
 						e.preventDefault();
 						if (!annotation) return;
-						const tags = [
-							...new Set(
-								tagDraft
-									.split(',')
-									.map((tag) => tag.trim())
-									.filter(Boolean)
-							)
-						];
+						const tags = parseTags(tagDraft);
 						if (
 							change(
 								{ ...items, annotations: upsert(items.annotations, { ...annotation, tags }) },
 								'Annotation applied to the draft.'
 							)
-						) previewing = false;
+						)
+							previewing = false;
 					}}
 				>
+					{#if annotation.origin}
+						<p class="studio-hint wrap-anywhere">
+							Voyager annotation: {annotation.origin.id} · {annotation.origin.language}
+						</p>
+					{/if}
 					<label class="studio-field"
 						><span>Title</span><input
 							bind:value={annotation.title}
@@ -585,23 +801,67 @@
 								>{/each}
 						</select>
 					</label>
+					<label class="flex items-center gap-2">
+						<input
+							type="checkbox"
+							checked={annotation.visible !== false}
+							onchange={(e: InputEvent) => {
+								if (annotation) annotation.visible = e.currentTarget.checked;
+							}}
+						/>
+						Show by default when there is no tag filter
+					</label>
 					<label class="studio-field">
-						<span>Object instance</span>
+						<span>Attach annotation media</span>
 						<select
-							value={annotation.anchor.instanceId}
+							value=""
+							disabled={(annotation.mediaIds?.length ?? 0) >= MAX_ARTICLE_MEDIA}
 							onchange={(e: SelectEvent) => {
-								cancelPick();
-								if (annotation) {
-									annotation.anchor.instanceId = e.currentTarget.value;
-									previewing = true;
-								}
+								const id = e.currentTarget.value;
+								if (annotation && id) annotation.mediaIds = [...(annotation.mediaIds ?? []), id];
+								e.currentTarget.value = '';
 							}}
 						>
-							{#each instances as item (item.id)}<option value={item.id}>{item.label}</option
-								>{/each}
+							<option value="">Choose media</option>
+							{#each items.media.filter(({ id }) => !annotation?.mediaIds?.includes(id)) as item (item.id)}
+								<option value={item.id}>{mediaName(item)}</option>
+							{/each}
 						</select>
 					</label>
-					{#if onpick}
+					{#each annotation.mediaIds ?? [] as id (id)}
+						{@const item = items.media.find((item) => item.id === id)}
+						<button
+							type="button"
+							class="studio-button"
+							onclick={() => {
+								if (annotation)
+									annotation.mediaIds = annotation.mediaIds?.filter((value) => value !== id);
+							}}>Remove {item ? mediaName(item) : 'annotation attachment'}</button
+						>
+					{/each}
+					{#if annotation.anchor}
+						<label class="studio-field">
+							<span>Object instance</span>
+							<select
+								value={annotation.anchor.instanceId}
+								onchange={(e: SelectEvent) => {
+									cancelPick();
+									if (annotation?.anchor) {
+										annotation.anchor.instanceId = e.currentTarget.value;
+										previewing = true;
+									}
+								}}
+							>
+								{#each instances as item (item.id)}<option value={item.id}>{item.label}</option
+									>{/each}
+							</select>
+						</label>
+					{:else}
+						<p class="studio-hint">
+							The source annotation is readable but has no matching Studio position.
+						</p>
+					{/if}
+					{#if onpick && instances.length}
 						<button
 							type="button"
 							class="studio-button"
@@ -609,7 +869,7 @@
 							onclick={() => {
 								if (pending) cancelPick();
 								else if (annotation) {
-									pending = { id: crypto.randomUUID(), instanceId: annotation.anchor.instanceId };
+									pending = { id: crypto.randomUUID(), instanceId: annotation.anchor?.instanceId };
 									onpick?.(pending);
 								}
 							}}>{pending ? 'Cancel surface pick' : 'Choose point on object'}</button
@@ -618,28 +878,102 @@
 								Select a visible point on the chosen object, or cancel to keep its coordinates.
 							</p>{/if}
 					{/if}
-					<fieldset class="space-y-2">
-						<legend class="text-sm">Source coordinates</legend>
-						<div class="grid grid-cols-3 gap-2">
-							{#each axes as axis, index (axis)}
-								<label class="studio-field"
-									><span>{axis}</span><input
-										type="number"
-										step="any"
-										min="-1000000000000"
-										max="1000000000000"
-										bind:value={annotation.anchor.localPoint[index]}
-										oninput={() => (previewing = true)}
-										{@attach scrubDraft(0.01)}
-										required
-									/></label
-								>
-							{/each}
-						</div>
-					</fieldset>
+					{#if annotation.anchor}
+						{@const anchor = annotation.anchor}
+						<fieldset class="space-y-2">
+							<legend class="text-sm">Source coordinates</legend>
+							<div class="grid grid-cols-3 gap-2">
+								{#each axes as axis, index (axis)}
+									<label class="studio-field"
+										><span>{axis}</span><input
+											type="number"
+											step="any"
+											min="-1000000000000"
+											max="1000000000000"
+											bind:value={anchor.localPoint[index]}
+											oninput={() => (previewing = true)}
+											{@attach scrubDraft(0.01)}
+											required
+										/></label
+									>
+								{/each}
+							</div>
+						</fieldset>
+					{/if}
+					{#if annotation.marker}
+						{@const marker = annotation.marker}
+						<fieldset class="studio-group">
+							<legend class="text-sm">Source marker</legend>
+							<label class="studio-field">
+								<span>Style</span>
+								<select bind:value={marker.style} onchange={() => (previewing = true)}>
+									<option value="Standard">Standard stem</option>
+									<option value="Extended">Extended stem</option>
+									<option value="Circle">Circle pin</option>
+								</select>
+							</label>
+							<div class="studio-xyz" aria-label="Marker direction">
+								{#each axes as axis, index (axis)}
+									<label class="studio-field">
+										<span>Direction {axis}</span>
+										<input
+											type="number"
+											min="-1000000000000"
+											max="1000000000000"
+											step="any"
+											bind:value={marker.direction[index]}
+											oninput={() => (previewing = true)}
+											{@attach scrubDraft(0.01)}
+											required
+										/>
+									</label>
+								{/each}
+							</div>
+							<label class="studio-field">
+								<span>Stem length (source units)</span>
+								<input
+									type="number"
+									min="0"
+									max="1000000000000"
+									step="any"
+									bind:value={marker.scale}
+									oninput={() => (previewing = true)}
+									{@attach scrubDraft(0.01)}
+									required
+								/>
+							</label>
+							<label class="studio-field">
+								<span>Stem offset (source units)</span>
+								<input
+									type="number"
+									min="-1000000000000"
+									max="1000000000000"
+									step="any"
+									bind:value={marker.offset}
+									oninput={() => (previewing = true)}
+									{@attach scrubDraft(0.01)}
+									required
+								/>
+							</label>
+							<p class="studio-hint">
+								Studio projects an accessible marker and stem. It does not reproduce Voyager’s
+								adaptive sprite geometry.
+							</p>
+						</fieldset>
+					{/if}
+					{#if annotation.viewId}
+						<p class="studio-hint wrap-anywhere">Source viewpoint: {annotation.viewId}</p>
+						<button
+							type="button"
+							class="studio-button"
+							onclick={() => {
+								if (annotation) annotation.viewId = undefined;
+							}}>Unlink source viewpoint</button
+						>
+					{/if}
 					<p class="studio-hint">
-						Colour and position preview on the stage. Apply to keep the edit. Use Edit anchors
-						to see markers hidden by this step’s filter.
+						Colour and position preview on the stage. Apply to keep the edit. Use Edit anchors to
+						see markers hidden by this step’s filter.
 					</p>
 					<div class="studio-actions">
 						<button type="submit" class="studio-button btn-primary" disabled={!!pending}
@@ -663,41 +997,135 @@
 
 	{#if stopId}
 		<details class="studio-group">
-			<summary>Article and annotations at this stop</summary>
+			<summary>Reading and annotations at this stop</summary>
+			{#if stop?.origin}
+				<p class="studio-hint wrap-anywhere">
+					Voyager source: {stop.origin.id} · {stop.origin.language}
+				</p>
+			{/if}
+			<label class="studio-field">
+				<span>Scene description</span>
+				<textarea
+					value={stop?.altText ?? ''}
+					maxlength="2000"
+					rows="2"
+					onchange={(event) => updateStop({ altText: event.currentTarget.value || undefined })}
+				></textarea>
+			</label>
 			<label class="studio-field">
 				<span>Open an article at this stop</span>
 				<select
 					value={stop?.articleId ?? ''}
 					onchange={(e: SelectEvent) =>
-						updateStop({ articleId: e.currentTarget.value || undefined })}
+						updateStop({
+							articleId: e.currentTarget.value || undefined,
+							articleEnabled: !!e.currentTarget.value
+						})}
 				>
 					<option value="">None</option>
 					{#each items.articles as item (item.id)}<option value={item.id}>{item.title}</option
 						>{/each}
 				</select>
 			</label>
+			{#if stop?.articleId}
+				<label class="flex items-center gap-2">
+					<input
+						type="checkbox"
+						checked={stop.articleEnabled !== false}
+						onchange={(e: InputEvent) => updateStop({ articleEnabled: e.currentTarget.checked })}
+					/>
+					Show the article on arrival
+				</label>
+			{/if}
 			<label class="studio-field">
 				<span>Article placement</span>
 				<select
-					value={stop?.placement ?? 'side'}
-					onchange={(e: SelectEvent) =>
-						updateStop({ placement: e.currentTarget.value === 'centre' ? 'centre' : 'side' })}
+					value={stop?.placement ?? ''}
+					onchange={(e: SelectEvent) => {
+						const placement = e.currentTarget.value;
+						if (!placement) updateStop({ placement: undefined });
+						if (
+							placement === 'centre' ||
+							placement === 'left' ||
+							placement === 'right' ||
+							placement === 'side'
+						)
+							updateStop({ placement });
+					}}
 				>
-					<option value="side">Side panel</option>
+					<option value="">Use the reader default</option>
+					<option value="side">Reading shelf</option>
+					<option value="left">Left panel</option>
+					<option value="right">Right panel</option>
 					<option value="centre">Centre overlay</option>
 				</select>
+			</label>
+			<label class="studio-field">
+				<span>Feature an annotation</span>
+				<select
+					value={stop?.annotationId ?? ''}
+					onchange={(e: SelectEvent) =>
+						updateStop({ annotationId: e.currentTarget.value || undefined })}
+				>
+					<option value="">None</option>
+					{#each items.annotations.filter(({ origin }) => !stop?.origin || !origin || stop.origin.language === origin.language) as item (item.id)}
+						<option value={item.id}>{item.title}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="studio-field">
+				<span>Reader controlled narration</span>
+				<select
+					value={stop?.narrationId ?? ''}
+					onchange={(e: SelectEvent) =>
+						updateStop({ narrationId: e.currentTarget.value || undefined })}
+				>
+					<option value="">None</option>
+					{#each items.media.filter((item) => tourMediaKind(item) === 'audio') as item (item.id)}
+						<option value={item.id}>{mediaName(item)}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="flex items-center gap-2">
+				<input
+					type="checkbox"
+					checked={stop?.annotationsVisible !== false}
+					onchange={(e: InputEvent) => updateStop({ annotationsVisible: e.currentTarget.checked })}
+				/>
+				Show annotations at this stop
 			</label>
 			<label class="flex items-center gap-2"
 				><input
 					type="checkbox"
 					checked={stop?.visibleTags === undefined}
+					disabled={!useSceneTags && stop?.annotationsVisible === false}
 					onchange={(e: InputEvent) =>
-						updateStop({ visibleTags: e.currentTarget.checked ? undefined : [] })}
-				/> Show all annotations</label
+						updateStop({
+							visibleTags: e.currentTarget.checked
+								? undefined
+								: [...(items.sceneTags?.activeTags ?? [])]
+						})}
+				/>
+				{useSceneTags
+					? 'Use scene tag defaults at this step'
+					: 'Use default annotation visibility'}</label
 			>
 			{#if stop?.visibleTags !== undefined}
-				<fieldset class="space-y-2">
-					<legend class="text-sm">Show annotations matching these tags</legend>
+				<fieldset class="space-y-2" disabled={!useSceneTags && stop.annotationsVisible === false}>
+					<legend class="text-sm"
+						>{useSceneTags
+							? 'Active tags at this step'
+							: 'Show annotations matching these tags'}</legend
+					>
+					<label class="flex items-center gap-2">
+						<input
+							type="checkbox"
+							checked={stop.showUntagged ?? !!items.sceneTags}
+							disabled={stop.annotationsVisible === false}
+							onchange={(e: InputEvent) => updateStop({ showUntagged: e.currentTarget.checked })}
+						/>
+						Include annotations without tags
+					</label>
 					{#each tagOptions as tag (tag)}
 						<label class="flex items-center gap-2"
 							><input
@@ -715,9 +1143,15 @@
 							{tag}</label
 						>
 					{/each}
-					{#if !stop.visibleTags.length}<p class="studio-hint">
-							No annotations will appear at this stop.
-						</p>{/if}
+					{#if !stop.visibleTags.length}
+						<p class="studio-hint">
+							{useSceneTags
+								? 'No tagged models or annotations match this selection.'
+								: stop.showUntagged
+									? 'Only untagged annotations match.'
+									: 'No annotations match.'}
+						</p>
+					{/if}
 				</fieldset>
 			{/if}
 		</details>

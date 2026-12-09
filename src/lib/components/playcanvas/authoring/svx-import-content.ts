@@ -3,6 +3,7 @@ import { safeContentImageUrl } from '$lib/utils/content-components';
 import { base } from '$app/paths';
 import { dev } from '$app/environment';
 import { PUBLIC_ASSET_BASE_URL } from '$env/static/public';
+import { sanitizeStudioContent } from '../content/studio-content';
 
 export const object = (value: unknown): Record<string, unknown> =>
 	value && typeof value === 'object' && !Array.isArray(value)
@@ -10,6 +11,69 @@ export const object = (value: unknown): Record<string, unknown> =>
 		: {};
 export const array = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 export const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+export function omitSvxTransport(value: string) {
+	return value.replace(
+		/(?:[\w+.-]+:)?\/\/[^\s"'<>]+|\/api\/files\/[^\s"'<>]+|eyJ[\w-]+\.[\w-]+\.[\w-]+/gi,
+		'[link omitted]'
+	);
+}
+
+export function studioArticleContent(
+	html: string,
+	rewriteLink: (uri: string, label: string) => string | undefined
+) {
+	const purifier = createDOMPurify(window);
+	const fragment = purifier.sanitize(html, {
+		RETURN_DOM_FRAGMENT: true,
+		ALLOWED_TAGS: [
+			'p', 'div', 'span', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'strong', 'em', 'b', 'i',
+			'ul', 'ol', 'li', 'br', 'a', 'figure', 'figcaption', 'img', 'audio', 'video', 'source',
+			'table', 'thead', 'tbody', 'tr', 'th', 'td', 'pre', 'code'
+		],
+		ALLOWED_ATTR: ['src', 'alt', 'title', 'href'],
+		ALLOW_DATA_ATTR: false,
+		ALLOW_ARIA_ATTR: false
+	});
+	const media = Array.from(fragment.querySelectorAll('img, audio, video')).flatMap<{
+		kind: 'image' | 'audio' | 'video'; uri: string; alt: string; caption: string
+	}>((element) => {
+		const tag = element.tagName.toLowerCase();
+		if (tag !== 'img' && tag !== 'audio' && tag !== 'video') return [];
+		const uri = element.getAttribute('src') || element.querySelector('source[src]')?.getAttribute('src');
+		if (!uri) return [];
+		const caption = element.closest('figure')?.querySelector('figcaption')?.textContent?.trim() || '';
+		return [{
+			kind: tag === 'img' ? 'image' : tag,
+			uri,
+			alt: omitSvxTransport(element.getAttribute('alt') || ''),
+			caption: omitSvxTransport(caption)
+		}];
+	});
+	for (const element of fragment.querySelectorAll('img, audio, video')) element.remove();
+	for (const element of fragment.querySelectorAll('a[href]')) {
+		const uri = element.getAttribute('href') || '';
+		const label = omitSvxTransport(element.textContent?.trim() || 'Related article');
+		const replacement = rewriteLink(uri, label);
+		if (replacement) element.setAttribute('href', replacement);
+		else element.removeAttribute('href');
+	}
+	const nodes = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+	while (nodes.nextNode()) {
+		const node = nodes.currentNode;
+		node.textContent = omitSvxTransport(node.textContent || '');
+	}
+	for (const element of fragment.querySelectorAll('[title]'))
+		element.setAttribute('title', omitSvxTransport(element.getAttribute('title') || ''));
+	const wrapper = document.createElement('div');
+	wrapper.append(fragment);
+	const formatted = sanitizeStudioContent(wrapper.innerHTML);
+	for (const element of wrapper.querySelectorAll('br, p, h1, h2, h3, h4, li, blockquote, tr, figcaption'))
+		element.append(document.createTextNode('\n'));
+	for (const element of wrapper.querySelectorAll('td, th')) element.append(document.createTextNode('\t'));
+	const plain = omitSvxTransport(wrapper.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+	return { text: plain, html: formatted, media };
+}
 
 /** Transport only: never replace canonical provenance or persist these development URLs. */
 export function publishedSvxTransportUrl(value: string): string {
@@ -91,6 +155,69 @@ export function editionUrl(value: string, base: string, root: URL): URL {
 	)
 		throw new Error('An edition asset is outside the public edition directory.');
 	return url;
+}
+
+/** Standalone import accepts a published edition location, not an arbitrary network endpoint. */
+export function publishedStudioSource(value: string) {
+	if (/[\\\u0000-\u001f]|%(?:2e|2f|5c|25)|\/\.{1,2}(?:\/|$)/i.test(value))
+		throw new Error('The publication path is not canonical.');
+	const url = /^https:\/\//i.test(value) ? sourceUrl(value, 'https://api.pure3d.eu/') : null;
+	if (!url || !/\.svx\.json$/i.test(url.pathname) || url.hash)
+		throw new Error('Enter the HTTPS address of a published edition’s SVX file.');
+	for (const base of new Set([
+		'https://api.pure3d.eu/assets/',
+		PUBLIC_ASSET_BASE_URL ? `${PUBLIC_ASSET_BASE_URL.replace(/\/$/, '')}/` : ''
+	])) {
+		if (!base) continue;
+		const prefix = sourceUrl(base, 'https://api.pure3d.eu/');
+		if (!prefix || url.origin !== prefix.origin || !url.pathname.startsWith(prefix.pathname)) continue;
+		const coordinate = /^project\/[1-9]\d*\/edition\/[1-9]\d*\//.exec(url.pathname.slice(prefix.pathname.length));
+		if (!coordinate) continue;
+		const root = new URL(coordinate[0], prefix);
+		return { url: editionUrl(url.href, root.href, root), root };
+	}
+	throw new Error('Use an SVX file in the public PURE3D edition directory.');
+}
+
+export async function readSvxBlob(url: string | URL, signal: AbortSignal, limit: number) {
+	const response = await fetch(url, {
+		signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
+		cache: 'no-store',
+		credentials: 'omit',
+		referrerPolicy: 'no-referrer',
+		redirect: 'error'
+	});
+	if (!response.ok || !response.body) throw new Error('The edition file could not be read.');
+	const reader = response.body.getReader();
+	const chunks: Uint8Array<ArrayBuffer>[] = [];
+	let size = 0;
+	try {
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) return new Blob(chunks);
+			size += value.byteLength;
+			if (size > limit) throw new Error('The edition file exceeds Studio’s size limit.');
+			chunks.push(value.slice());
+		}
+	} finally {
+		await reader.cancel();
+	}
+}
+
+export async function materialiseSvxOverlay(
+	blob: Blob, filename: string, registry: Set<string>, signal: AbortSignal
+) {
+	const bytes = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+	const match = (...values: number[]) => values.every((value, index) => bytes[index] === value);
+	const mime = match(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) ? 'image/png' :
+		match(0xff, 0xd8, 0xff) ? 'image/jpeg' :
+		match(0x52, 0x49, 0x46, 0x46) &&
+			bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50 ? 'image/webp' : '';
+	if (!mime) throw new Error('The saved zone overlay is not a supported raster image.');
+	signal.throwIfAborted();
+	const url = URL.createObjectURL(blob.slice(0, blob.size, mime));
+	registry.add(url);
+	return { url, filename };
 }
 
 export async function boundedText(url: URL, signal: AbortSignal, limit: number): Promise<string> {

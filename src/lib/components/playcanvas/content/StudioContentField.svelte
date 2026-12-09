@@ -1,5 +1,6 @@
 <script lang="ts">
 	import RichTextEditor from '$lib/components/ui/RichTextEditor.svelte';
+	import { cleanStudioArticle, type StudioMediaChoice } from './studio-article';
 	import {
 		MAX_STUDIO_CONTENT_HTML_LENGTH,
 		MAX_STUDIO_CONTENT_TEXT_LENGTH,
@@ -11,16 +12,21 @@
 		text,
 		html,
 		label = 'Story',
+		articleMedia,
 		onchange
 	}: {
 		text: string;
 		html?: string;
 		label?: string;
+		articleMedia?: readonly StudioMediaChoice[];
 		onchange: (content: { text: string; html: string }) => void;
 	} = $props();
 
 	const labelId = $props.id();
-	const content = $derived((html && sanitizeStudioContent(html)) || studioTextAsHtml(text));
+	const content = $derived(
+		(html && (articleMedia ? cleanStudioArticle(html) : sanitizeStudioContent(html))) ||
+			studioTextAsHtml(text)
+	);
 	let overLimit = $state(false);
 </script>
 
@@ -28,6 +34,7 @@
 	<p id={labelId} class="text-sm font-medium">{label}</p>
 	<RichTextEditor
 		localStory
+		localArticleMedia={articleMedia}
 		labelledBy={labelId}
 		{content}
 		minHeight="8rem"

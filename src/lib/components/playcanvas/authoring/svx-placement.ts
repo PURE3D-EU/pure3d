@@ -138,7 +138,10 @@ export function svxPlacement(source: Record<string, unknown>) {
 		const p = position.toArray();
 		const s = scale.divideScalar(metresPerUnit).toArray();
 		if (!point(p) || s.some((v) => !finite(v) || v < 0.000001 || v > 10_000)) return null;
-		const opacity = state.get(`model/${node.modelIndex}/opacity`) ?? object(data.material).opacity;
+		const override = state.get(`model/${node.modelIndex}/override`) ?? (data.material !== undefined);
+		const opacity = override === true
+			? state.get(`model/${node.modelIndex}/opacity`) ?? object(data.material).opacity
+			: undefined;
 		const visible = state.get(`model/${node.modelIndex}/visible`) ?? data.visible;
 		const baseline: SequenceTransform = {
 			position: p,
@@ -163,6 +166,7 @@ export function svxPlacement(source: Record<string, unknown>) {
 		const { nodeIndex, path } = cameraPaths[0];
 		const index = Number(object(nodes[nodeIndex]).camera);
 		if (!cameras[index]) return null;
+		const cameraRecord = object(cameras[index]);
 		const prefix = `scenes/${sceneIndex}/setup/navigation/`;
 		const navigation = object(setup.navigation);
 		const enabled = state.get(`${prefix}enabled`) ?? navigation.enabled ?? true;
@@ -170,15 +174,19 @@ export function svxPlacement(source: Record<string, unknown>) {
 		let matrix: Matrix4 | null;
 		let distance: number;
 		if (enabled && type === 'Orbit') {
-			const orbit = state.get(`${prefix}orbit`) ?? object(navigation.orbit).orbit;
-			const offset = state.get(`${prefix}offset`) ?? object(navigation.orbit).offset;
+			const settings = object(navigation.orbit);
+			const orbit = state.get(`${prefix}orbit`) ?? settings.orbit;
+			const offset = state.get(`${prefix}offset`) ?? settings.offset;
 			const orientation = angles(orbit, 'ZYX');
 			if (!orientation || !point(offset) || offset[2] <= 0) return null;
-			distance = offset[2];
+			const maximum = settings.maxOffset ?? [0, 0, 1000];
+			if (cameraRecord.type === 'orthographic' && (!point(maximum) || maximum[2] <= 0))
+				return null;
+			distance = cameraRecord.type === 'orthographic' ? (maximum as SequencePoint)[2] : offset[2];
 			const parent = world(path.slice(0, -1), state);
 			if (!parent) return null;
 			matrix = parent.multiply(new Matrix4().compose(
-				vector(offset).applyQuaternion(orientation),
+				new Vector3(offset[0], offset[1], distance).applyQuaternion(orientation),
 				orientation,
 				new Vector3(1, 1, 1)
 			));
@@ -189,9 +197,13 @@ export function svxPlacement(source: Record<string, unknown>) {
 		if (!matrix) return null;
 		const position = new Vector3().setFromMatrixPosition(matrix).toArray();
 		const target = new Vector3(0, 0, -distance).applyMatrix4(matrix).toArray();
-		return point(position) && point(target) && vector(position).distanceToSquared(vector(target)) > 1e-20
-			? { position, target }
-			: null;
+		const up = new Vector3(0, 1, 0).transformDirection(matrix).toArray();
+		const fov = state.get(`camera/${index}/fov`) ?? object(cameraRecord.perspective).yfov;
+		if (!point(position) || !point(target) || !point(up)) return null;
+		const look = vector(target).sub(vector(position));
+		if (look.lengthSq() <= 1e-20 || vector(up).lengthSq() <= 1e-20 ||
+			Math.abs(look.normalize().dot(vector(up))) > 1 - 1e-8) return null;
+		return { position, target, up, ...(typeof fov === 'number' && fov >= 1 && fov <= 150 ? { fov } : {}) };
 	};
 	return { sceneIndex, sceneCount: scenes.length, setup, modelNodes, instance, anchor, camera };
 }

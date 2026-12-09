@@ -32,10 +32,12 @@ view, even when playback is paused.
   a timed step makes a manual copy instead of inventing a time on the ruler.
   Step edits, including deletion, can be undone.
 - The **Tour library** holds reusable articles, accessible media and mesh
-  annotations. Link an article to the current step or a marker. Attach
-  images with alt text, audio with a transcript, or video with a transcript
-  or description and optional English WebVTT. Put annotations into tags and
-  choose which groups appear at the step. Preview by choosing **Read tour**.
+  annotations. Link an article to the current step or a marker. Add images with
+  alt text, audio with a transcript, or video with a transcript or description
+  and captions where needed. Choose media in **Article body** to insert it
+  between text; select a placement to move or align it. Legacy attachments can
+  stay below the body. Put annotations into tags and choose which groups
+  appear at the step. Preview by choosing **Read tour**.
 - **Step inspection** sets a mesh’s display material, clipping plane or
   two-point tape separately from its baseline settings. To place a surface
   annotation or tape, use a visible mesh; splats do not provide a pickable
@@ -50,22 +52,55 @@ view, even when playback is paused.
   local files when prompted. Nothing is published or changed in the source
   edition.
 
-## Scope against the Voyager training handout
+## Light, orient and add sound to a scene
 
-Page numbers are the printed footer numbers in _Voyager Story Training Material_,
-v5.2 (28 May 2024), not the PDF page indexes.
+- In **Scene setup**, select **Scene** rather than a model. Under **Scene rendering → Environment
+  lights (HDR)**, enable a built-in light map and adjust its intensity or rotation. HDR lighting
+  changes mesh illumination and reflections, not the backdrop or the colours baked into splats.
+- Under **Environment → Scene compass and sunlight**, set the north offset or orbit to the intended
+  direction and select **Use current view as north**. The compass follows the live camera in Studio
+  and Read Tour. Its default north is scene −Z, not a geographic reading. Set latitude and longitude,
+  enable the sun, then choose a date and time in UTC. The solar light uses the same scene north.
+  This is a geometric sunlight simulation, not a survey of the model or a reconstruction of weather.
+- In **Tour timeline**, add an audio cue with a public HTTPS recording and a transcript. Choose
+  **Narration** for unpositioned playback or **Positional sound** to place a sound at a scene point
+  (metres) or on a model (file units from its origin). A model sound follows the model’s placement
+  and calibration; it is silent until the model is loaded. Removing the model converts its cue to
+  narration without losing the recording or transcript. **Reference distance** sets where the
+  sound begins to fade as the camera moves away. The recording host must allow cross-origin access
+  for positional sound. Select **Enable audio**, then play the timeline or tour; pause, seek and
+  mute control cue playback. Captions remain available without sound.
 
-| Handout                        | Studio equivalent and limits                                                                                                                                                                                                                                                 |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| §1–2, pp. 4–5                  | Scene outline, stage, properties, step panel, timeline and reader; scene title and baseline camera capture. Studio is a different workspace, not a Voyager UI clone.                                                                                                         |
-| §3, p. 6; §5.2–5.4, pp. 11–14  | Session media library, ordered rich articles with leads, links and accessible media. The worked tour includes a diagram only; no copy of the handout’s images, recordings or text. Media is attached below articles, not positioned freely within text.                      |
-| §4, pp. 7–9; §5.5, p. 15       | Place/reposition named mesh annotations and connect them to reusable articles. Marker position follows the model rather than a screen pixel.                                                                                                                                 |
-| §5.6, p. 16; Part II §1, p. 21 | Choose a side article or dismissible centre detail for each step. No claim of Voyager’s global Left/Right settings.                                                                                                                                                          |
-| §6, pp. 17–20                  | Indexed steps, named camera/scene capture, recapture, reorder, duplicate, delete, manual reader navigation and timed playback with waits. No Voyager snapshot or archive format conversion is implied.                                                                       |
-| Part II §2, p. 22              | Authors may attach their own transcribed introduction to the opening article or use an existing narration cue. No published recording or invented transcript is shipped with this sample.                                                                                    |
-| Part II §3–5, pp. 23–26        | A visibility change reveals a second placement of the very same manuscript mesh. Two independent annotation groups demonstrate step filtering. This is not the house/map pair or a new artefact; grouping filters annotations independently of the model visibility control. |
-| Part II §6, p. 26              | Wireframe and clay provide alternate readings of the manuscript. Studio also offers mesh X-ray and normals; these do not infer missing geometry.                                                                                                                             |
-| Part II §7–8, pp. 27–28        | Clipping and model-local tape persist at their respective steps. The sample tape connects two locations from the public 3D scene, not a known physical span. Clipping is single-plane, uncapped and mesh-only.                                                               |
+## Feature requirements from the Voyager training handout
+
+This is a capability comparison, not a requirement to reproduce the exercise.
+Evidence: the original 29-page [Zenodo handout](https://zenodo.org/records/14197229),
+_Voyager Story Training Material_, v5.2 (28 May 2024), for Voyager v0.39.0.
+Page references below are the printed footer numbers. The pages and native
+author → archive validation → reader code were inspected directly; the matrix
+does not claim a browser walkthrough or scientific validation. The final focused
+Node Svelte check for tour creation and capture exited 0 with no errors or
+warnings. Playback and saving then reopening a draft were not exercised. The separate
+[published SVX census](studio-svx-coverage.md) concerns later catalogue data
+and import fidelity, not requirements from this handout.
+
+| Authorable capability                                                                                    | Printed pages  | Studio status and boundary                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name a scene; save a distinct opening view                                                               | 4–5            | **Implemented.** Scene setup captures the starting camera separately from tour steps.                                                                                                                                                                                                                                                                                                                                         |
+| Reuse uploaded images, audio and video                                                                   | 6, 11, 14      | **Implemented with limits.** The library keeps vetted session and edition references. JSON does not contain binaries; local files must be relinked. Voyager folder management is not reproduced.                                                                                                                                                                                                                              |
+| Place and move annotations; edit names, descriptive lead, image, alt text and credit; link to an article | 7–9, 15, 23–24 | **Implemented with differences.** Mesh anchors, description, linked articles and image details are editable and appear in the reader. Studio pins, stems and reading cards do not reproduce the exact Voyager Standard and Extended sprites.                                                                                                                                                                                  |
+| Create rich articles and show a lead in the article index; add ordinary hyperlinks                       | 10–14          | **Implemented.** The article index uses the article’s lead, independently of annotation descriptions. Safe links open separately; private file and signed URLs are not authoring inputs.                                                                                                                                                                                                                                      |
+| Place media amongst prose; reposition and align an image; play article audio/video                       | 11–14          | **Implemented with limits.** Insert vetted media at the text cursor, then move or align the block with keyboard controls. At a nested list or quote, insertion uses the following top-level boundary. Right and left images align beside prose where space permits. No arbitrary pixel width, iframe, raw media HTML or imported free-form layout. Existing below-body attachments still render unless already placed inline. |
+| Set the default Left/Right/Overlay article position; override it for one step                            | 16, 21         | **Implemented.** The baseline applies when no step placement is specified. A step can change it without changing the default; narrow layouts use the reading shelf.                                                                                                                                                                                                                                                           |
+| Create a named tour; add, capture, update, reorder, delete and read named steps                          | 17–20          | **Implemented.** **File → Create tour** adds another named, independent tour in the same archive. It copies the current scene and library, not the existing steps, tracks, cues, opening actions or tour introduction. Existing authored lists and generated indexes remain separate. |
+| Choose which categories of scene state are captured per tour                                             | 17, 25         | **Implemented with differences.** **Tour steps → Snapshot configuration** sets which groups to capture or recapture. New tours start with Reader and Navigation; other choices are Interface, Viewer, Tape, Slicer, Audio, Models and Scene environment. Recapture leaves unselected groups alone, and older drafts without a selection keep their original capture behaviour. Tour selection is explicit; snapshots do not jump to another tour. |
+| Define a reader-triggered audio introduction independently of the tour clock                             | 22             | **Implemented.** Assign a vetted audio item as the scene introduction and play it from the reader index. It does not autoplay or use spatial positioning, and closes with the index.                                                                                                                                                                                                                                          |
+| Place multiple models; switch visibility per step; share tags between models and annotations             | 23–26          | **Implemented.** Native model instances have explicit visibility, tag matching and optional fading; annotations have independent visibility and tags. Capturing a model records its visibility and opacity before tag filtering, so reader choices do not turn temporary hiding or fading into saved step settings. |
+| Change display modes during a tour                                                                       | 26             | **Implemented with differences.** Mesh wireframe, clay, X-ray and normal display are editable; appearance is not an exact Voyager material rendering.                                                                                                                                                                                                                                                                         |
+| Record a slice and a measurement at one step, then turn them off; respect real scale                     | 27–28          | **Implemented with limits.** Persist mesh clipping and two-point tape separately from the baseline. Clipping is uncapped and does not create missing geometry; physical distances depend on correct calibration.                                                                                                                                                                                                              |
+
+Compass, spatial sound and lighting controls are separate Studio work, not
+requirements inferred from this PDF.
 
 ## Source and dependencies
 
