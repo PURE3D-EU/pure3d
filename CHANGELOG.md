@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.11.0 - 2026-12-09
+
+### Features
+
+- link editions and their collections both ways (#135) (1e45c22f)
+- expand Voyager scene authoring and restore releases (#137) (a1e733bd)
+- resend pending subscription confirmations (23d30b86)
+- project Voyager scenes into edition drafts (bbb5f101)
+- build an editable PURE3D Studio (f9ac91be)
+- update categories across forms (709776eb)
+- make post covers optional (3c45210b)
+
+### Fixes
+
+- resolve legacy article media and defer file size lookups (661718d0)
+- resolve embedded edition media (ffecd9ae)
+
+### Maintenance
+
+- test(feedback): prove thank-you and admin emails send end to end (#136) (379ed5c5)
+
 ## v2.10.1 - 2026-11-26
 
 ### Fixes
