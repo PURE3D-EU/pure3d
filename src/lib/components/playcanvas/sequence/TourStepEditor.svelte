@@ -1,7 +1,12 @@
 <script lang="ts">
+	import Camera from '~icons/ph/camera';
+	import Clock from '~icons/ph/clock';
+	import Eye from '~icons/ph/eye';
+	import Flag from '~icons/ph/flag';
 	import type { Snippet } from 'svelte';
 	import type { SequenceDocument, SequenceStop } from './sequence-model';
 	import { studioFields } from './studio-fields.svelte';
+	import TourTransitionEditor from './library/TourTransitionEditor.svelte';
 
 	let {
 		doc,
@@ -57,7 +62,7 @@
 </script>
 
 <section id="tour-step-editor" class="studio-group">
-	<h3>Tour steps</h3>
+	<h3 class="studio-glyph-title"><Flag aria-hidden="true" /> Tour steps</h3>
 	<p class="studio-hint">
 		Orbit to compose a shot. Capture it as a new step or update the selected view.
 	</p>
@@ -92,7 +97,7 @@
 		{@const item = step}
 		{#key item.id}
 			<label class="studio-field"
-				><span>Step title</span>
+				><span class="studio-glyph-label"><Flag aria-hidden="true" /> Step title</span>
 				<input
 					value={item.label}
 					maxlength="200"
@@ -124,7 +129,7 @@
 					: 'Follows model tracks'}
 			</p>
 			<label class="studio-field"
-				><span>Advance</span>
+				><span class="studio-glyph-label"><Clock aria-hidden="true" /> Advance</span>
 				<select
 					value={item.time === null ? 'manual' : item.mode}
 					onchange={(event) => {
@@ -139,7 +144,7 @@
 			</label>
 			{#if item.time !== null}
 				<label class="studio-field"
-					><span>Time on ruler (s)</span>
+					><span class="studio-glyph-label"><Clock aria-hidden="true" /> Time on ruler (s)</span>
 					<input
 						type="number"
 						min="0"
@@ -154,7 +159,7 @@
 				</label>
 				{#if item.camera}
 					<label class="studio-field"
-						><span>Camera transition into this step</span>
+						><span class="studio-glyph-label"><Camera aria-hidden="true" /> Camera transition into this step</span>
 						<select
 							value={item.cameraEasing === undefined || item.cameraEasing === 'cut'
 								? 'cut'
@@ -171,9 +176,15 @@
 					</label>
 				{/if}
 			{/if}
+			{#if item.time === null}
+				<TourTransitionEditor
+					transition={item.transition}
+					onchange={(transition, input) => onupdate(item, { ...item, transition }, input)}
+				/>
+			{/if}
 			{#if doc.instances.length}
 				<details>
-					<summary>Model visibility at this step</summary>
+					<summary class="studio-glyph-summary"><Eye aria-hidden="true" /><span>Model visibility at this step</span></summary>
 					{#each doc.instances as model (model.id)}
 						<label class="studio-field"
 							><span>{model.label}</span>

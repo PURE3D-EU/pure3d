@@ -1,8 +1,13 @@
 import {
 	MAX_STUDIO_CONTENT_HTML_LENGTH,
-	MAX_STUDIO_CONTENT_TEXT_LENGTH,
-	sanitizeStudioContent
+	MAX_STUDIO_CONTENT_TEXT_LENGTH
 } from '../../content/studio-content';
+import {
+	hasStudioArticlePrivateTransport,
+	serialiseStudioArticle,
+	studioArticleParts
+} from '../../content/studio-article';
+import { readSvxTagList, readSvxTagSettings, type SvxTagSettings } from '../svx-tags';
 
 export const MAX_LIBRARY_ITEMS = 100;
 export const MAX_ARTICLE_MEDIA = 24;
@@ -15,6 +20,7 @@ export const TOUR_MEDIA_TYPES = {
 	'image/png': 'image',
 	'image/webp': 'image',
 	'image/gif': 'image',
+	'image/avif': 'image',
 	'audio/mpeg': 'audio',
 	'audio/wav': 'audio',
 	'video/mp4': 'video',
@@ -53,8 +59,11 @@ export type TourArticle = {
 	lead: string;
 	text: string;
 	html?: string;
-	/** Ordered attachments below the body. The WYSIWYG intentionally cannot embed media URLs. */
+	/** Legacy attachments below the body; WYSIWYG media uses validated references, not URLs. */
 	mediaIds: string[];
+	tags?: string[];
+	links?: { label: string; articleId: string }[];
+	sourceUnavailable?: true;
 	origin?: TourContentOrigin;
 };
 export type TourAnnotationAnchor = {
@@ -62,9 +71,17 @@ export type TourAnnotationAnchor = {
 	/** Raw source-root coordinates before calibration, source correction and placement. */
 	localPoint: [number, number, number];
 };
+export type TourAnnotationMarker = {
+	style: 'Standard' | 'Extended' | 'Circle';
+	/** Raw source-root displacement in one authored model unit along the marker direction. */
+	direction: TourAnnotationAnchor['localPoint'];
+	scale: number;
+	offset: number;
+};
 export type TourAnnotation = {
 	id: string;
-	anchor: TourAnnotationAnchor;
+	/** Imported reading may survive without a matching, positionable mesh. */
+	anchor?: TourAnnotationAnchor;
 	title: string;
 	description: string;
 	label?: string;
@@ -72,27 +89,35 @@ export type TourAnnotation = {
 	tags: string[];
 	articleId?: string;
 	mediaIds?: string[];
+	visible?: boolean;
 	origin?: TourContentOrigin;
+	viewId?: string;
+	marker?: TourAnnotationMarker;
 };
 export type TourLibraryStop = {
 	stopId: string;
 	articleId?: string;
+	articleEnabled?: boolean;
 	annotationId?: string;
 	narrationId?: string;
-	placement?: 'side' | 'left' | 'right' | 'centre';
-	/** Absent shows all annotations; an empty set hides all; otherwise match any exact tag. */
+	placement?: TourArticlePlacement;
+	/** Absent uses initial visibility; otherwise match an exact tag, optionally keeping untagged pins. */
 	visibleTags?: string[];
 	showUntagged?: boolean;
 	annotationsVisible?: boolean;
 	origin?: TourContentOrigin;
 	altText?: string;
 };
+export type TourArticlePlacement = 'side' | 'left' | 'right' | 'centre';
 export type TourLibrary = {
 	articles: TourArticle[];
 	media: TourMedia[];
 	annotations: TourAnnotation[];
 	stops: TourLibraryStop[];
 	provenance?: SvxLibraryProvenance;
+	sceneTags?: SvxTagSettings;
+	sceneNarrationId?: string;
+	articlePlacement?: TourArticlePlacement;
 };
 export type TourLibraryReferences = {
 	instanceIds: Iterable<string>;
@@ -125,7 +150,11 @@ function text(value: unknown, max: number, path: string, required = false): stri
 
 function safeSourceLabel(value: unknown, max: number, path: string, required = false) {
 	const result = text(value, max, path, required);
-	if (/(?:[\w+.-]+:)?\/\/[^\s"'<>]+|\/api\/files\/|eyJ[\w-]+\.[\w-]+\.[\w-]+|[\x00-\x08\x0b-\x1f\x7f]/i.test(result))
+	if (
+		/(?:[\w+.-]+:)?\/\/[^\s"'<>]+|\/api\/files\/|eyJ[\w-]+\.[\w-]+\.[\w-]+|[\x00-\x08\x0b-\x1f\x7f]/i.test(
+			result
+		)
+	)
 		invalid(path, 'expected a source label without a URL, token or control character');
 	return result;
 }
@@ -149,6 +178,41 @@ function flag(value: unknown, path: string) {
 	if (value === undefined) return;
 	if (typeof value !== 'boolean') invalid(path, 'expected a boolean');
 	return value;
+}
+
+function articlePlacement(value: unknown, path: string): TourArticlePlacement | undefined {
+	if (value === undefined) return;
+	if (value !== 'side' && value !== 'left' && value !== 'right' && value !== 'centre')
+		invalid(path, 'expected reading shelf, left, right or centre');
+	return value;
+}
+
+function boundedNumber(value: unknown, path: string) {
+	if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 1e12)
+		invalid(path, 'expected a finite number in the supported range');
+	return value;
+}
+
+function readMarker(value: unknown, path: string): TourAnnotationMarker {
+	const marker = object(value, path);
+	const { style } = marker;
+	if (style !== 'Standard' && style !== 'Extended' && style !== 'Circle')
+		invalid(`${path}.style`, 'unknown marker style');
+	const direction = point(marker.direction, `${path}.direction`);
+	const scale = boundedNumber(marker.scale, `${path}.scale`);
+	if (!direction.some(Boolean) || scale < 0)
+		invalid(path, 'expected a direction and non-negative scale');
+	return { style, direction, scale, offset: boundedNumber(marker.offset, `${path}.offset`) };
+}
+
+export function hasTourCaptions(captions: string) {
+	return (
+		/^(?:\uFEFF)?WEBVTT(?:[ \t][^\r\n]*)?\r?\n/.test(captions) &&
+		/(?:^|\n)(?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3}[ \t]+-->[ \t]+(?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3}(?:[ \t]|\r?\n|$)/.test(
+			captions
+		) &&
+		!/(?:^|\r?\n)(?:STYLE|REGION)(?:[ \t\r\n]|$)/.test(captions)
+	);
 }
 
 function identifier(value: unknown, path: string): string {
@@ -237,11 +301,12 @@ export function readTourLibrary(value: unknown, references: TourLibraryReference
 					: item.source !== undefined
 						? invalid(path, 'multiple media sources')
 						: item.builtin === undefined
-					? { file: readTourMediaFile(item.file, `${path}.file`) }
-					: item.builtin === 'codex-tour-overview' && item.file === undefined
-						? { builtin: 'codex-tour-overview' as const }
-						: invalid(path, 'unknown built-in media or multiple sources');
-			const kind = source.source?.kind ?? (source.file ? TOUR_MEDIA_TYPES[source.file.mime] : 'image');
+							? { file: readTourMediaFile(item.file, `${path}.file`) }
+							: item.builtin === 'codex-tour-overview' && item.file === undefined
+								? { builtin: 'codex-tour-overview' as const }
+								: invalid(path, 'unknown built-in media or multiple sources');
+			const kind =
+				source.source?.kind ?? (source.file ? TOUR_MEDIA_TYPES[source.file.mime] : 'image');
 			const captions =
 				item.captions === undefined
 					? undefined
@@ -251,10 +316,7 @@ export function readTourLibrary(value: unknown, references: TourLibraryReference
 				invalid(`${path}.silent`, 'only video can be marked silent');
 			if (
 				captions &&
-				((kind !== 'video' && (!source.source || kind !== 'audio')) ||
-					!/^\uFEFF?WEBVTT(?:[ \t][^\r\n]*)?\r?\n/.test(captions) ||
-					!/\d\d:\d\d\.\d{3}[ \t]+-->[ \t]+\d\d:/.test(captions) ||
-					/(?:^|\r?\n)(?:STYLE|REGION)(?:\r?\n|$)/.test(captions))
+				((kind !== 'video' && (!source.source || kind !== 'audio')) || !hasTourCaptions(captions))
 			)
 				invalid(`${path}.captions`, 'expected WebVTT captions for a video');
 			if (!source.source && kind === 'video' && !silent && !captions)
@@ -295,17 +357,42 @@ export function readTourLibrary(value: unknown, references: TourLibraryReference
 				item.html === undefined
 					? undefined
 					: text(item.html, MAX_STUDIO_CONTENT_HTML_LENGTH, `${path}.html`);
-			const safeHtml = html && sanitizeStudioContent(html);
+			const parts = html ? studioArticleParts(html) : [];
+			const inline = parts.flatMap((part) => ('id' in part ? [part.id] : []));
+			const legacy = attachments(item.mediaIds, `${path}.mediaIds`);
+			for (const id of inline) ref(id, mediaIds, `${path}.html media`);
+			if (inline.length + legacy.filter((id) => !inline.includes(id)).length > MAX_ARTICLE_MEDIA)
+				invalid(path, `expected at most ${MAX_ARTICLE_MEDIA} media placements and attachments`);
+			const safeHtml = serialiseStudioArticle(parts);
 			if (safeHtml && safeHtml.length > MAX_STUDIO_CONTENT_HTML_LENGTH)
 				invalid(`${path}.html`, 'formatted content is too long');
 			const source = origin(item.origin, `${path}.origin`);
+			if (item.sourceUnavailable !== undefined && (item.sourceUnavailable !== true || !source))
+				invalid(`${path}.sourceUnavailable`, 'expected a referenced source article');
+			const body = text(item.text, MAX_STUDIO_CONTENT_TEXT_LENGTH, `${path}.text`);
+			const lead = text(item.lead, 1000, `${path}.lead`);
+			if (hasStudioArticlePrivateTransport([safeHtml, body, lead].join('\n')))
+				invalid(path, 'remove private file links and credentials before saving');
 			return {
 				id: identifier(item.id, `${path}.id`),
 				title: text(item.title, 160, `${path}.title`, true),
-				lead: text(item.lead, 1000, `${path}.lead`),
-				text: text(item.text, MAX_STUDIO_CONTENT_TEXT_LENGTH, `${path}.text`),
+				lead,
+				text: body,
 				...(safeHtml ? { html: safeHtml } : {}),
-				mediaIds: attachments(item.mediaIds, `${path}.mediaIds`),
+				mediaIds: legacy,
+				...(item.tags === undefined ? {} : { tags: tags(item.tags, `${path}.tags`) }),
+				...(item.links === undefined
+					? {}
+					: {
+							links: list(item.links, MAX_ARTICLE_MEDIA, `${path}.links`, (value, key) => {
+								const link = object(value, key);
+								return {
+									label: text(link.label, 500, `${key}.label`, true),
+									articleId: identifier(link.articleId, `${key}.articleId`)
+								};
+							})
+						}),
+				...(item.sourceUnavailable === true ? { sourceUnavailable: true as const } : {}),
 				...(source && { origin: source })
 			};
 		}
@@ -314,31 +401,44 @@ export function readTourLibrary(value: unknown, references: TourLibraryReference
 		articles.map(({ id }) => id),
 		'library.articles'
 	);
+	for (const { id, links } of articles)
+		for (const link of links ?? []) ref(link.articleId, articleIds, `Article ${id} link`);
 	const annotations = list<TourAnnotation>(
 		library.annotations,
 		MAX_LIBRARY_ITEMS,
 		'library.annotations',
 		(entry, path) => {
 			const item = object(entry, path);
-			const anchor = object(item.anchor, `${path}.anchor`);
+			const anchor = item.anchor === undefined ? undefined : object(item.anchor, `${path}.anchor`);
 			const colour = item.colour === undefined ? undefined : text(item.colour, 7, `${path}.colour`);
 			if (colour !== undefined && !/^#[0-9a-f]{6}$/i.test(colour))
 				invalid(`${path}.colour`, 'expected a six-digit hex colour');
 			const label = item.label === undefined ? '' : text(item.label, 80, `${path}.label`);
 			const source = origin(item.origin, `${path}.origin`);
+			const visible = flag(item.visible, `${path}.visible`);
+			if (!anchor && !source) invalid(`${path}.anchor`, 'a new annotation needs a model position');
 			return {
 				id: identifier(item.id, `${path}.id`),
-				anchor: {
-					instanceId: ref(anchor.instanceId, instanceIds, `${path}.anchor.instanceId`),
-					localPoint: point(anchor.localPoint, `${path}.anchor.localPoint`)
-				},
+				...(anchor && {
+					anchor: {
+						instanceId: ref(anchor.instanceId, instanceIds, `${path}.anchor.instanceId`),
+						localPoint: point(anchor.localPoint, `${path}.anchor.localPoint`)
+					}
+				}),
 				title: text(item.title, 160, `${path}.title`, true),
 				description: text(item.description, 2000, `${path}.description`),
 				...(label ? { label } : {}),
 				...(colour ? { colour } : {}),
 				tags: tags(item.tags, `${path}.tags`),
 				...(source && { origin: source }),
-				...(item.mediaIds === undefined ? {} : { mediaIds: attachments(item.mediaIds, `${path}.mediaIds`) }),
+				...(visible === undefined ? {} : { visible }),
+				...(item.marker === undefined ? {} : { marker: readMarker(item.marker, `${path}.marker`) }),
+				...(item.viewId === undefined
+					? {}
+					: { viewId: safeSourceLabel(item.viewId, 300, `${path}.viewId`, true) }),
+				...(item.mediaIds === undefined
+					? {}
+					: { mediaIds: attachments(item.mediaIds, `${path}.mediaIds`) }),
 				...(item.articleId === undefined
 					? {}
 					: { articleId: ref(item.articleId, articleIds, `${path}.articleId`) })
@@ -351,13 +451,15 @@ export function readTourLibrary(value: unknown, references: TourLibraryReference
 	);
 	const stops = list<TourLibraryStop>(library.stops, 250, 'library.stops', (entry, path) => {
 		const item = object(entry, path);
-		const placement = item.placement;
-		if (placement !== undefined && placement !== 'side' && placement !== 'left' && placement !== 'right' && placement !== 'centre')
-			invalid(`${path}.placement`, 'expected side, left, right or centre');
+		const placement = articlePlacement(item.placement, `${path}.placement`);
 		const source = origin(item.origin, `${path}.origin`);
 		const showUntagged = flag(item.showUntagged, `${path}.showUntagged`);
+		const articleEnabled = flag(item.articleEnabled, `${path}.articleEnabled`);
 		const annotationsVisible = flag(item.annotationsVisible, `${path}.annotationsVisible`);
-		const narrationId = item.narrationId === undefined ? undefined : ref(item.narrationId, mediaIds, `${path}.narrationId`);
+		const narrationId =
+			item.narrationId === undefined
+				? undefined
+				: ref(item.narrationId, mediaIds, `${path}.narrationId`);
 		if (narrationId && tourMediaKind(media.find(({ id }) => id === narrationId)!) !== 'audio')
 			invalid(`${path}.narrationId`, 'expected an audio attachment');
 		return {
@@ -368,22 +470,50 @@ export function readTourLibrary(value: unknown, references: TourLibraryReference
 			...(placement ? { placement } : {}),
 			...(source && { origin: source }),
 			...(narrationId && { narrationId }),
-			...(item.annotationId === undefined ? {} :
-				{ annotationId: ref(item.annotationId, annotationIds, `${path}.annotationId`) }),
-			...(item.altText === undefined ? {} : { altText: text(item.altText, 2000, `${path}.altText`) }),
+			...(item.annotationId === undefined
+				? {}
+				: { annotationId: ref(item.annotationId, annotationIds, `${path}.annotationId`) }),
+			...(item.altText === undefined
+				? {}
+				: { altText: text(item.altText, 2000, `${path}.altText`) }),
 			...(showUntagged === undefined ? {} : { showUntagged }),
+			...(articleEnabled === undefined ? {} : { articleEnabled }),
 			...(annotationsVisible === undefined ? {} : { annotationsVisible }),
 			...(item.visibleTags === undefined
 				? {}
-				: { visibleTags: tags(item.visibleTags, `${path}.visibleTags`) })
+				: { visibleTags: readSvxTagList(item.visibleTags, `${path}.visibleTags`) })
 		};
 	});
 	unique(
 		stops.map(({ stopId }) => stopId),
 		'library.stops'
 	);
-	const provenance = library.provenance === undefined ? undefined : readProvenance(library.provenance);
-	return { media, articles, annotations, stops, ...(provenance && { provenance }) };
+	const provenance =
+		library.provenance === undefined ? undefined : readProvenance(library.provenance);
+	const sceneTags =
+		library.sceneTags === undefined
+			? undefined
+			: readSvxTagSettings(library.sceneTags, 'library.sceneTags');
+	const sceneNarrationId =
+		library.sceneNarrationId === undefined
+			? undefined
+			: ref(library.sceneNarrationId, mediaIds, 'library.sceneNarrationId');
+	if (
+		sceneNarrationId &&
+		tourMediaKind(media.find(({ id }) => id === sceneNarrationId)!) !== 'audio'
+	)
+		invalid('library.sceneNarrationId', 'expected an audio reference');
+	const placement = articlePlacement(library.articlePlacement, 'library.articlePlacement');
+	return {
+		media,
+		articles,
+		annotations,
+		stops,
+		...(provenance && { provenance }),
+		...(sceneTags && { sceneTags }),
+		...(sceneNarrationId && { sceneNarrationId }),
+		...(placement && { articlePlacement: placement })
+	};
 }
 
 function readSourceMedia(value: unknown, path: string): TourSourceMedia {
@@ -403,9 +533,13 @@ function readProvenance(value: unknown): SvxLibraryProvenance {
 	const { kind, sourceTourIndex } = item;
 	if (kind !== 'tour' && kind !== 'annotations' && kind !== 'articles')
 		invalid(`${path}.kind`, 'expected an authored tour or generated reading list');
-	if (sourceTourIndex !== undefined &&
-		(kind !== 'tour' || typeof sourceTourIndex !== 'number' ||
-			!Number.isSafeInteger(sourceTourIndex) || sourceTourIndex < 0))
+	if (
+		sourceTourIndex !== undefined &&
+		(kind !== 'tour' ||
+			typeof sourceTourIndex !== 'number' ||
+			!Number.isSafeInteger(sourceTourIndex) ||
+			sourceTourIndex < 0)
+	)
 		invalid(`${path}.sourceTourIndex`, 'expected an authored tour index');
 	return {
 		kind,
@@ -420,25 +554,68 @@ export function libraryStop(library: TourLibrary | undefined, stopId?: string | 
 	return library?.stops.find((stop) => stop.stopId === stopId);
 }
 
-export function visibleTourAnnotations(library: TourLibrary | undefined, stopId?: string | null) {
+export function activeTourTags(
+	library: TourLibrary | undefined,
+	stopId?: string | null,
+	override?: readonly string[]
+) {
+	return override ?? libraryStop(library, stopId)?.visibleTags ?? library?.sceneTags?.activeTags;
+}
+
+export function visibleTourAnnotations(
+	library: TourLibrary | undefined,
+	stopId?: string | null,
+	override?: readonly string[]
+) {
 	const stop = libraryStop(library, stopId);
 	if (stop?.annotationsVisible === false) return [];
-	const visible = stop?.visibleTags;
+	const visible = activeTourTags(library, stopId, override);
 	const language = stop?.origin?.language ?? library?.provenance?.language;
+	const untagged = stop?.showUntagged ?? !!library?.sceneTags;
 	return (library?.annotations ?? []).filter(
 		(annotation) =>
 			(!language || !annotation.origin || annotation.origin.language === language) &&
-			(!visible || (stop?.showUntagged && !annotation.tags.length) ||
-				annotation.tags.some((tag) => visible.includes(tag)))
+			((override === undefined &&
+				library?.provenance?.kind === 'annotations' &&
+				annotation.id === stop?.annotationId) ||
+				(visible
+					? (untagged && !annotation.tags.length) ||
+						annotation.tags.some((tag) => visible.includes(tag))
+					: annotation.visible !== false))
 	);
 }
 
-export function annotationMarkers(library: TourLibrary | undefined, stopId?: string | null) {
-	return visibleTourAnnotations(library, stopId).map((annotation) => ({
-		id: annotation.id,
-		label: annotation.label || annotation.title,
-		colour: annotation.colour,
-		instanceId: annotation.anchor.instanceId,
-		point: annotation.anchor.localPoint
-	}));
+export function annotationMarkers(
+	library: TourLibrary | undefined,
+	stopId?: string | null,
+	override?: readonly string[],
+	editAnchors = false
+) {
+	return (
+		editAnchors ? (library?.annotations ?? []) : visibleTourAnnotations(library, stopId, override)
+	).flatMap((annotation) =>
+		annotation.anchor
+			? [
+					{
+						id: annotation.id,
+						label: annotation.label || annotation.title,
+						colour: annotation.colour,
+						instanceId: annotation.anchor.instanceId,
+						point: annotation.anchor.localPoint,
+						stem: annotationStem(annotation)
+					}
+				]
+			: []
+	);
+}
+
+function annotationStem({ anchor, marker }: TourAnnotation) {
+	if (!anchor || !marker || marker.style === 'Circle' || !marker.scale) return;
+	const at = (distance: number) =>
+		anchor.localPoint.map(
+			(value, axis) => value + distance * marker.direction[axis]
+		) as TourAnnotationAnchor['localPoint'];
+	const from = at(marker.offset);
+	const to = at(marker.offset + marker.scale);
+	return [...from, ...to].every((n) => Math.abs(n) <= 1e12) ? { from, to } : undefined;
 }

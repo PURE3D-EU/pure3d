@@ -6,7 +6,11 @@
 	import EyeSlash from '~icons/ph/eye-slash';
 	import Ruler from '~icons/ph/ruler';
 	import Info from '~icons/ph/info';
-	import Caret from '~icons/ph/caret-right';
+	import Move from '~icons/ph/arrows-out-cardinal';
+	import Rotate from '~icons/ph/arrows-clockwise';
+	import Scale from '~icons/ph/arrows-out';
+	import Opacity from '~icons/ph/circle-half';
+	import Palette from '~icons/ph/palette';
 	import Trash from '~icons/ph/trash';
 	import {
 		defaultSequenceTransform,
@@ -52,9 +56,9 @@
 		factor !== null && Number.isFinite(factor) && factor >= 1e-6 && factor <= 10000
 	);
 	const groups = [
-		{ key: 'position', name: 'Position', unit: 'm', min: -1e9, max: 1e9, rate: 0.01 },
-		{ key: 'rotation', name: 'Rotation', unit: '°', min: -36000, max: 36000, rate: 0.25 },
-		{ key: 'scale', name: 'Scale', unit: '×', min: 0.000001, max: 10000, rate: scaleScrubRate }
+		{ key: 'position', name: 'Position', icon: Move, unit: 'm', min: -1e9, max: 1e9, rate: 0.01 },
+		{ key: 'rotation', name: 'Rotation', icon: Rotate, unit: '°', min: -36000, max: 36000, rate: 0.25 },
+		{ key: 'scale', name: 'Scale', icon: Scale, unit: '×', min: 0.000001, max: 10000, rate: scaleScrubRate }
 	] as const;
 	const compact = (value: number) => String(Number(value.toPrecision(4)));
 	const fields = studioFields();
@@ -91,7 +95,7 @@
 
 	<div class="property-section">
 		<div class="property-heading">
-			<h3>Transform</h3>
+			<h3 class="studio-glyph-title"><Move aria-hidden="true" /> Transform</h3>
 			<div class="studio-actions">
 				<button
 					type="button"
@@ -115,7 +119,10 @@
 		</div>
 		{#each groups as group (group.key)}
 			<fieldset class="axis-fields">
-				<legend>{group.name}<span>{group.unit}</span></legend>
+				<legend>
+					<span class="studio-glyph-label"><group.icon aria-hidden="true" /> {group.name}</span>
+					<span class="axis-unit">{group.unit}</span>
+				</legend>
 				<div class="axis-grid">
 					{#each ['X', 'Y', 'Z'] as axis, index (axis)}
 						<label class="number-field">
@@ -144,10 +151,10 @@
 	</div>
 
 	<div class="property-section">
-		<h3>Appearance</h3>
+		<h3 class="studio-glyph-title"><Palette aria-hidden="true" /> Appearance</h3>
 		<div class="appear">
 			<label class="opacity-field">
-				<span>Opacity</span>
+				<span class="studio-glyph-label"><Opacity aria-hidden="true" /> Opacity</span>
 				<span class="number-field">
 					<span aria-hidden="true">%</span>
 					<input
@@ -182,7 +189,7 @@
 
 	<div class="property-section">
 		<div class="property-heading">
-			<h3>Dimensions</h3>
+			<h3 class="studio-glyph-title"><Ruler aria-hidden="true" /> Dimensions</h3>
 			<span class="size-status" class:verified={instance.calibrated}>
 				{instance.calibrated
 					? 'Calibrated'
@@ -210,11 +217,7 @@
 			Dimensions exclude the instance’s pose rotation.
 		</p>
 		<details class="property-detail">
-			<summary
-				><Ruler aria-hidden="true" /><span>Units and calibration</span><Caret
-					aria-hidden="true"
-				/></summary
-			>
+			<summary class="studio-glyph-summary"><Ruler aria-hidden="true" /><span>Units and calibration</span></summary>
 			<div class="detail-body">
 				<label class="studio-field"
 					><span>Declared source units</span>
@@ -273,11 +276,7 @@
 		</details>
 		{#if credit}
 			<details class="property-detail">
-				<summary
-					><Info aria-hidden="true" /><span>Asset credit and source</span><Caret
-						aria-hidden="true"
-					/></summary
-				>
+				<summary class="studio-glyph-summary"><Info aria-hidden="true" /><span>Asset credit and source</span></summary>
 				<div class="detail-body"><p class="studio-hint">{credit}</p></div>
 			</details>
 		{/if}
@@ -369,14 +368,12 @@
 		cursor: not-allowed;
 	}
 	.icon-action:hover:not(:disabled),
-	.remove-action:hover,
-	.property-detail summary:hover {
+	.remove-action:hover {
 		background: var(--studio-raised);
 		color: inherit;
 	}
 	.instance-icon :global(svg),
 	.icon-action :global(svg),
-	.property-detail :global(svg),
 	.remove-action :global(svg),
 	.visibility :global(svg) {
 		width: 0.875rem;
@@ -388,13 +385,14 @@
 	}
 	.axis-fields legend {
 		display: flex;
+		align-items: baseline;
 		gap: 0.375rem;
 		margin-block-end: 0.25rem;
 		line-height: 1;
 		font-size: 0.75rem;
 		color: var(--studio-muted);
 	}
-	.axis-fields legend span {
+	.axis-unit {
 		color: #a4a4a4;
 		font-family: var(--studio-mono);
 	}
@@ -498,25 +496,8 @@
 		color: var(--studio-muted);
 	}
 	.property-detail summary {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		padding-inline: 0.375rem;
-		min-height: 1.875rem;
-		border-radius: 0.25rem;
-		list-style: none;
 		color: var(--studio-muted);
 		font-size: 0.75rem;
-	}
-	.property-detail summary::-webkit-details-marker {
-		display: none;
-	}
-	.property-detail summary :global(svg:last-child) {
-		margin-inline-start: auto;
-		width: 0.625rem;
-	}
-	.property-detail[open] summary :global(svg:last-child) {
-		rotate: 90deg;
 	}
 	.detail-body {
 		display: grid;

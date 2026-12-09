@@ -1,4 +1,10 @@
 <script lang="ts">
+	import Camera from '~icons/ph/camera';
+	import Cube from '~icons/ph/cube';
+	import Palette from '~icons/ph/palette';
+	import Ruler from '~icons/ph/ruler';
+	import Scissors from '~icons/ph/scissors';
+	import Sliders from '~icons/ph/sliders-horizontal';
 	import type { SequenceCamera } from '../sequence-model';
 	import { studioFields } from '../studio-fields.svelte';
 	import type {
@@ -57,12 +63,13 @@
 </script>
 
 <section id="inspection-inspector" class="grid min-w-0 gap-4" aria-label="Step inspection">
-	<h3 class="font-semibold">Step inspection</h3>
+	<h3 class="font-semibold studio-glyph-title"><Sliders aria-hidden="true" /> Step inspection</h3>
 	{#if !stopId}
 		<p class="text-sm">Select a stop to edit its camera, material, slice or measurement.</p>
 	{:else}
 		<div class="grid gap-2">
-			<p class="text-sm">
+			<p class="text-sm studio-glyph-label">
+				<Camera aria-hidden="true" />
 				{inspection?.camera
 					? 'This stop has a captured camera view.'
 					: 'This stop uses the sequence camera.'}
@@ -94,7 +101,7 @@
 
 		{#if selected}
 			<label class="studio-field text-sm">
-				<span>Model</span>
+				<span class="studio-glyph-label"><Cube aria-hidden="true" /> Model</span>
 				<select
 					value={selected.id}
 					onchange={(event: ControlEvent<HTMLSelectElement>) => {
@@ -116,7 +123,7 @@
 				</p>
 			{:else}
 				<label class="studio-field text-sm">
-					<span>Material</span>
+					<span class="studio-glyph-label"><Palette aria-hidden="true" /> Material</span>
 					<select
 						value={effect?.material ?? 'original'}
 						onchange={(event: ControlEvent<HTMLSelectElement>) => {
@@ -141,7 +148,7 @@
 				{/if}
 
 				<fieldset class="grid min-w-0 gap-2 text-sm">
-					<legend class="mb-2 font-semibold">Slice</legend>
+					<legend class="mb-2 font-semibold"><span class="studio-glyph-title"><Scissors aria-hidden="true" /> Slice</span></legend>
 					<label class="studio-check">
 						<input
 							type="checkbox"
@@ -195,7 +202,7 @@
 				</fieldset>
 
 				<fieldset class="grid min-w-0 gap-2 text-sm">
-					<legend class="mb-2 font-semibold">Measurement tape</legend>
+					<legend class="mb-2 font-semibold"><span class="studio-glyph-title"><Ruler aria-hidden="true" /> Measurement tape</span></legend>
 					<p class="text-pretty">
 						{tapePicking
 							? 'Click two visible points on this model.'

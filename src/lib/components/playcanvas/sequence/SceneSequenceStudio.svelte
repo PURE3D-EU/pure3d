@@ -17,17 +17,29 @@
 	import SceneStage from './SceneStage.svelte';
 	import SceneSetupInspector from './SceneSetupInspector.svelte';
 	import SceneEnvironmentInspector from './SceneEnvironmentInspector.svelte';
+	import { northFromView } from './stage-orientation';
+	import SceneVisualInspector from './svx-scene/SceneVisualInspector.svelte';
+	import { diffSequenceVisual, mergeSequenceVisual } from './svx-visual';
+	import SvxAssetInspector from './svx-assets/SvxAssetInspector.svelte';
+	import { selectSvxContent, type SvxAssetCatalogue } from './svx-assets/choices';
+	import { sampleSvxTransition, type SvxTransition } from './svx-transition';
+	import SvxPresentationInspector from './svx-presentation/SvxPresentationInspector.svelte';
+	import SvxReaderChrome from './svx-presentation/SvxReaderChrome.svelte';
+	import { publishedSvxStudio } from '../authoring/svx-public-studio';
+	import { publishedStudioSource } from '../authoring/svx-import-content';
 	import TimelineEditor from './TimelineEditor.svelte';
 	import TourStepEditor from './TourStepEditor.svelte';
 	import TourLibraryEditor from './library/TourLibraryEditor.svelte';
 	import TourLibraryReader from './library/TourLibraryReader.svelte';
-	import { annotationMarkers, type TourAnnotation } from './library/tour-library';
+	import ModelTagsEditor from './library/ModelTagsEditor.svelte';
+	import { activeTourTags, annotationMarkers, type TourAnnotation } from './library/tour-library';
 	import { TourMediaRegistry } from './library/tour-media';
 	import InspectionInspector from './inspection/InspectionInspector.svelte';
 	import { evaluateInspection, type StepInspection } from './inspection/inspection';
 	import { codexTutorial } from './codex-tour';
 	import { partnerShowcase } from './partner-showcase';
 	import {
+		captureTourStep,
 		duplicateTourStep,
 		orderedTourSteps,
 		pruneTourReferences,
@@ -40,13 +52,17 @@
 	import { activeSequenceStop, evaluateSequence } from './sequence-evaluate';
 	import {
 		MAX_SEQUENCE_BYTES,
+		LEGACY_SNAPSHOT_FEATURES,
+		SNAPSHOT_FEATURES,
 		createSequence,
 		createSequenceInstance,
 		sequenceFromTour,
 		validateSequence,
+		type EvaluatedSequence,
 		type SequenceDocument,
 		type SequenceInstance,
 		type SequenceStop,
+		type SnapshotFeature,
 		type SequenceTransform
 	} from './sequence-model';
 	import type {
@@ -67,7 +83,9 @@
 		catalogueAsset,
 		currentStudioDraft,
 		exportStudioArchive,
+		newStudioTour,
 		parseStudioArchive,
+		prepareStudioArchive,
 		saveStudioDraft,
 		sourceOrientation,
 		studioArchive,
@@ -201,14 +219,32 @@
 	let lifetime: AbortController;
 	let localFiles = $state.raw<Record<string, StageAsset & { size: number }>>({});
 	let remoteFiles = $state.raw<Record<string, StageAsset>>({});
+	let remoteOverlays = $state.raw<Record<string, NonNullable<StageAsset['zoneMap']>>>({});
+	let publicCatalogue = $state.raw<SvxAssetCatalogue>();
+	const assetCatalogue = $derived(editionContext?.assetCatalogue ?? publicCatalogue);
+	const variantNames = $derived(Object.fromEntries(
+		Object.entries(infos).map(([id, info]) => [id, info?.variantNames])
+	));
+	const selectedContent = $derived<Record<string, ReturnType<typeof selectSvxContent>>>(Object.fromEntries(
+		doc.instances.map(({ id }) => [id,
+			assetCatalogue ? selectSvxContent(assetCatalogue, id, frame.assetSelections, variantNames) : {}
+		])
+	));
 	let resolving = new Set<string>();
 	let resolveErrors = $state.raw<Record<string, string>>({});
 	const assets = $derived(
 		Object.fromEntries(
-			archive.sequence.instances.map(({ id, asset }) => [
-				id,
-				asset.kind === 'local' ? localFiles[asset.id] : remoteFiles[asset.id]
-			])
+			doc.instances.map(({ id, asset }) => {
+				const selection = selectedContent[id];
+				const source = asset.kind === 'local' ? localFiles[asset.id] :
+					remoteFiles[selection.assetId ?? asset.id];
+				const overlay = selection.overlayId && remoteOverlays[selection.overlayId];
+				return [id, source && {
+					...source,
+					variant: selection.variant,
+					zoneMap: overlay ? { ...overlay, luminanceMask: selection.additive } : undefined
+				}];
+			})
 		)
 	);
 	const missingFiles = $derived(
@@ -224,16 +260,41 @@
 	let playing = $state(false);
 	let manualStopId = $state<string | null>(null);
 	let manualTime = $state(0);
+	let glide = $state.raw<{
+		from: EvaluatedSequence; start: number; duration: number; fromTags?: readonly string[]
+	}>();
+	let glideSeconds = $state(0);
 	let waitId = $state<string | null>(null);
 	const readerStops = $derived(orderedTourSteps(doc));
 	const committedStops = $derived(orderedTourSteps(archive.sequence));
 	const readStop = $derived(activeSequenceStop(doc, time, manualStopId ?? undefined));
+	const tagStopId = $derived(readStop?.id ?? null);
+	let readerTags = $state.raw<{ stopId: string | null; tags: readonly string[] }>();
+	const tagOverride = $derived(readerTags?.stopId === tagStopId ? readerTags?.tags : undefined);
+	const activeTags = $derived(activeTourTags(doc.library, tagStopId, tagOverride));
+	const labelTags = $derived([...new Set(doc.instances.flatMap(({ modelTags }) => modelTags?.tags ?? []))]);
 	let editStopId = $state<string | null>(null);
 	const editStop = $derived(doc.stops.find(({ id }) => id === editStopId) ?? readStop);
 	const registry = new TourMediaRegistry();
 	let libraryEditor: ReturnType<typeof TourLibraryEditor> | undefined = $state();
 	let guide: HTMLDialogElement;
 	let editionSources = $state<HTMLDialogElement>();
+	let publicDialog = $state<HTMLDialogElement>();
+	let tourDialog = $state<HTMLDialogElement>();
+	let tourNameInput = $state<HTMLInputElement>();
+	let newTourName = $state('');
+	let publicAddress = $state('');
+	let publicBusy = $state(false);
+	let publicNotes = $state.raw<string[]>([]);
+	const publicSessions = new Map<string, ReturnType<typeof publishedSvxStudio>>();
+	const publishedAddress = $derived(archive.publishedSvx);
+	let annotationView = $state.raw<{
+		camera: NonNullable<EvaluatedSequence['camera']>; from: EvaluatedSequence['camera'];
+		transition?: SvxTransition; start: number
+	}>();
+	let openingAction = $state.raw<{ id: string; instanceId: string; clip: string; start: number; duration: number }>();
+	let stageClock = $state(0);
+	let playedOpenings = new Set<string>();
 	let surfacePick = $state.raw<{ id: string; instanceId?: string } | null>(null);
 	let tapeStart = $state.raw<StageSurfaceHit>();
 	let pickingTape = $state(false);
@@ -259,14 +320,65 @@
 	const frame = $derived(
 		mode === 'setup'
 			? evaluateSequence(setupDoc, 0)
-			: evaluateSequence(doc, time, { manualStopId: manualStopId ?? undefined, manualTime })
+			: evaluateSequence(doc, time, {
+				manualStopId: manualStopId ?? undefined, manualTime,
+				transitionFrom: glide?.from, transitionSeconds: glideSeconds,
+				activeTags: anchorTools ? undefined : activeTags
+			})
 	);
+	const stageFrame = $derived.by(() => {
+		let camera = frame.camera;
+		if (annotationView) {
+			const { camera: to, from, transition, start } = annotationView;
+			const factor = from && transition ? sampleSvxTransition(transition, (stageClock - start) / 1000).factor : 1;
+			const blend = (position: typeof to.position, fromPoint?: typeof to.position) =>
+				position.map((component, index) => (fromPoint?.[index] ?? component) * (1 - factor) + component * factor) as typeof to.position;
+			const up = to.up ? blend(to.up, from?.up) : from?.up;
+			camera = {
+				...to, position: blend(to.position, from?.position), target: blend(to.target, from?.target),
+				up: up && Math.hypot(...up) > 1e-8 ? up : to.up,
+				fov: from?.fov !== undefined && to.fov !== undefined ? from.fov * (1 - factor) + to.fov * factor : to.fov
+			};
+		}
+		const action = openingAction;
+		if (!action) return camera === frame.camera ? frame : { ...frame, camera };
+		return { ...frame, camera, instances: frame.instances.map((instance) =>
+			instance.id === action.instanceId && infos[instance.id]?.clips.some(({ name }) => name === action.clip)
+				? { ...instance, animation: {
+					clip: action.clip, speed: 1, loop: false, offset: 0,
+					time: Math.min(action.duration, Math.max(0, (stageClock - action.start) / 1000))
+				} } : instance
+		) };
+	});
+	const visualInstances = $derived(doc.instances.map(({ id, label, asset }) => ({
+		id, label, kind: assets[id]?.kind ?? (asset.kind === 'catalogue' ? catalogueAsset(asset.id)?.kind : undefined)
+	})));
+	const visibleStop = $derived(
+		glide ? readerStops.find(({ id }) => id === frame.activeStopId) : readStop
+	);
+	const visibleTagOverride = $derived(glide && frame.activeStopId !== tagStopId
+		? glide.fromTags : tagOverride);
+	const readingChoices = $derived(
+		archive.reading
+			? [{ ...archive.reading, sequence: archive.sequence }, ...(archive.relatedSequences ?? [])]
+				.toSorted((a, b) => a.id.localeCompare(b.id, 'en-GB', { numeric: true }))
+			: []
+	);
+	const editableTour = $derived(archive.reading?.kind !== 'annotations' && archive.reading?.kind !== 'articles');
+	const captureFeatures = $derived(doc.captureFeatures ?? LEGACY_SNAPSHOT_FEATURES);
+	const captureLabels: Record<SnapshotFeature, string> = {
+		navigation: 'Navigation and optics', reader: 'Reader article and placement',
+		interface: 'Reader interface', viewer: 'Viewer and annotation filters',
+		tape: 'Tape', slicer: 'Slicer', audio: 'Audio', models: 'Models',
+		environment: 'Scene environment'
+	};
 	const presentationLibrary = $derived.by(() => {
 		const library = doc.library;
 		if (!libraryOpen || !annotationPreview) return library;
 		const annotations = library?.annotations ?? [];
 		const provisional = annotationPreview;
 		return {
+			...library,
 			media: library?.media ?? [],
 			articles: library?.articles ?? [],
 			stops: library?.stops ?? [],
@@ -277,12 +389,13 @@
 	});
 	const markers = $derived(
 		anchorTools
-			? annotationMarkers(presentationLibrary)
+			? annotationMarkers(presentationLibrary, undefined, undefined, true)
 			: presentation
-				? annotationMarkers(presentationLibrary, frame.activeStopId)
+				? annotationMarkers(presentationLibrary, frame.activeStopId, visibleTagOverride)
 				: []
 	);
 	let audioEnabled = $state(false);
+	const hasPositionalSound = $derived(doc.audio.some(({ mode }) => mode === 'spatial'));
 	let audioError = $state('');
 	let captions = $state(true);
 	let audio: ReturnType<typeof studioAudio> | undefined;
@@ -301,7 +414,7 @@
 		lifetime = new AbortController();
 		audio = studioAudio((message) => {
 			if (!audioError) audioError = message;
-		});
+		}, (instanceId, localPoint) => stage?.modelPoint(instanceId, localPoint));
 		baseline = JSON.stringify(archive);
 		try {
 			stored = currentStudioDraft(editionContext?.scope);
@@ -377,9 +490,7 @@
 						item.asset = { kind: 'local', id: candidate.id };
 					}
 					if (lifetime.signal.aborted) return;
-					const imported = parseStudioArchive(
-						JSON.stringify(studioArchive(sequence, copy.sourceMedia))
-					);
+					const { archive: imported } = prepareStudioArchive(studioArchive(sequence, copy.sourceMedia));
 					useArchive(imported);
 					mode = 'timeline';
 					seekManual(sequence.stops[0]?.id ?? null);
@@ -402,19 +513,78 @@
 	$effect(() => {
 		if (!ready || !active) return;
 		const ids = new Set(
-			archive.sequence.instances
-				.filter(({ asset }) => asset.kind === (editionContext ? 'edition' : 'catalogue'))
-				.map(({ asset }) => asset.id)
+			doc.instances
+				.filter(({ asset }) => asset.kind !== 'local')
+				.map(({ id, asset }) => selectedContent[id]?.assetId ?? asset.id)
 		);
+		const overlays = new Set(Object.values(selectedContent).flatMap(({ overlayId }) => overlayId ? [overlayId] : []));
 		untrack(() => {
 			for (const id of ids) void resolveAsset(id);
+			for (const id of overlays) void resolveOverlay(id);
 		});
+	});
+	$effect(() => {
+		const address = publishedAddress;
+		if (!ready || !active || editionContext || !address) {
+			publicCatalogue = undefined;
+			return;
+		}
+		let cancelled = false;
+		void publicSession(address).then((session) => {
+			if (!cancelled) publicCatalogue = session.assetCatalogue;
+		}).catch((reason) => {
+			if (!cancelled) fail(reason, 'The saved public source could not reconnect.');
+		});
+		return () => { cancelled = true; };
 	});
 	$effect(() => {
 		if (!active) {
 			playing = false;
 			audioEnabled = false;
+			glide = undefined;
 			untrack(cancelSurfacePick);
+		}
+	});
+	$effect(() => {
+		void tagStopId;
+		readerTags = undefined;
+	});
+	$effect(() => {
+		const transition = glide;
+		if (!transition) return;
+		let handle: number;
+		const advance = (now: number) => {
+			glideSeconds = Math.max(0, (now - transition.start) / 1000);
+			if (glideSeconds >= transition.duration) glide = undefined;
+			else handle = requestAnimationFrame(advance);
+		};
+		handle = requestAnimationFrame(advance);
+		return () => cancelAnimationFrame(handle);
+	});
+	$effect(() => {
+		const until = Math.max(
+			(openingAction?.start ?? 0) + (openingAction?.duration ?? 0) * 1000,
+			(annotationView?.start ?? 0) + (annotationView?.transition?.duration ?? 0) * 1000
+		);
+		if (!active || until <= performance.now()) return;
+		let handle: number;
+		const advance = (now: number) => {
+			stageClock = now;
+			if (openingAction && now >= openingAction.start + openingAction.duration * 1000)
+				openingAction = undefined;
+			if (now < until) handle = requestAnimationFrame(advance);
+		};
+		handle = requestAnimationFrame(advance);
+		return () => cancelAnimationFrame(handle);
+	});
+	$effect(() => {
+		if (!ready || !active || mode !== 'reader' || !doc.sourceActions?.length ||
+			matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		for (const action of doc.sourceActions) {
+			const clip = infos[action.instanceId]?.clips.find(({ name }) => name === action.clip);
+			if (!clip || playedOpenings.has(action.id)) continue;
+			playedOpenings.add(action.id);
+			untrack(() => playOpening(action, clip.duration));
 		}
 	});
 	$effect(() => {
@@ -477,7 +647,10 @@
 	function useArchive(next: StudioArchive, saved = false) {
 		finishField(undefined, true);
 		cancelSurfacePick();
+		if (archive.publishedSvx !== next.publishedSvx) publicNotes = [];
 		archive = next;
+		openingAction = undefined;
+		playedOpenings = new Set();
 		if (saved) baseline = JSON.stringify(next);
 		past = [];
 		future = [];
@@ -489,6 +662,46 @@
 		tool = 'select';
 		infos = {};
 		stageRevision++;
+	}
+	function selectReading(id: string) {
+		finishField();
+		const { reading, relatedSequences, sequence } = archive;
+		const choice = relatedSequences?.find((item) => item.id === id);
+		if (!reading || !choice) return;
+		const { sequence: next, ...metadata } = choice;
+		const previous = archive;
+		const history = past;
+		useArchive({
+			...archive, reading: metadata, sequence: next,
+			relatedSequences: [...(relatedSequences ?? []).filter((item) => item.id !== id), { ...reading, sequence }]
+		});
+		past = [...history.slice(-39), previous];
+		if (mode === 'reader' && next.stops[0]) openStop(next.stops[0]);
+		else if (mode === 'timeline' && next.stops[0]) selectStep(next.stops[0]);
+	}
+	function createNamedTour(input: HTMLInputElement) {
+		const title = newTourName.trim();
+		if (!title) {
+			input.setCustomValidity('Enter a tour name.');
+			input.reportValidity();
+			return;
+		}
+		finishField();
+		try {
+			const previous = archive;
+			const history = past;
+			const { archive: next } = prepareStudioArchive(newStudioTour(previous, title), editionContext?.scope);
+			useArchive(next);
+			past = [...history.slice(-39), previous];
+			mode = 'timeline';
+			stepPanel = true;
+			error = '';
+			status = 'Tour created as an independent local copy. Save the draft to keep it.';
+			tourDialog?.close();
+		} catch (reason) {
+			tourDialog?.close();
+			fail(reason, 'The tour was not added. The existing lists and saved draft are unchanged.');
+		}
 	}
 	function finishField(input?: HTMLElement, cancel = false) {
 		const preview = fieldPreview;
@@ -549,7 +762,14 @@
 			past = stack.slice(0, -1);
 			future = [...future, archive];
 		}
+		const switched = archive.reading?.id !== next.reading?.id;
 		archive = next;
+		glide = undefined;
+		if (switched) {
+			seek(0);
+			editStopId = null;
+			if (mode === 'reader' && next.sequence.stops[0]) openStop(next.sequence.stops[0]);
+		}
 		if (!archive.sequence.instances.some(({ id }) => id === selectedId)) selectedId = null;
 		if (!archive.sequence.stops.some(({ id }) => id === manualStopId)) manualStopId = null;
 		if (!archive.sequence.stops.some(({ id }) => id === waitId)) waitId = null;
@@ -566,7 +786,7 @@
 	function updateInstance(id: string, patch: Partial<SequenceInstance>, input?: HTMLInputElement) {
 		measurement = null;
 		if (tool === 'calibrate') tool = 'select';
-		change(
+		return change(
 			{
 				...doc,
 				instances: doc.instances.map((item) => (item.id === id ? { ...item, ...patch } : item))
@@ -590,6 +810,7 @@
 	function remove() {
 		if (!instance) return;
 		const id = instance.id;
+		const hasSound = doc.audio.some((clip) => clip.instanceId === id);
 		const removeIt = () => {
 			change({ ...doc, instances: doc.instances.filter((item) => item.id !== id) });
 			measurement = null;
@@ -601,11 +822,11 @@
 			Object.values(doc.inspection?.byStop ?? {}).some(
 				(step) => step.objects && Object.hasOwn(step.objects, id)
 			) ||
-			doc.library?.annotations.some(({ anchor }) => anchor.instanceId === id)
+			doc.library?.annotations.some(({ anchor }) => anchor?.instanceId === id) || hasSound
 		)
 			ask(
 				'Remove this instance?',
-				'Any timeline keys, step overrides and annotations on this model will be removed. Shared articles and media stay in the library. You can undo this action.',
+				`Any timeline keys, step overrides and annotations on this model will be removed. ${hasSound ? 'Sounds attached to it will become narration. ' : ''}Shared articles and media stay in the library. You can undo this action.`,
 				removeIt
 			);
 		else removeIt();
@@ -618,7 +839,8 @@
 	async function resolveAsset(id: string, retry = false) {
 		if (remoteFiles[id] || resolving.has(id) || (resolveErrors[id] && !retry)) return;
 		const entry = editionContext ? undefined : catalogueAsset(id);
-		if (!editionContext && !entry) return;
+		const published = !editionContext && id.startsWith('public-') ? archive.publishedSvx : undefined;
+		if (!editionContext && !entry && !published) return;
 		resolving.add(id);
 		if (retry) {
 			const { [id]: _, ...rest } = resolveErrors;
@@ -627,7 +849,9 @@
 		try {
 			const source = editionContext
 				? await editionContext.resolveAsset(id, lifetime.signal)
-				: {
+				: published
+					? await (await publicSession(published)).resolveAsset(id, lifetime.signal)
+					: {
 					kind: entry!.kind,
 					name: entry!.name,
 					...(await entry!.resolve()),
@@ -647,6 +871,75 @@
 		} finally {
 			resolving.delete(id);
 		}
+	}
+	function publicSession(address: string) {
+		const key = publishedStudioSource(address).url.href;
+		const known = publicSessions.get(key);
+		if (known) return known;
+		const request = publishedSvxStudio(key, lifetime.signal).catch((reason) => {
+			publicSessions.delete(key);
+			throw reason;
+		});
+		publicSessions.set(key, request);
+		return request;
+	}
+	async function resolvePublicMedia(id: string, signal: AbortSignal) {
+		if (!archive.publishedSvx) throw new Error('No public scene is open.');
+		const session = await publicSession(archive.publishedSvx);
+		return session.resolveSourceMedia(id, signal);
+	}
+	async function resolveOverlay(id: string) {
+		if (remoteOverlays[id] || resolving.has(id) || resolveErrors[id]) return;
+		const source = archive.publishedSvx;
+		if (!editionContext && !source) return;
+		resolving.add(id);
+		try {
+			const runtime = editionContext ?? await publicSession(source!);
+			const overlay = await runtime.resolveOverlay(id, lifetime.signal);
+			if (!lifetime.signal.aborted) remoteOverlays = { ...remoteOverlays, [id]: overlay };
+		} catch {
+			if (!lifetime.signal.aborted) {
+				resolveErrors = { ...resolveErrors, [id]: 'The selected zone overlay could not be opened.' };
+				error = resolveErrors[id];
+			}
+		} finally {
+			resolving.delete(id);
+		}
+	}
+	function openPublishedScene() {
+		const address = publicAddress.trim();
+		if (editionContext || !address || publicBusy) return;
+		publicDialog?.close();
+		const apply = async () => {
+			const expected = archive;
+			publicBusy = true;
+			status = 'Reading published Voyager scene…';
+			try {
+				const session = await publicSession(address);
+				const { archive: candidate, warnings } = session.project();
+				const { archive: next } = prepareStudioArchive(candidate);
+				if (lifetime.signal.aborted) return;
+				if (archive !== expected || fieldPreview)
+					throw new Error('You changed the open scene while importing. Open the published copy again when ready.');
+				useArchive(next);
+				publicNotes = warnings;
+				mode = 'setup';
+				status = warnings.length
+					? 'Opened a local Studio copy. See Edition sources for import notes.'
+					: 'Opened a local Studio copy. Nothing was changed in Voyager.';
+				error = '';
+			} catch (reason) {
+				if (!lifetime.signal.aborted) fail(reason, 'The current scene was not changed.');
+			} finally {
+				publicBusy = false;
+			}
+		};
+		finishField();
+		if (dirty || stored)
+			ask('Open published Voyager SVX?',
+				'This replaces the open scene. Your saved draft remains untouched until you save.',
+				() => void apply());
+		else void apply();
 	}
 	function addAsset(asset: SequenceInstance['asset'], label: string) {
 		if (doc.instances.length >= instanceLimit) {
@@ -787,8 +1080,9 @@
 		input.value = '';
 		if (!file) return;
 		try {
+			await editionContext?.authorise();
 			if (file.size > MAX_SEQUENCE_BYTES) throw new Error('Choose a JSON file smaller than 2 MB.');
-			const next = parseStudioArchive(await file.text());
+			const next = parseStudioArchive(await file.text(), editionContext?.scope);
 			if (lifetime.signal.aborted) return;
 			ask(
 				'Open this JSON copy?',
@@ -796,7 +1090,9 @@
 				() => {
 					useArchive(next);
 					mode = 'setup';
-					status = 'JSON opened. Reselect local files by identity; no media files were imported.';
+					status = editionContext
+						? 'Edition JSON opened in this browser. Voyager and publication are unchanged.'
+						: 'JSON opened. Reselect local files by identity; no media files were imported.';
 					error = '';
 				}
 			);
@@ -831,6 +1127,10 @@
 		else apply();
 	}
 	function seek(seconds: number) {
+		glide = undefined;
+		annotationView = undefined;
+		openingAction = undefined;
+		readerTags = undefined;
 		playing = false;
 		waitId = null;
 		manualStopId = null;
@@ -848,16 +1148,67 @@
 			...[...document.audio, ...document.story].filter((cue) => cue.stopId === id).map((cue) => cue.end)
 		);
 	}
-	function seekManual(id: string | null, seconds = 0) {
+	function seekManual(id: string | null, seconds = 0, resetReading = true) {
+		glide = undefined;
+		annotationView = undefined;
+		openingAction = undefined;
+		readerTags = undefined;
 		playing = false;
 		waitId = null;
 		manualStopId = id;
 		const end = id ? manualEnd(id) : 0;
 		manualTime = Math.min(Math.max(0, seconds), Math.max(0, end - 0.0001));
-		restoreAfterSeek();
+		if (resetReading) restoreAfterSeek();
+		else void tick().then(() => stage?.restoreCamera());
 	}
-	function openStop(stop: SequenceStop) {
-		if (stop.time === null) seekManual(stop.id);
+	function annotationCamera(viewId: string, sourceAnnotationId: string) {
+		const sources = readingChoices.filter(({ kind }) => kind === 'annotations');
+		const exemplar = sources.find(({ language }) => language === archive.reading?.language) ?? sources[0];
+		if (!exemplar?.sequence.library?.annotations.some(
+			(item) => item.viewId === viewId && item.origin?.id === sourceAnnotationId
+		)) return;
+		const stopId = exemplar?.sequence.library?.stops.find(
+			(step) => step.origin?.id === sourceAnnotationId
+		)?.stopId;
+		if (exemplar && stopId) {
+			const view = exemplar.sequence.stops.find(({ id }) => id === stopId);
+			const camera = view?.camera ?? (view?.transition ? exemplar.sequence.camera : null);
+			if (camera) return { camera, transition: view?.transition };
+		}
+	}
+	function restoreTourView() {
+		annotationView = undefined;
+		void tick().then(() => stage?.restoreCamera());
+	}
+	function playOpening(action: { id: string; instanceId: string; clip: string }, duration: number) {
+		if (!Number.isFinite(duration) || duration <= 0) return;
+		stageClock = performance.now();
+		openingAction = { ...action, start: stageClock, duration };
+	}
+	function editStepAssets(id: string, value: NonNullable<SequenceStop['assetSelections']>) {
+		const baseline = doc.assetSelections;
+		const models = Object.fromEntries(Object.entries(value.models ?? {}).flatMap(([key, row]) => {
+			const before = baseline?.models && Object.hasOwn(baseline.models, key) ? baseline.models[key] : undefined;
+			const patch = Object.fromEntries(Object.entries(row).filter(([option, chosen]) =>
+				chosen !== undefined && chosen !== before?.[option as keyof typeof row]
+			));
+			return Object.keys(patch).length ? [[key, patch]] : [];
+		}));
+		const sceneVariant = value.sceneVariant === baseline?.sceneVariant ? undefined : value.sceneVariant;
+		const assetSelections = Object.keys(models).length || sceneVariant !== undefined ? { models, sceneVariant } : undefined;
+		change({ ...doc, stops: doc.stops.map((stop) => stop.id === id ? { ...stop, assetSelections } : stop) });
+	}
+	function openStop(stop: SequenceStop, tween = false) {
+		if (stop.time === null) {
+			const from = tween && stop.transition?.duration &&
+				!matchMedia('(prefers-reduced-motion: reduce)').matches ? frame : undefined;
+			const fromTags = visibleTagOverride;
+			seekManual(stop.id, 0, !from);
+			if (from && stop.transition) {
+				glideSeconds = 0;
+				glide = { from, start: performance.now(), duration: stop.transition.duration, fromTags };
+			}
+		}
 		else {
 			seek(stop.time);
 			if (stop.mode === 'wait') waitId = stop.id;
@@ -869,16 +1220,16 @@
 			if (time < doc.duration) startPlayback();
 			else {
 				const firstManual = readerStops.find((stop) => stop.time === null);
-				if (firstManual) openStop(firstManual);
+				if (firstManual) openStop(firstManual, true);
 			}
 			return;
 		}
 		const index = readStop ? readerStops.indexOf(readStop) : -1;
 		const target = readerStops[index + direction];
-		if (target) openStop(target);
+		if (target) openStop(target, true);
 	}
 	function startPlayback() {
-		if (audioEnabled) audio?.unlock();
+		if (audioEnabled) audio?.unlock(hasPositionalSound);
 		playing = true;
 		audio?.sync(frame, audioEnabled, true);
 	}
@@ -973,53 +1324,17 @@
 		}
 	}
 	function captureStep(step?: SequenceStop) {
-		const camera = stage?.captureCamera();
-		if (!camera) return;
-		const snapshot = {
-			camera,
-			environment: frame.environment,
-			objects: Object.fromEntries(
-				frame.instances.map(
-					({ id, position, rotation, scale, opacity, visible }) =>
-						[id, { position, rotation, scale, opacity, visible }] as const
-				)
-			)
+		if (!editableTour || glide || playing) return;
+		const camera = captureFeatures.includes('navigation') ? stage?.captureCamera() ?? null : null;
+		if (captureFeatures.includes('navigation') && !camera) return;
+		const target = step ?? {
+			id: crypto.randomUUID(), label: `Step ${doc.stops.length + 1}`,
+			time: null, mode: 'wait' as const
 		};
-		if (step) {
-			const inspection = evaluateInspection(doc.inspection, step.id);
-			edit(
-				() => ({
-					...updateTourStep(doc, step, { ...step, ...snapshot }),
-					inspection: inspection?.camera
-						? {
-								byStop: {
-									...doc.inspection?.byStop,
-									[step.id]: { ...inspection, camera: undefined }
-								}
-							}
-						: doc.inspection
-				}),
-				step.id
-			);
-		} else {
-			const id = crypto.randomUUID();
-			edit(
-				() => ({
-					...doc,
-					stops: [
-						...doc.stops,
-						{
-							id,
-							label: `Step ${doc.stops.length + 1}`,
-							time: null,
-							mode: 'wait',
-							...snapshot
-						}
-					]
-				}),
-				id
-			);
-		}
+		edit(
+			() => captureTourStep(doc, target, frame, camera, activeTourTags(doc.library, frame.activeStopId)),
+			target.id
+		);
 	}
 	function deleteStep(step: SequenceStop) {
 		ask(
@@ -1107,7 +1422,7 @@
 	function toggleAudio() {
 		audioEnabled = !audioEnabled;
 		audioError = '';
-		if (audioEnabled) audio?.unlock();
+		if (audioEnabled) audio?.unlock(hasPositionalSound);
 		audio?.sync(frame, audioEnabled, playing);
 	}
 	const canReadMedia = $derived(
@@ -1186,7 +1501,7 @@
 			<span class="draft-marker" class:changed={dirty}
 				>{dirty ? 'Unsaved changes' : editionContext ? 'Browser draft' : 'Local draft'}</span
 			>
-			{#if editionContext}
+			{#if editionContext || archive.svxInfo}
 				<button class="studio-button" onclick={() => editionSources?.showModal()}>Edition sources</button>
 			{:else}
 				<button class="studio-button" onclick={() => guide.showModal()}>Tutorial</button>
@@ -1197,6 +1512,11 @@
 					<button type="button" class="studio-button" onclick={resetPanelSizes}
 						>Reset panel sizes</button
 					>
+					<button type="button" class="studio-button" onclick={() => {
+						filePane.open = false;
+						newTourName = '';
+						tourDialog?.showModal();
+					}}>Create tour</button>
 					{#if !editionContext}<button
 						class="studio-button"
 						onclick={() => {
@@ -1218,6 +1538,12 @@
 							openNew('tutorial');
 						}}>Open worked tutorial</button
 					>{/if}
+					{#if !editionContext}
+						<button class="studio-button" disabled={publicBusy}
+							onclick={() => { filePane.open = false; publicDialog?.showModal(); }}>
+							Open published Voyager SVX
+						</button>
+					{/if}
 					<button
 						class="studio-button"
 						onclick={() => {
@@ -1232,7 +1558,7 @@
 							void exportScene();
 						}}>Export scene JSON</button
 					>
-					{#if !editionContext}<label class="studio-button studio-import"
+					<label class="studio-button studio-import"
 						>Import scene JSON<input
 							type="file"
 							accept=".json,application/json"
@@ -1243,6 +1569,7 @@
 							}}
 						/></label
 					>
+					{#if !editionContext}
 					<button
 						class="studio-button"
 						onclick={() => {
@@ -1261,10 +1588,29 @@
 		</div>
 	</header>
 
-	{#if error}<div class="studio-banner" role="alert">
-			<p>{error}</p>
-			<button class="studio-button" onclick={() => (error = '')}>Dismiss</button>
-		</div>{/if}
+	{#if readingChoices.length > 1 || error}
+		<div style:grid-row="2">
+			{#if readingChoices.length > 1}
+				<label class="studio-actions flex-wrap px-4 py-2">
+					<span>Reading list <span class="studio-hint">Each list is an independent editable scene copy.</span></span>
+					<select class="studio-button max-w-full min-w-0" value={archive.reading?.id}
+						onchange={(event) => selectReading(event.currentTarget.value)}>
+						{#each readingChoices as item (item.id)}
+							<option value={item.id}>
+								{item.sequence.title} · {item.language} · {item.kind === 'tour' ? 'Authored tour' : item.kind === 'annotations' ? 'Annotation index' : item.kind === 'articles' ? 'Article index' : 'Scene sequence'}
+							</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+			{#if error}
+				<div class="studio-banner" role="alert">
+					<p>{error}</p>
+					<button class="studio-button" onclick={() => (error = '')}>Dismiss</button>
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	<div
 		class="studio-workspace"
@@ -1340,9 +1686,10 @@
 							{/each}
 						</section>
 					{/if}
-					{#each doc.instances.filter(({ asset }) => resolveErrors[asset.id]) as item (item.id)}
-						<p class="studio-error">{item.label}: {resolveErrors[item.asset.id]}</p>
-						<button class="studio-button" onclick={() => void resolveAsset(item.asset.id, true)}
+					{#each doc.instances.filter(({ id, asset }) => resolveErrors[selectedContent[id]?.assetId ?? asset.id]) as item (item.id)}
+						{@const assetId = selectedContent[item.id]?.assetId ?? item.asset.id}
+						<p class="studio-error">{item.label}: {resolveErrors[assetId]}</p>
+						<button class="studio-button" onclick={() => void resolveAsset(assetId, true)}
 							>Retry {item.label}</button
 						>
 					{/each}
@@ -1381,6 +1728,22 @@
 					</p>
 				</div>
 				<div class="studio-actions">
+					{#if mode === 'reader'}
+						{#if doc.sourceActions?.some((action) => infos[action.instanceId] &&
+							!infos[action.instanceId]?.clips.some(({ name }) => name === action.clip))}
+							<p class="studio-hint" role="status">A named source animation is not in the loaded model.</p>
+						{/if}
+						<SvxReaderChrome presentation={frame.presentation ?? doc.presentation}>
+							{#snippet logo()}<span class="overline">PURE3D</span>{/snippet}
+							{#snippet menu()}
+								<button type="button" class="studio-button" onclick={restoreTourView}>Restore tour view</button>
+							{/snippet}
+							{#snippet tools()}
+								<button type="button" class="studio-button" onclick={() => stage?.frameScene()}
+									disabled={!Object.values(infos).some(Boolean)}>Frame all</button>
+							{/snippet}
+						</SvxReaderChrome>
+					{:else}
 					{#if inspectionOpen}
 						<button
 							type="button"
@@ -1394,7 +1757,7 @@
 						<button
 							type="button"
 							class="studio-button"
-							onclick={() => stage?.restoreCamera()}>Restore tour view</button
+							onclick={restoreTourView}>Restore tour view</button
 						>
 					{/if}
 					<button
@@ -1408,6 +1771,7 @@
 							onclick={() => stage?.frameSelection()}
 							disabled={!instance || !infos[instance.id]}>Frame selected</button
 						>
+					{/if}
 					{/if}
 				</div>
 			</header>
@@ -1425,6 +1789,25 @@
 									{storyPins}
 									{annotationPins}
 									{registry}
+									activeTags={visibleTagOverride}
+									modelTags={labelTags}
+									ontagschange={(tags) => {
+										if (!glide) readerTags = { stopId: readStop?.id ?? null, tags };
+									}}
+									resolveSourceMedia={editionContext?.resolveSourceMedia ?? (archive.publishedSvx ? resolvePublicMedia : undefined)}
+									canOpenAnnotationView={(viewId, id) => !!annotationCamera(viewId, id)}
+									onannotationview={(viewId, id) => {
+										const destination = annotationCamera(viewId, id);
+										if (!destination) return;
+										const from = stageFrame.camera;
+										glide = undefined;
+										stageClock = performance.now();
+										annotationView = {
+											...destination, from, start: stageClock,
+											transition: matchMedia('(prefers-reduced-motion: reduce)').matches ? undefined : destination.transition
+										};
+										void tick().then(() => stage?.restoreCamera());
+									}}
 									{playing}
 									reset={readingRevision}
 									manualTime={manualStopId ? manualTime : undefined}
@@ -1435,7 +1818,8 @@
 						<SceneStage
 							bind:this={stage}
 							{assets}
-							{frame}
+							frame={stageFrame}
+							allowAutoOrbit={mode === 'setup'}
 							{presentation}
 							overlay={presentation && !anchorTools ? readingOverlay : undefined}
 							selectedId={!presentation || anchorTools ? selectedId : null}
@@ -1585,15 +1969,71 @@
 							}}
 							onremove={remove}
 						/>
+						<ModelTagsEditor
+							settings={instance.modelTags}
+							onchange={(modelTags) => instance && updateInstance(instance.id, { modelTags })}
+						/>
 					{/key}
 				{:else}
 					<SceneEnvironmentInspector
 						environment={doc.environment}
+						onsetnorth={() => {
+							const view = stage?.captureCamera();
+							const north = view && northFromView(view);
+							if (north == null) {
+								status = 'The stage needs a view before you can set scene north.';
+								return;
+							}
+							change({ ...doc, environment: { ...doc.environment, north } });
+						}}
 						onpreviewlocation={(location) => (locationPreview = location)}
 						onupdate={(patch, input) =>
 							change({ ...doc, environment: { ...doc.environment, ...patch } }, input)}
 					/>
+					<SceneVisualInspector
+						visual={doc.visual}
+						instances={visualInstances}
+						onchange={(visual) => change({ ...doc, visual })}
+						onlivechange={(input, visual) => change({ ...doc, visual }, input)}
+					/>
+					<SvxPresentationInspector
+						presentation={doc.presentation}
+						onupdate={(presentation) => change({ ...doc, presentation })}
+					/>
 				{/if}
+				{#if assetCatalogue?.size}
+					<SvxAssetInspector
+						catalogue={assetCatalogue}
+						instanceId={selectedId ?? undefined}
+						selections={doc.assetSelections}
+						variantNamesByInstance={variantNames}
+						onchange={(assetSelections) => change({ ...doc, assetSelections })}
+					/>
+				{/if}
+				{#each (doc.sourceActions ?? []).filter(({ instanceId }) => instanceId === selectedId) as action (action.id)}
+					{@const available = infos[action.instanceId]?.clips ?? []}
+					{@const clip = available.find(({ name }) => name === action.clip)}
+					<section class="studio-group">
+						<h3>Opening animation</h3>
+						<p class="studio-hint">Play once when the reader opens, if this exact model clip is available.</p>
+						<label class="studio-field">
+							<span>Animation clip</span>
+							<select value={action.clip} disabled={!available.length}
+								onchange={(event) => {
+									const name = event.currentTarget.value;
+									if (available.some((clip) => clip.name === name))
+										change({ ...doc, sourceActions: doc.sourceActions?.map((row) =>
+											row.id === action.id ? { ...row, clip: name } : row) });
+								}}>
+								{#if !clip}<option value={action.clip}>{action.clip} (not resolved)</option>{/if}
+								{#each available as option (option.name)}<option value={option.name}>{option.name}</option>{/each}
+							</select>
+						</label>
+						<button class="studio-button" disabled={!clip} onclick={() => clip && playOpening(action, clip.duration)}>
+							Preview animation
+						</button>
+					</section>
+				{/each}
 			</aside>
 		{:else}
 			<aside
@@ -1619,7 +2059,7 @@
 									? `Step ${readerStops.indexOf(readStop) + 1} of ${readerStops.length}`
 									: `${readerStops.length} steps`}
 							</p>
-							{#if readStop}<h3>{readStop.label}</h3>{/if}
+							{#if visibleStop}<h3>{visibleStop.label}</h3>{/if}
 						{/if}
 						<div class="studio-actions">
 							<button
@@ -1669,11 +2109,35 @@
 						<p class="studio-hint">Scrub the timeline to see the reader composition on the stage.</p>
 					{/if}
 					{#if mode === 'timeline' && stepPanel}
+						{#if editableTour}
+							<details class="studio-group">
+								<summary>Snapshot configuration</summary>
+								<fieldset class="grid gap-1">
+									<legend>Groups to capture for this tour</legend>
+									<p class="studio-hint">Capturing again changes only selected groups. Existing step settings can still be edited directly.</p>
+									{#each SNAPSHOT_FEATURES as feature (feature)}
+										<label class="studio-check min-h-11">
+											<input type="checkbox" checked={captureFeatures.includes(feature)}
+												onchange={(event) => {
+													const enabled = event.currentTarget.checked;
+													change({ ...doc, captureFeatures: SNAPSHOT_FEATURES.filter(
+														(group) => group === feature ? enabled : captureFeatures.includes(group)
+													) });
+												}} />
+											{captureLabels[feature]}
+										</label>
+									{/each}
+									{#if !doc.captureFeatures}
+										<p class="studio-hint">Using this sequence’s original capture settings.</p>
+									{/if}
+								</fieldset>
+							</details>
+						{/if}
 						<TourStepEditor
 							{doc}
 							steps={readerStops}
 							step={editStop}
-							canCapture={!playing && Object.values(infos).some(Boolean)}
+							canCapture={editableTour && !playing && !glide && (!!doc.captureFeatures || Object.values(infos).some(Boolean))}
 							onselect={selectStep}
 							oncreate={() => captureStep()}
 							onrecapture={captureStep}
@@ -1688,6 +2152,29 @@
 							ondelete={deleteStep}
 						>
 							{#snippet details(item)}
+								<SceneVisualInspector
+									visual={mergeSequenceVisual(doc.visual, item.visual)}
+									instances={visualInstances}
+									onchange={(visual) => change({
+										...doc, stops: doc.stops.map((stop) => stop.id === item.id
+											? { ...stop, visual: diffSequenceVisual(doc.visual, visual) } : stop)
+									})}
+									onlivechange={(input, visual) => change({
+										...doc, stops: doc.stops.map((stop) => stop.id === item.id
+											? { ...stop, visual: diffSequenceVisual(doc.visual, visual) } : stop)
+									}, input)}
+								/>
+								{#if assetCatalogue?.size}
+									<SvxAssetInspector
+										catalogue={assetCatalogue}
+										instanceId={selectedId ?? undefined}
+										selections={evaluateSequence({ ...doc, stops: [item] }, item.time ?? 0, {
+											manualStopId: item.time === null ? item.id : undefined
+										}).assetSelections}
+										variantNamesByInstance={variantNames}
+										onchange={(value) => editStepAssets(item.id, value)}
+									/>
+								{/if}
 								<InspectionInspector
 									stopId={item.id}
 									instances={doc.instances.map(({ id, label, asset }) => ({
@@ -1714,6 +2201,7 @@
 									library={doc.library}
 									stopId={editStop?.id}
 									instances={doc.instances}
+									modelTags={labelTags}
 									{registry}
 									onchange={(library) => change({ ...doc, library })}
 									onpreview={(annotation) => (annotationPreview = annotation)}
@@ -1754,7 +2242,7 @@
 								{#each frame.activeAudio as cue (cue.id)}
 									<figure class="captions">
 										<figcaption>
-											{cue.mode === 'spatial' ? 'Spatial audio' : 'Narration'}{cue.credit
+											{cue.mode === 'spatial' ? 'Positional sound' : 'Narration'}{cue.credit
 												? ` · ${cue.credit}`
 												: ''}
 										</figcaption>
@@ -1845,6 +2333,46 @@
 		{/if}
 	</footer>
 
+	<dialog bind:this={tourDialog} aria-labelledby="create-tour-title">
+		<div class="modal-body">
+			<h2 id="create-tour-title">Create a tour</h2>
+			<p class="studio-hint">Start with a copy of the scene and its library, without the current list’s steps, cues or introduction.</p>
+			<form onsubmit={(event) => {
+				event.preventDefault();
+				if (tourNameInput) createNamedTour(tourNameInput);
+			}}>
+				<label class="studio-field">
+					<span>Tour name</span>
+					<input type="text" required maxlength="200" bind:this={tourNameInput} bind:value={newTourName}
+						oninput={(event) => event.currentTarget.setCustomValidity('')} />
+				</label>
+				<div class="studio-actions">
+					<button type="button" class="studio-button" onclick={() => tourDialog?.close()}>Cancel</button>
+					<button type="submit" class="studio-button btn-primary">Create tour</button>
+				</div>
+			</form>
+		</div>
+	</dialog>
+
+	{#if !editionContext}
+		<dialog bind:this={publicDialog} aria-labelledby="public-svx-title">
+			<div class="modal-body">
+				<h2 id="public-svx-title">Open published Voyager SVX</h2>
+				<p>Use the address of an SVX file in the public PURE3D edition directory. Studio opens a local copy.</p>
+				<form onsubmit={(event) => { event.preventDefault(); openPublishedScene(); }}>
+					<label class="grid gap-1">
+						Published SVX address
+						<input type="url" required bind:value={publicAddress} class="input w-full" />
+					</label>
+					<div class="studio-actions">
+						<button type="button" class="studio-button" onclick={() => publicDialog?.close()}>Cancel</button>
+						<button type="submit" class="studio-button btn-primary">Open a copy</button>
+					</div>
+				</form>
+			</div>
+		</dialog>
+	{/if}
+
 	<input
 		type="file"
 		accept={LOCAL_FILE_ACCEPT}
@@ -1884,14 +2412,25 @@
 			</p>{/if}
 		</div>
 	</dialog>
-	{#if editionContext}
+	{#if editionContext || archive.svxInfo}
 		<dialog bind:this={editionSources} aria-labelledby="edition-studio-sources-title">
 			<div class="modal-body">
-				<h2 id="edition-studio-sources-title">{editionContext.title}</h2>
-				<p class="studio-hint">Experimental browser draft for this account and edition. It does not save to PURE3D or change Voyager, review or publication. Do not save private content on a shared device.</p>
+				<h2 id="edition-studio-sources-title">{editionContext?.title ?? 'Published Voyager source'}</h2>
+				<p class="studio-hint">
+					{editionContext
+						? 'Browser draft for this account and edition. It does not change Voyager, review or publication. Do not save private content on a shared device.'
+						: 'Studio edits do not change the original published scene.'}
+				</p>
+				{#if archive.svxInfo}
+					<dl>
+						{#if archive.svxInfo.version}<dt>Source format version</dt><dd>{archive.svxInfo.version}</dd>{/if}
+						{#if archive.svxInfo.generator}<dt>Source generator</dt><dd>{archive.svxInfo.generator}</dd>{/if}
+						{#if archive.svxInfo.copyright}<dt>SVX copyright statement (not a model licence)</dt><dd>{archive.svxInfo.copyright}</dd>{/if}
+					</dl>
+				{/if}
 				<ul class="list-disc space-y-2 pl-5">
-					{#each editionContext.notes as note}<li>{note}</li>{/each}
-					{#each editionContext.entries as entry (entry.id)}
+					{#each editionContext?.notes ?? publicNotes as note}<li>{note}</li>{/each}
+					{#each editionContext?.entries ?? [] as entry (entry.id)}
 						<li>{entry.name}: {remoteFiles[entry.id] ? 'model file validated' : resolveErrors[entry.id] ?? 'edition reference; not yet loaded'}</li>
 					{/each}
 				</ul>

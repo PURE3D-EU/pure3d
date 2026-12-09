@@ -224,3 +224,47 @@
 - 2026-12-08 · OpenCode · PURE3D Studio: added horizontal numeric scrubbing with Shift fine adjustment to transform chips and editable properties, using existing undo gestures and leaving Apply/Confirm gates intact. Isolated 60020 preview showed Position Z moving from 0 to 0.72 m before release; edited sources compiled, while the final scoped typecheck was blocked by concurrent SVX evaluator work. No application tests or draft saves.
 
 - 2026-12-08 · OpenCode · Newsletter: added an admin-only per-address confirmation resend for pending records, with a fresh 24-hour link and the existing 15-minute cooldown. Both hook syntax checks and the scoped diff check passed. No tests, emails or deployment.
+
+- 2026-12-08 · OpenCode · Newsletter: deployed only the two PocketBase newsletter hooks to production; checked installed hashes, local and public health, admin authentication and read-only access to all three newsletter collections. No schema/data changes, email sends, tests or frontend deployment. Rollback: /var/backups/pure3d-newsletter-hooks-u59y3l.
+
+- 2026-12-08 · OpenCode · PURE3D Studio: added validated SVX reader chrome and editable Voyager AR placement settings; confirmed the value distributions by anonymously rereading all 67 inventory documents with matching canonical hashes. No declared AR derivative, AR launch, device verification or application tests.
+
+- 2026-12-08 · OpenCode · Published SVX asset choices: added scoped selection helpers and inspector; focused diagnostics passed. Explicit zero-reset handling and whole-Studio integration remain in progress.
+
+- 2026-12-08 · OpenCode · Profile layout: removed decorative banner, halved avatar size and tightened profile details while keeping editing and My Work intact. No application tests or deployment.
+
+- 2026-12-08 · OpenCode · My Work: restored Start a new proposal beside New private sandbox as the primary action and removed duplicate proposal buttons. No application tests or deployment.
+
+- 2026-12-08 · OpenCode · Branch cleanup: verified removal of six local and three GitHub branches already integrated into main; kept main and the unmerged Kompakkt branch. Verified private recovery bundle at ~/.config/opencode/branch-backups/pure3d-2026-12-08.JOFyMmhv/merged-branches.bundle.
+
+- 2026-12-08 · OpenCode · PURE3D Studio SVX reading: added editable snapshot transitions, viewport reading and annotation controls, scoped edition media playback, and raw marker stems. Scoped Svelte/TypeScript diagnostics and diff checks passed; no browser verification or application tests.
+
+- 2026-12-08 · OpenCode · Published SVX archives: added bounded v2 shared reading pools while retaining v1/plain reads; focused TypeScript compile passed. Measured Codex 1,335,853 → 366,789 bytes and highest expanded sample 1,681,425 → 644,853 bytes across nine public projections; no application tests run.
+2026-12-08 — OpenCode — Published SVX targeted follow-ups: saved sanitised animation/sun/shadow and selector/derivative aggregates; confirmed 3 PlayAnimation and 2 active sun records, plus safe selector and environment/shadow counts. Camera-roll full-corpus follow-up blocked by shell DNS failure after one verified public fetch; no corpus-wide roll counts claimed.
+2026-12-08 — OpenCode — Published SVX targeted follow-ups: saved sanitised animation/sun/shadow and selector/derivative aggregates; confirmed 3 PlayAnimation and 2 active sun records, plus safe selector and environment/shadow counts. Camera-roll full-corpus follow-up blocked by shell DNS failure after one verified public fetch; no corpus-wide roll counts claimed.
+
+- 2026-12-08 · OpenCode · Codex integrated archive sizing: frontend responded, but isolated Playwright/Chrome/Chromium/Firefox all failed to launch before sizing; existing projection-only measurements remain distinct from integrated validation. No drafts or tests touched.
+
+- 2026-12-08 · OpenCode · PURE3D Studio SVX stage: projected editable optics, rig/solar/HDR lighting, mesh effects, scene section and tape, and thresholded tag-aware transitions; focused Svelte/TypeScript and diff checks passed. Isolated Playwright aborted before opening a page, so final WebGL appearance remains unverified; no application tests or drafts touched.
+
+- 2026-12-08 · OpenCode · PURE3D Studio tags: added editable scene defaults, per-step filters, model fading and accessible reader controls. Compared shipped Voyager tag rules and passed focused Svelte/TypeScript diagnostics and diff checks; no browser verification or application tests.
+
+- 2026-12-08 · OpenCode · PURE3D Studio annotations: projected eligible pins and stems from loaded source frames even when their meshes are hidden; inspection tape, draft and picking visibility gates remain unchanged. No browser or application tests run.
+
+- 2026-12-08 · OpenCode · Published SVX Studio integration: wired the generic public import and authorised edition adapter to editable native scene/list state, scoped assets and v2 archives; documented 279 source paths and 40 snapshot targets. Final scoped Node Svelte check: 0 errors/0 warnings; canonical frontend returned 200, but isolated browsers aborted and public asset DNS failed. No drafts changed, tests run or deployment made.
+
+- 2026-12-08 · OpenCode · Compared the Codex worked tutorial with the existing page-by-page Voyager v5.2 handout mapping; distinguished supported exercises from different media layout, sample assets and measurement limits.
+
+- 2026-12-08 · OpenCode · PURE3D Studio orientation and sound: exposed native HDR creation, linked the live compass and sunlight to editable scene north, and added persisted scene/model anchors for positional cues. Scoped Node Svelte diagnostics including the reader and diff checks passed; no browser, application tests or builds ran.
+
+- 2026-12-08 · OpenCode · Voyager v5.2 requirements: read the original handout, added article-only media placement, editable reader defaults and a reader-controlled audio introduction, and updated the capability matrix without changing the worked example. Focused Node Svelte diagnostics and diff checks passed; playback and archive round-trip were not run.
+
+- 2026-12-08 · OpenCode · Voyager v5.2 tour authoring: added independent named tours and persisted per-tour snapshot groups; selected captures preserve unselected values and no longer bake tag-hidden model state. Documented supported handout behaviours and the lack of snapshot-driven tour jumps; no application tests or browser run.
+
+- 2026-12-08 · OpenCode · Studio tutorial: reconciled the handout matrix with multi-tour creation, configurable capture and raw model state; recorded the existing focused check separately from unexercised playback and draft round-trip.
+
+- 2026-12-08 · OpenCode · PURE3D Studio screenshot request: canonical preview returned HTTP 200; one named isolated headless Playwright attempt aborted before navigation (SIGABRT/EPERM). Read earlier Codex timeline, wireframe and tape captures; no current screenshots or draft changes.
+
+- 2026-12-08 · OpenCode · Reviewed four earlier Studio screenshots and packaged the keyframe timeline, wireframe comparison, measurement and annotated reader views for presentation; these do not verify the latest slice or save/reopen.
+
+- 2026-12-08 · OpenCode · PURE3D Studio: added semantic Phosphor icons to inspector headings and property groups, with separately aligned chevrons on native disclosures. Focused Svelte diagnostics passed; visual layout was not browser-checked.
