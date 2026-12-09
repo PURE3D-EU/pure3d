@@ -8,6 +8,9 @@
 - Preserve unrelated working-tree changes.
 - Keep changes minimal and follow existing SvelteKit 2/Svelte 5 patterns.
 - Do not commit, push, or open a pull request unless explicitly requested.
+- Never credit AI tools as authors or co-authors: no `Co-Authored-By` trailers for AI agents, no
+  session links, and no "Generated with …" footers in commits, pull requests, issues, tags or
+  release notes.
 - Report failed checks and blockers clearly.
 - Every non-release push to `main` runs the serialized automatic semantic release workflow. It
   applies at least a patch bump, while `feat` and breaking commits produce minor and major bumps.
