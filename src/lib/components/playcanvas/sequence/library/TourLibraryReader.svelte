@@ -3,6 +3,12 @@
 	import BookOpen from '~icons/ph/book-open';
 	import ArrowUpRight from '~icons/ph/arrow-up-right';
 	import X from '~icons/ph/x';
+	import ArticleIcon from '~icons/ph/article';
+	import Camera from '~icons/ph/camera';
+	import ImageIcon from '~icons/ph/image';
+	import MapPin from '~icons/ph/map-pin';
+	import Tag from '~icons/ph/tag';
+	import Waveform from '~icons/ph/waveform';
 	import StudioContentReader from '../../content/StudioContentReader.svelte';
 	import { studioArticleParts } from '../../content/studio-article';
 	import type { StageFrame, StageProjectedMarker } from '../stage-types';
@@ -351,7 +357,7 @@
 						onclick={() => {
 							introductionOpen = !introductionOpen;
 							if (introductionOpen) oninspect();
-						}}>Audio introduction</button
+						}}><Waveform aria-hidden="true" /> Audio introduction</button
 					>
 					{#if introductionOpen}
 						<TourArticleMedia
@@ -364,7 +370,9 @@
 				{/if}
 				{#if hasTagFilter}
 					<fieldset class="space-y-2" aria-describedby={`${uid}-tag-help`}>
-						<legend>Scene tags</legend>
+						<legend
+							><span class="studio-glyph-label"><Tag aria-hidden="true" /> Scene tags</span></legend
+						>
 						<p id={`${uid}-tag-help`} class="reading-meta">
 							{radioTags
 								? 'Selecting a new tag replaces the selection.'
@@ -387,7 +395,7 @@
 					</fieldset>
 				{/if}
 				{#if annotations.length}
-					<h3>Hotspots at this stop</h3>
+					<h3 class="studio-glyph-title"><MapPin aria-hidden="true" /> Hotspots at this stop</h3>
 					<ol>
 						{#each annotations as item (item.id)}
 							<li>
@@ -404,7 +412,7 @@
 					</ol>
 				{/if}
 				{#if frame.activeStory.length}
-					<h3>Stories at this point</h3>
+					<h3 class="studio-glyph-title"><BookOpen aria-hidden="true" /> Stories at this point</h3>
 					<ul>
 						{#each frame.activeStory as item (item.id)}
 							<li>
@@ -420,7 +428,7 @@
 					</ul>
 				{/if}
 				{#if articles.length}
-					<h3>Articles</h3>
+					<h3 class="studio-glyph-title"><ArticleIcon aria-hidden="true" /> Articles</h3>
 					<ul>
 						{#each articles as item (item.id)}
 							<li>
@@ -545,7 +553,7 @@
 			{#if annotation.description}<p class="preserve">{annotation.description}</p>{/if}
 			{#if canRecall(annotation)}
 				<button type="button" class="related" onclick={() => openAnnotationView(annotation)}>
-					Go to annotation view
+					<Camera aria-hidden="true" /> Go to annotation view
 				</button>
 			{/if}
 			{#if linked}
@@ -572,7 +580,7 @@
 					<img src={cue.image} alt={cue.alt ?? ''} loading="lazy" referrerpolicy="no-referrer" />
 				{:else if full}
 					<button type="button" class="related" onclick={() => (loadedImage = cue?.image)}>
-						Load story image
+						<ImageIcon aria-hidden="true" /> Load story image
 					</button>
 				{:else}<p class="reading-meta">Image in the expanded view</p>{/if}
 			{/if}
@@ -617,7 +625,7 @@
 					class="related"
 					onclick={(event) => {
 						if (featured) select({ kind: 'annotation', id: featured.id }, event.currentTarget);
-					}}>Read hotspot: {featured.title}</button
+					}}><MapPin aria-hidden="true" /> <span>Read hotspot: {featured.title}</span></button
 				>
 			{/if}
 		{/if}
@@ -759,6 +767,15 @@
 
 	.panel-control {
 		box-shadow: 0 0.25rem 0.75rem #0004;
+	}
+
+	.related > :global(svg) {
+		flex: none;
+	}
+
+	.related > span {
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.panel-control::-webkit-details-marker {

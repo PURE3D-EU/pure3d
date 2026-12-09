@@ -1,8 +1,14 @@
 <script lang="ts">
+	import ArrowDown from '~icons/ph/arrow-down';
+	import ArrowUp from '~icons/ph/arrow-up';
+	import Restore from '~icons/ph/arrow-counter-clockwise';
 	import Camera from '~icons/ph/camera';
 	import Clock from '~icons/ph/clock';
+	import Copy from '~icons/ph/copy';
 	import Eye from '~icons/ph/eye';
 	import Flag from '~icons/ph/flag';
+	import Plus from '~icons/ph/plus';
+	import Trash from '~icons/ph/trash';
 	import type { Snippet } from 'svelte';
 	import type { SequenceDocument, SequenceStop } from './sequence-model';
 	import { studioFields } from './studio-fields.svelte';
@@ -70,7 +76,7 @@
 		type="button"
 		class="studio-button btn-primary"
 		disabled={!canCapture || steps.length >= 100}
-		onclick={oncreate}>Create step from stage</button
+		onclick={oncreate}><Plus aria-hidden="true" /> Create step from stage</button
 	>
 	{#if steps.length}
 		<ol class="outline-list" aria-label="Tour step order">
@@ -113,13 +119,13 @@
 					type="button"
 					class="studio-button"
 					disabled={!canCapture}
-					onclick={() => onrecapture(item)}>Recapture view</button
+					onclick={() => onrecapture(item)}><Camera aria-hidden="true" /> Recapture view</button
 				>
 				<button
 					type="button"
 					class="studio-button"
 					disabled={!item.camera && !doc.inspection?.byStop?.[item.id]?.camera}
-					onclick={onrestore}>Restore view</button
+					onclick={onrestore}><Restore aria-hidden="true" /> Restore view</button
 				>
 			</div>
 			<p class="studio-hint">
@@ -159,7 +165,9 @@
 				</label>
 				{#if item.camera}
 					<label class="studio-field"
-						><span class="studio-glyph-label"><Camera aria-hidden="true" /> Camera transition into this step</span>
+						><span class="studio-glyph-label"
+							><Camera aria-hidden="true" /> Camera transition into this step</span
+						>
 						<select
 							value={item.cameraEasing === undefined || item.cameraEasing === 'cut'
 								? 'cut'
@@ -184,7 +192,9 @@
 			{/if}
 			{#if doc.instances.length}
 				<details>
-					<summary class="studio-glyph-summary"><Eye aria-hidden="true" /><span>Model visibility at this step</span></summary>
+					<summary class="studio-glyph-summary"
+						><Eye aria-hidden="true" /><span>Model visibility at this step</span></summary
+					>
 					{#each doc.instances as model (model.id)}
 						<label class="studio-field"
 							><span>{model.label}</span>
@@ -217,23 +227,24 @@
 					type="button"
 					class="studio-button"
 					disabled={!sameClock(item, steps[index - 1])}
-					onclick={() => onmove(item, -1)}>Move up</button
+					onclick={() => onmove(item, -1)}><ArrowUp aria-hidden="true" /> Move up</button
 				>
 				<button
 					type="button"
 					class="studio-button"
 					disabled={!sameClock(item, steps[index + 1])}
-					onclick={() => onmove(item, 1)}>Move down</button
+					onclick={() => onmove(item, 1)}><ArrowDown aria-hidden="true" /> Move down</button
 				>
 				<button
 					type="button"
 					class="studio-button"
 					disabled={steps.length >= 100}
 					onclick={() => onduplicate(item)}
-					>{item.time === null ? 'Duplicate' : 'Duplicate as manual'}</button
+					><Copy aria-hidden="true" />
+					{item.time === null ? 'Duplicate' : 'Duplicate as manual'}</button
 				>
 				<button type="button" class="studio-button" onclick={() => ondelete(item)}
-					>Delete step</button
+					><Trash aria-hidden="true" /> Delete step</button
 				>
 			</div>
 			{@render details?.(item)}

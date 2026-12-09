@@ -17,6 +17,7 @@
 	import ZoomOutIcon from '~icons/ph/magnifying-glass-minus';
 	import HelpIcon from '~icons/ph/question';
 	import SettingsIcon from '~icons/ph/sliders-horizontal';
+	import PencilIcon from '~icons/ph/pencil-simple';
 	import {
 		MAX_SEQUENCE_SECONDS,
 		moveSequenceStop,
@@ -997,7 +998,9 @@
 				</select>
 			</label>
 			{#if manualId}
-				<button class="ghost" onclick={() => select(stopsRow.track, manualId!)}>Edit stop</button>
+				<button class="ghost" onclick={() => select(stopsRow.track, manualId!)}>
+					<PencilIcon aria-hidden="true" /> Edit stop
+				</button>
 			{/if}
 		</div>
 		<div class="tools">

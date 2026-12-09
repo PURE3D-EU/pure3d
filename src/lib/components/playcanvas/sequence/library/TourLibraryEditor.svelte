@@ -1,4 +1,8 @@
 <script lang="ts">
+	import Article from '~icons/ph/article';
+	import BookOpen from '~icons/ph/book-open';
+	import Image from '~icons/ph/image';
+	import MapPin from '~icons/ph/map-pin';
 	import { onDestroy, untrack } from 'svelte';
 	import StudioContentField from '../../content/StudioContentField.svelte';
 	import { MAX_STUDIO_CONTENT_TEXT_LENGTH } from '../../content/studio-content';
@@ -265,7 +269,7 @@
 </script>
 
 <section id="tour-library-editor" class="studio-group min-w-0">
-	<h3>Tour library</h3>
+	<h3 class="studio-glyph-title"><BookOpen aria-hidden="true" /> Tour library</h3>
 	<label class="studio-field">
 		<span>Default article placement</span>
 		<select
@@ -403,8 +407,13 @@
 					cancelPick();
 					error = '';
 					tab = item;
-				}}>{item}</button
+				}}
 			>
+				{#if item === 'Articles'}<Article aria-hidden="true" />
+				{:else if item === 'Media'}<Image aria-hidden="true" />
+				{:else}<MapPin aria-hidden="true" />{/if}
+				{item}
+			</button>
 		{/each}
 	</div>
 
@@ -997,7 +1006,9 @@
 
 	{#if stopId}
 		<details class="studio-group">
-			<summary>Reading and annotations at this stop</summary>
+			<summary class="studio-glyph-summary">
+				<BookOpen aria-hidden="true" /><span>Reading and annotations at this stop</span>
+			</summary>
 			{#if stop?.origin}
 				<p class="studio-hint wrap-anywhere">
 					Voyager source: {stop.origin.id} · {stop.origin.language}

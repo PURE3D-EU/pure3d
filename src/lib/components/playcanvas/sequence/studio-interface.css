@@ -103,6 +103,7 @@
 		color: var(--studio-accent);
 	}
 	.studio-switch {
+		min-inline-size: 0;
 		border: 1px solid var(--studio-border);
 		padding: 0.25rem;
 		border-radius: 0.5rem;
@@ -111,6 +112,12 @@
 	.studio-switch button:not([aria-pressed='true']) {
 		background: transparent;
 		border-color: transparent;
+	}
+	.studio-switch button {
+		min-inline-size: 0;
+	}
+	.studio-switch button > span {
+		min-inline-size: 0;
 	}
 	.studio-button {
 		display: inline-flex;
@@ -621,9 +628,22 @@
 	}
 }
 
+@media (max-width: 32rem) {
+	#scene-sequence-studio .studio-switch {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
 @media (pointer: coarse) {
 	#scene-sequence-studio
-		:is(.studio-button, .studio-check, .studio-field input, .studio-field select, .studio-glyph-summary) {
+		:is(
+			.studio-button,
+			.studio-check,
+			.studio-field input,
+			.studio-field select,
+			.studio-glyph-summary
+		) {
 		min-block-size: 2.75rem;
 	}
 }

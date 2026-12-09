@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import Eye from '~icons/ph/eye';
+	import EyeSlash from '~icons/ph/eye-slash';
 	import { presentationSlots, type SequencePresentation } from './presentation';
 
 	let {
@@ -34,9 +36,17 @@
 			aria-controls={`${uid}-controls`}
 			aria-expanded={slots.chrome}
 			onclick={() => (restored = !restored)}
-		>{slots.chrome ? 'Hide viewer controls' : 'Show viewer controls'}</button>
+		>
+			{#if slots.chrome}<EyeSlash aria-hidden="true" />{:else}<Eye aria-hidden="true" />{/if}
+			{slots.chrome ? 'Hide viewer controls' : 'Show viewer controls'}
+		</button>
 	{/if}
-	<div id={`${uid}-controls`} class:flex={slots.chrome} class="flex-wrap items-center gap-2" hidden={!slots.chrome}>
+	<div
+		id={`${uid}-controls`}
+		class:flex={slots.chrome}
+		class="flex-wrap items-center gap-2"
+		hidden={!slots.chrome}
+	>
 		{#if slots.chrome}
 			{@render chrome?.()}
 			{#if slots.logo}{@render logo?.()}{/if}
