@@ -355,7 +355,7 @@
 	{:else if authStore.isAuthenticated && profileData}
 		<div class="container mx-auto max-w-5xl px-4 py-8">
 			<section class="overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm">
-				<div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 sm:px-5">
+				<div class="flex flex-wrap items-center gap-x-4 gap-y-2 bg-base-200/60 px-4 py-4 sm:px-5">
 					<div class="shrink-0">
 						<div class="placeholder avatar relative block">
 							{#if profilePicturePreviewUrl || profileData.profilePictureUrl}
