@@ -332,10 +332,14 @@
 
 				<!-- Meta chips -->
 				<div class="mb-5 flex flex-wrap items-center gap-2 text-sm">
-					<span class="badge badge-ghost">
+					<a
+						href="#collection-editions"
+						class="badge badge-ghost hover:badge-neutral"
+						title="Jump to the editions in this collection"
+					>
 						{editions.length}
 						{editions.length === 1 ? 'edition' : 'editions'}
-					</span>
+					</a>
 					{#if collection.dcCoveragePeriod}
 						<span class="badge badge-outline">{collection.dcCoveragePeriod}</span>
 					{/if}
@@ -391,7 +395,9 @@
 	<!-- Editions Section -->
 	<div class="mb-8">
 		<div class="mb-6 flex flex-wrap items-center justify-between gap-3">
-			<h2 class="text-2xl font-semibold">Editions</h2>
+			<h2 id="collection-editions" class="scroll-mt-24 text-2xl font-semibold">
+				Editions in this collection
+			</h2>
 			<div class="flex flex-wrap items-center gap-2">
 				{#if canManageEditions}
 					<button
