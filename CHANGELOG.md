@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.15.0 - 2026-12-09
+
+### Features
+
+- collect private author contact emails (e7199d95)
+
 ## v2.14.1 - 2026-12-09
 
 ### Fixes
