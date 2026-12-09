@@ -1,5 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from 'node:fs';
+import {
+	copyFileSync,
+	existsSync,
+	readFileSync,
+	writeFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	renameSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import config from '../release.config.mjs';
 import { createHash } from 'node:crypto';
 import { publishRelease } from './release-publish';
@@ -101,6 +112,22 @@ export function updateCitation(source: string, version: string, date: string) {
 
 const git = (...args: string[]) =>
 	execFileSync('git', ['--no-optional-locks', ...args], { encoding: 'utf8' }).trim();
+// `git diff` refreshes and rewrites a stat-dirty index even with --no-optional-locks.
+// Compare against a throwaway copy so previews and preflight never touch the real index.
+const gitWithIndexCopy = (...args: string[]) => {
+	const index = git('rev-parse', '--git-path', 'index');
+	const directory = mkdtempSync(join(tmpdir(), 'pure3d-release-index-'));
+	const copy = join(directory, 'index');
+	try {
+		if (existsSync(index)) copyFileSync(index, copy);
+		return execFileSync('git', ['--no-optional-locks', ...args], {
+			encoding: 'utf8',
+			env: { ...process.env, GIT_INDEX_FILE: copy }
+		}).trim();
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+};
 const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : null);
 type State = {
 	base: string;
@@ -220,8 +247,8 @@ function main() {
 	const paths = Object.keys(state.files);
 	if (paths.sort().join(',') !== ['CHANGELOG.md', 'CITATION.cff', 'package.json'].sort().join(','))
 		throw new Error('Invalid release state files.');
-	const changed = git('diff', '--name-only', state.base).split('\n').filter(Boolean);
-	const staged = git('diff', '--cached', '--name-only').split('\n').filter(Boolean);
+	const changed = gitWithIndexCopy('diff', '--name-only', state.base).split('\n').filter(Boolean);
+	const staged = gitWithIndexCopy('diff', '--cached', '--name-only').split('\n').filter(Boolean);
 	const untracked = git('ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean);
 	if ([...changed, ...staged, ...untracked].some((file) => !paths.includes(file)))
 		blockers.push('Unrelated changes block release.');
