@@ -71,3 +71,19 @@ dates. The admin list displays a valid `created` timestamp, otherwise the known 
 timestamp when present, otherwise **Date unavailable**. Dates use semantic `<time>` elements and
 `en-GB` formatting in UTC. New feedback receives an automatic creation date; later edits update
 `updated` without manufacturing an original creation date for historical records.
+
+## Going live checklist
+
+All three parts of issue #133 (admin alert, sender thank-you, submission date in the admin list)
+are in the code. Production only sends them once every item below is true:
+
+1. Frontend released past v2.10.1, so the admin list shows the **Date** column.
+2. `add-feedback-email-queue-fields` and `migrate-feedback-submissions` applied to production
+   (fields `emailQueuedAt`… and `created`, `acknowledgementAttemptedAt`, `acknowledgementSentAt`).
+3. `feedback-submission.pb.js`, `feedback-email.pb.js` and `feedback-email-service.cjs` deployed.
+4. `PURE3D_FEEDBACK_EMAIL_ENABLED=true` in the PocketBase container environment.
+5. PocketBase SMTP enabled, with a sender address, and outbound SMTP allowed by the host.
+6. At least one address in the `feedbackRecipients` collection.
+
+`pocketbase/tests/feedback-delivery.integration.test.ts` proves the whole path against a local SMTP
+sink: `PB_TEST_BINARY=/path/to/pocketbase bun test pocketbase/tests/feedback-delivery.integration.test.ts`.
