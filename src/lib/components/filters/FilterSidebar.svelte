@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Edition, FilterState } from '$lib/types/collection';
+	import { audienceKey } from '$lib/edition-audiences';
 
 	interface FilterCategoryDef {
 		key: keyof FilterState;
@@ -9,10 +10,12 @@
 	interface Props {
 		editions: Edition[];
 		filters: FilterState;
+		audienceTerms: string[];
 		onFilterChange: (filters: FilterState) => void;
 	}
 
-	let { editions, filters, onFilterChange }: Props = $props();
+	let { editions, filters, audienceTerms, onFilterChange }: Props = $props();
+	const audienceLabels = $derived(new Map(audienceTerms.map((term) => [audienceKey(term), term])));
 
 	// Category definitions
 	const categories: FilterCategoryDef[] = [
@@ -62,16 +65,25 @@
 			for (const key of Object.keys(options) as (keyof FilterState)[]) {
 				const values = edition[key];
 				if (Array.isArray(values)) {
+					const seen = new Set<string>();
 					values.forEach((value) => {
 						if (value && typeof value === 'string' && value.trim()) {
-							const normalized = normalizeValue(value);
+							const normalized =
+								key === 'dcAudience'
+									? audienceLabels.get(audienceKey(value))
+									: normalizeValue(value);
+							if (!normalized) return;
 							const existing = options[key].get(normalized);
 							if (existing) {
-								existing.count++;
-								existing.originalValues.add(value);
+								if (!seen.has(normalized)) existing.count++;
+								existing.originalValues.add(key === 'dcAudience' ? normalized : value);
 							} else {
-								options[key].set(normalized, { count: 1, originalValues: new Set([value]) });
+								options[key].set(normalized, {
+									count: 1,
+									originalValues: new Set([key === 'dcAudience' ? normalized : value])
+								});
 							}
+							seen.add(normalized);
 						}
 					});
 				}
@@ -127,7 +139,6 @@
 			// Remove all original values
 			newValues = currentValues.filter((v) => !originalValues.includes(v));
 		} else {
-			// Add the first original value (they all map to the same normalized value)
 			newValues = [...currentValues, originalValues[0]];
 		}
 

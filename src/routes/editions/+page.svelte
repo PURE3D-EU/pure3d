@@ -10,11 +10,13 @@
 	import { editionsStore, fetchEditions, isStale } from '$lib/stores/data.store';
 	import { authStore } from '$lib/database/stores/auth.svelte';
 	import { pb } from '$lib/database/client';
-	import { EditionStatus, GlobalRole } from '$lib/types/roles';
+	import { GlobalRole } from '$lib/types/roles';
 	import toast from 'svelte-french-toast';
 	import { editionMatchesQuery } from '$lib/utils/edition-search';
 	import SearchIcon from '~icons/lucide/search';
+	import { audienceKey, loadEditionAudiences } from '$lib/edition-audiences';
 
+	let audienceTerms = $state<string[]>([]);
 	let showHiddenEditions = $state(false);
 	let canShowHiddenEditions = $derived(authStore.globalRole === GlobalRole.Admin);
 	let allEditions = $derived($editionsStore.items);
@@ -47,6 +49,9 @@
 	}
 
 	onMount(() => {
+		void loadEditionAudiences()
+			.then((terms) => (audienceTerms = terms.map((term) => term.value)))
+			.catch(() => toast.error('The audience filter could not be loaded.'));
 		void loadEditions();
 		return pb.authStore.onChange(() => void loadEditions());
 	});
@@ -115,6 +120,9 @@
 				result = result.filter((edition) => {
 					const editionValues = edition[key];
 					if (!Array.isArray(editionValues)) return false;
+					if (key === 'dcAudience')
+						return editionValues.some((value) => typeof value === 'string' &&
+							selectedValues.some((selected) => audienceKey(value) === audienceKey(selected)));
 					// OR logic: edition matches if it has ANY of the selected values
 					return selectedValues.some((selected) => editionValues.includes(selected));
 				});
@@ -210,30 +218,6 @@
 		drawerOpen = false;
 	}
 
-	let isCreating = $state(false);
-
-	async function createEdition() {
-		if (!authStore.isAuthenticated || !authStore.appUserId) {
-			toast.error('Please sign in to create an edition');
-			return;
-		}
-		isCreating = true;
-		try {
-			const record = await pb.collection('editions').create({
-				title: 'Untitled Edition',
-				dcTitle: 'Untitled Edition',
-				status: EditionStatus.Draft,
-				isPublished: false
-			});
-
-			goto(resolve('/editions/[slug]/workflow', { slug: record.id }));
-		} catch (e: unknown) {
-			const message = e instanceof Error ? e.message : 'Failed to create edition';
-			toast.error(message);
-		} finally {
-			isCreating = false;
-		}
-	}
 </script>
 
 <svelte:head>
@@ -274,12 +258,9 @@
 								<span class="badge badge-ghost badge-sm">{hiddenEditionCount}</span>
 							{/if}
 						</label>
-						<button class="btn btn-sm btn-primary" onclick={createEdition} disabled={isCreating}>
-							{#if isCreating}
-								<span class="loading loading-xs loading-spinner"></span>
-							{/if}
+						<a class="btn btn-sm btn-primary" href={resolve('/editions/new/workflow')}>
 							+ New Edition
-						</button>
+						</a>
 					</div>
 				{/if}
 			</div>
@@ -548,7 +529,7 @@
 				</button>
 			</div>
 
-			<FilterSidebar {editions} {filters} onFilterChange={handleFilterChange} />
+			<FilterSidebar {editions} {filters} {audienceTerms} onFilterChange={handleFilterChange} />
 		</div>
 	</div>
 </div>

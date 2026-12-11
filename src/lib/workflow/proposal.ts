@@ -1,7 +1,7 @@
 export const QUESTIONNAIRE_WORD_LIMIT = 300;
 export const MODEL_RIGHTS_QUESTION =
 	'Do you have the necessary rights or permissions to include, reproduce, adapt, and publish the 3D model(s) and all other multimedia materials intended for the 3D edition? If not, please explain.';
-export const OBJECT_LINKS_LABEL = 'Links to the object you want to use for your 3D Edition';
+export const OBJECT_LINKS_LABEL = 'Supporting links';
 
 export const PROPOSAL_AUDIENCES = [
 	['general-public', 'General public'],
@@ -107,6 +107,7 @@ export function proposalErrors(proposal: ProposalData): string[] {
 }
 
 export function isProposalLink(value: string): boolean {
+	if (!/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(value)) return false;
 	try {
 		const url = new URL(value);
 		return ['https:', 'http:'].includes(url.protocol);

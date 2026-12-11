@@ -34,6 +34,13 @@
 			submit for review.
 		</p>
 		<p>
+			Upload one GLB or glTF model at a time, with any separate textures and buffers. To convert
+			an OBJ or PLY in Blender, import the model, choose <strong>File → Export → glTF 2.0</strong>
+			and select GLB. Use <strong>Preview model</strong> to check it before submitting.
+			Put documents under <strong>Add supporting files</strong> and web addresses under
+			<strong>Supporting links</strong>, one complete address per line.
+		</p>
+		<p>
 			Describe the model, the story you want to tell, why 3D helps, and who the edition is for. Wait
 			for your changes to save before leaving. Drafts are not public. Submit the proposal when it is
 			ready for editorial review.
@@ -42,6 +49,11 @@
 
 	<section class="space-y-3">
 		<h2 class="text-2xl font-semibold">2. Open an editing workspace</h2>
+		<p>
+			After submission, open the proposal from My Work. Under <strong>Private editorial
+			correspondence</strong> you can read feedback and reply to the editorial team.
+			A message does not change the review decision.
+		</p>
 		<p>
 			Before approval, open <strong>My Work → Private Sandboxes</strong> and choose
 			<strong>New private sandbox</strong>, or reopen one you already have. A sandbox is for

@@ -18,6 +18,8 @@
 	import WorkflowTimeline from '$lib/components/workflow/WorkflowTimeline.svelte';
 	import StatusTransitionPanel from '$lib/components/workflow/StatusTransitionPanel.svelte';
 	import MemberManager from '$lib/components/admin/MemberManager.svelte';
+	import AudienceVocabulary from '$lib/components/admin/AudienceVocabulary.svelte';
+	import { metadataValues } from '$lib/components/editions/metadata';
 
 	interface AdminEdition {
 		id: string;
@@ -31,6 +33,7 @@
 	}
 
 	let editions = $state<AdminEdition[]>([]);
+	let existingAudiences = $state<string[]>([]);
 	let isLoading = $state(true);
 	let searchQuery = $state('');
 	let statusFilter = $state('');
@@ -86,6 +89,7 @@
 			const result = await pb.collection('editions').getFullList({
 				expand: 'collection'
 			});
+			existingAudiences = [...new Set(result.flatMap((r) => metadataValues(r.dcAudience)))].sort();
 			editions = result.map((r) => ({
 				id: r.id,
 				title: r.dcTitle || r.title,
@@ -149,6 +153,7 @@
 		</p>
 	</div>
 
+	{#if canManageAllMembers}<AudienceVocabulary existing={existingAudiences} />{/if}
 	<div class="mb-6 rounded-box border border-base-300 bg-base-100 p-4 shadow-sm">
 		<div class="mb-3 flex items-center justify-between gap-3">
 			<div>

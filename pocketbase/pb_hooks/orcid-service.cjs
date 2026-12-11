@@ -64,6 +64,20 @@ function changed(record, field) {
 		return !v.sameCredits(json(record, field), json(record.original(), field));
 	return JSON.stringify(record.get(field)) !== JSON.stringify(record.original().get(field));
 }
+function validateEditionAudience(app, record) {
+	if (!changed(record, 'dcAudience')) return;
+	const next = json(record, 'dcAudience') ?? [];
+	const previous = json(record.original(), 'dcAudience');
+	const retained = new Set(Array.isArray(previous) ? previous : [previous]);
+	if (!Array.isArray(next) || next.some((term) => typeof term !== 'string'))
+		bad('Select audience terms from the available choices.');
+	const added = next.filter((term) => !retained.has(term));
+	if (!added.length) return;
+	const terms = app.findRecordsByFilter('keywords', 'name = "audience"', '', 0, 0);
+	const approved = new Set(terms.map((term) => term.getString('value')));
+	if (added.some((term) => !approved.has(term)))
+		bad('Select audience terms from the available choices.');
+}
 function admin(e) {
 	return !!(
 		e.auth &&
@@ -334,6 +348,7 @@ function createRequest(e) {
 			bad('New editions must start as drafts');
 		if (e.record.getBool('isPublished')) bad('New editions must start as drafts');
 		e.record.set('status', 'draft');
+		validateEditionAudience(e.app, e.record);
 		proposal.validateOpenCallSelection(e.app, e.record);
 		proposal.prepareAuthorContacts(e.record, e.requestInfo().body.proposalContactEmails);
 		for (const field of [
@@ -381,6 +396,7 @@ function updateRequest(e) {
 	} else {
 		if (name === 'editions' && sandbox.isSandbox(r.original())) {
 			sandbox.prepareUpdate(e);
+			validateEditionAudience(e.app, r);
 			return e.next();
 		}
 		if (name === 'editions') sandbox.assertNoSandboxMutation(r);
@@ -409,6 +425,7 @@ function updateRequest(e) {
 		}
 		if (edition) {
 			r.ignoreUnchangedFields(true);
+			validateEditionAudience(e.app, r);
 			require('./alpha-review-service.cjs').prepareEdition(e);
 			const emails = e.requestInfo().body.proposalContactEmails;
 			if (emails !== undefined) {

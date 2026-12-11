@@ -145,35 +145,35 @@
 					{record.proposalDigitisationSituation || 'Not provided'}
 				</p>
 			</div>
+		{/if}
+		<div>
+			<h3 class="text-sm font-semibold">{OBJECT_LINKS_LABEL}</h3>
+			<ul class="mt-2 space-y-1 rounded-lg bg-base-200/50 p-3 text-sm">
+				{#each supportingLinks(record.proposalSupportingLinks) as link, index (index)}
+					<li class="break-all">
+						{#if isProposalLink(link)}
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- Validated absolute external HTTP(S) URL. -->
+							<a class="link link-primary" href={link} target="_blank" rel="noreferrer">{link}</a>
+						{:else}{link}{/if}
+					</li>
+				{:else}<li>Not provided</li>{/each}
+			</ul>
+		</div>
+		{#if Array.isArray(record.proposalSupportingFiles) && record.proposalSupportingFiles.length}
 			<div>
-				<h3 class="text-sm font-semibold">{OBJECT_LINKS_LABEL}</h3>
-				<ul class="mt-2 space-y-1 rounded-lg bg-base-200/50 p-3 text-sm">
-					{#each supportingLinks(record.proposalSupportingLinks) as link, index (index)}
-						<li class="break-all">
-							{#if isProposalLink(link)}
-								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- Validated absolute external HTTP(S) URL. -->
-								<a class="link link-primary" href={link} target="_blank" rel="noreferrer">{link}</a>
-							{:else}{link}{/if}
+				<h3 class="text-sm font-semibold">Supporting files</h3>
+				<ul class="mt-2 space-y-1 rounded-lg bg-base-200/50 p-3">
+					{#each record.proposalSupportingFiles as filename (filename)}
+						<li>
+							<button
+								type="button"
+								class="link link-primary text-left text-sm break-all"
+								onclick={() => download(filename)}>{filename}</button
+							>
 						</li>
-					{:else}<li>Not provided</li>{/each}
+					{/each}
 				</ul>
 			</div>
-			{#if Array.isArray(record.proposalSupportingFiles) && record.proposalSupportingFiles.length}
-				<div>
-					<h3 class="text-sm font-semibold">Supporting files</h3>
-					<ul class="mt-2 space-y-1 rounded-lg bg-base-200/50 p-3">
-						{#each record.proposalSupportingFiles as filename (filename)}
-							<li>
-								<button
-									type="button"
-									class="link link-primary text-left text-sm break-all"
-									onclick={() => download(filename)}>{filename}</button
-								>
-							</li>
-						{/each}
-					</ul>
-				</div>
-			{/if}
 		{/if}
 	</section>
 </div>

@@ -3,11 +3,10 @@
 	import ContentRenderer from '$lib/components/content/ContentRenderer.svelte';
 	import { base, resolve } from '$app/paths';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
 	import EditionCard from '$lib/components/cards/EditionCard.svelte';
 	import { authStore } from '$lib/database/stores/auth.svelte';
 	import { pb } from '$lib/database/client';
-	import { EditionStatus, GlobalRole, Permission, type UserRoleContext } from '$lib/types/roles';
+	import { GlobalRole, Permission, type UserRoleContext } from '$lib/types/roles';
 	import { hasPermission } from '$lib/utils/permissions';
 	import { resolvePageContext } from '$lib/utils/page-permissions';
 	import { getEditionRoot, getEditionThumbnailUrl } from '$lib/utils/asset-urls';
@@ -22,7 +21,6 @@
 	let editions = $state(data.editions);
 
 	let permissionContext = $state<UserRoleContext>({ globalRole: GlobalRole.User });
-	let isCreating = $state(false);
 	let isLoadingEditionManager = $state(false);
 	let isUpdatingEdition = $state(false);
 	let selectedEditionId = $state('');
@@ -198,24 +196,6 @@
 		}
 	}
 
-	async function createEdition() {
-		isCreating = true;
-		try {
-			const record = await pb.collection('editions').create({
-				title: 'Untitled Edition',
-				dcTitle: 'Untitled Edition',
-				collection: collection.id,
-				status: EditionStatus.Draft,
-				isPublished: false
-			});
-
-			goto(resolve('/editions/[slug]/workflow', { slug: record.id }));
-		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Failed to create edition');
-		} finally {
-			isCreating = false;
-		}
-	}
 </script>
 
 <svelte:head>
@@ -413,12 +393,10 @@
 					</button>
 				{/if}
 				{#if canCreateEdition}
-					<button class="btn btn-sm btn-primary" onclick={createEdition} disabled={isCreating}>
-						{#if isCreating}
-							<span class="loading loading-xs loading-spinner"></span>
-						{/if}
+					<a class="btn btn-sm btn-primary"
+						href={`${resolve('/editions/new/workflow')}?collection=${encodeURIComponent(collection.id)}`}>
 						+ New Edition
-					</button>
+					</a>
 				{/if}
 			</div>
 		</div>

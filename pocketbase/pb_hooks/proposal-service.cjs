@@ -240,12 +240,13 @@ function syncModels(record) {
 	const addedScenes = scenes.filter((file) => !list(before, 'proposalModelScenes').includes(file));
 	if (
 		added.length > 1 ||
-		addedScenes.length > 1 ||
 		(!added.length && (addedAssets.length || addedScenes.length))
 	)
 		throw new BadRequestError('Upload one primary model with its companions at a time.');
-	if (added.some((file) => !/\.(glb|gltf|obj|ply)$/i.test(file)))
-		throw new BadRequestError('Model files must be GLB, GLTF, OBJ, or PLY.');
+	if (added.some((file) => !/\.(glb|gltf)$/i.test(file)))
+		throw new BadRequestError('New proposal models must be GLB or glTF.');
+	if (addedScenes.length || addedAssets.some((file) => !/\.(bin|png|jpe?g|webp|ktx2|basis|hdr|exr)$/i.test(file)))
+		throw new BadRequestError('Only buffers and textures can accompany a proposal model.');
 	const models = (json(before, 'proposalModels') || []).filter((model) =>
 		files.includes(model.file)
 	);

@@ -2,6 +2,7 @@
 	import { pb } from '$lib/database/client';
 	import type { RecordModel } from 'pocketbase';
 	import TrashIcon from '~icons/lucide/trash-2';
+	import VoyagerPreview from './VoyagerPreview.svelte';
 
 	type Model = { file: string; assets: string[]; scene?: string };
 	type Props = {
@@ -9,7 +10,7 @@
 		disabled?: boolean;
 		readOnly?: boolean;
 		onupdated?: (record: RecordModel) => void;
-		onuploadstatechange?: (uploading: boolean) => void;
+		onuploadstatechange?: (uploading: boolean) => void | Promise<void>;
 	};
 	let {
 		edition = $bindable(),
@@ -18,7 +19,9 @@
 		onupdated,
 		onuploadstatechange
 	}: Props = $props();
-	const mainExtensions = ['.glb', '.gltf', '.obj', '.ply'];
+	const mainExtensions = ['.glb', '.gltf'];
+	const companion = /\.(bin|png|jpe?g|webp|ktx2|basis|hdr|exr)$/i;
+	let previewFile = $state('');
 	const maxSize = 200 * 1024 * 1024;
 	let uploading = $state(false);
 	let error = $state('');
@@ -85,7 +88,11 @@
 		if (readOnly || disabled || uploading || !files.length) return;
 		const mains = main(files);
 		if (mains.length !== 1) {
-			error = 'Choose exactly one GLB, GLTF, OBJ, or PLY primary model with its companion files.';
+			error = 'Choose one GLB or glTF model at a time, together with any buffers or textures.';
+			return;
+		}
+		if (files.some((file) => file !== mains[0] && !companion.test(file.name))) {
+			error = 'Only buffers and textures can accompany a model. Add other documents as supporting files.';
 			return;
 		}
 		if (files.some((file) => file.size > maxSize)) {
@@ -93,19 +100,13 @@
 			return;
 		}
 		uploading = true;
-		onuploadstatechange?.(true);
 		error = '';
 		try {
+			await onuploadstatechange?.(true);
 			const form = new FormData();
 			form.append('proposalModelFiles+', mains[0]);
-			for (const file of files.filter(
-				(file) => file !== mains[0] && !/\.svx(\.json)?$/i.test(file.name)
-			))
+			for (const file of files.filter((file) => file !== mains[0]))
 				form.append('proposalModelAssets+', file);
-			for (const file of files.filter(
-				(file) => file !== mains[0] && /\.svx(\.json)?$/i.test(file.name)
-			))
-				form.append('proposalModelScenes+', file);
 			edition = await pb.collection('editions').update(edition.id, form, { requestKey: null });
 			onupdated?.(edition);
 		} catch (cause) {
@@ -118,8 +119,8 @@
 	async function remove(model: Model) {
 		if (readOnly || disabled || uploading) return;
 		uploading = true;
-		onuploadstatechange?.(true);
 		try {
+			await onuploadstatechange?.(true);
 			edition = await pb.collection('editions').update(
 				edition.id,
 				{
@@ -142,13 +143,19 @@
 <div id="proposal-model-uploads" class="space-y-4">
 	{#if models.length || ungroupedFiles.length}
 		<p class="text-sm text-base-content/75">
-			Download the model and its companion files to open it in a compatible 3D application.
+			Preview a GLB or glTF model here, or download its files.
 			You may need to restore companion filenames to match the references in the model.
 		</p>
 		<ul class="grid gap-4 sm:grid-cols-2">
 			{#each models as model (model.file)}
 				<li class="flex min-w-0 items-start justify-between gap-2 rounded-lg bg-base-200 p-3">
 					<ul class="min-w-0 space-y-2">
+						{#if /\.(glb|gltf)$/i.test(model.file)}
+							<li><button type="button" class="btn btn-outline btn-sm"
+								aria-expanded={previewFile === model.file}
+								onclick={() => (previewFile = previewFile === model.file ? '' : model.file)}
+							>{previewFile === model.file ? 'Close preview' : 'Preview model'}</button></li>
+						{/if}
 						{#each [model.file, ...model.assets, ...(model.scene ? [model.scene] : [])] as filename (filename)}
 							<li>{@render downloadFile(filename)}</li>
 						{/each}
@@ -169,6 +176,12 @@
 				<li class="min-w-0 rounded-lg bg-base-200 p-3">{@render downloadFile(filename)}</li>
 			{/each}
 		</ul>
+		{#each models.filter((model) => model.file === previewFile) as model (model.file)}
+			<VoyagerPreview
+				edition={{ ...edition, isPublished: false, modelFile: model.file, modelAssets: model.assets, sceneDocument: '' }}
+				title={`Proposal model: ${basename(model.file)}`} height="360px"
+			/>
+		{/each}
 	{/if}
 	{#if !readOnly}
 		<div
@@ -188,7 +201,7 @@
 				class="hidden"
 				type="file"
 				multiple
-				accept=".glb,.gltf,.obj,.ply,.bin,.mtl,.png,.jpg,.jpeg,.webp,.ktx2,.basis,.hdr,.exr,.svx,.svx.json,.json"
+				accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.ktx2,.basis,.hdr,.exr"
 				onchange={upload}
 				disabled={disabled || uploading}
 			/>

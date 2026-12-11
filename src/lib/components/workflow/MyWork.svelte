@@ -500,8 +500,8 @@
 				<div class="rounded-box border border-base-300 bg-base-100 px-5 py-10 text-center">
 					<h2 class="text-lg font-semibold">Your first proposal starts here</h2>
 					<p class="mx-auto mt-2 max-w-md text-sm text-base-content/65">
-						Tell us about your 3D edition. Your draft saves automatically, and you can return to it
-						anytime before submitting it for review.
+						Start a new proposal, enter a title and choose Save draft. You can then return here
+						to continue it before submitting it for review.
 					</p>
 				</div>
 			{:else}

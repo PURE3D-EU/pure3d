@@ -4,6 +4,7 @@ import { persisted } from 'svelte-persisted-store';
 import { writable } from 'svelte/store';
 import { browser } from '$app/environment';
 import { creatorNames, readCredits } from '$lib/utils/credits';
+import { metadataValues } from '$lib/components/editions/metadata';
 import { pb, cachePrefix } from '$lib/database/client';
 import type { Edition, Collection } from '$lib/types/collection';
 import { EditionStatus } from '$lib/types/roles';
@@ -204,7 +205,7 @@ export async function fetchEditions(): Promise<Edition[]> {
 			dcContact: record.dcContact,
 			dcSubject: record.dcSubject || [],
 			dcKeyword: record.dcKeyword || [],
-			dcAudience: record.dcAudience || [],
+			dcAudience: metadataValues(record.dcAudience),
 			dcLanguage: record.dcLanguage || [],
 			dcSource: record.dcSource || [],
 			dcCoveragePeriod: record.dcCoveragePeriod || [],

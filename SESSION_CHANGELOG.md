@@ -330,3 +330,10 @@
 - 2026-12-11 · OpenCode · Created and verified the `auto-fix` label and enabled the 09:00/16:00 Amsterdam OpenChamber scan in isolated worktrees. Read back the schedule and confirmed no opted-in issues; no fix, branch or PR run was exercised.
 
 - 2026-12-11 · OpenCode · Proposal contact save: checked production schema, hook hashes and ORCID lookup registration after a save error. Production lacks the private contact field and current hooks; no writes or deployment.
+
+- 2026-12-11 · OpenCode · Proposal contact save: with approval, applied the hidden author-contact field after verified ZIP/SQLite backup and deployed only the three contact-related hook changes, excluding unrelated local ORCID hook changes. Verified installed hashes, local/public health, authenticated field readback, public field omission and anonymous lookup denial. No proposal writes, emails, application tests or frontend release. Backups: proposal-author-contacts-before-1796989472248.zip and /var/backups/pure3d-proposal-contact-hooks-Wkkafo.
+
+- 2026-12-11 · OpenCode · #104/#129: added admin-managed catalogue audiences with legacy-value preservation, exposed supporting links/files for both proposal paths, and added GLB/glTF upload guidance and private Voyager previews. Eight Svelte files compiled; both changed hooks passed syntax checks. No application tests or deployment.
+- 2026-12-11 · OpenCode · #131: confirmed the contact-email implementation and prior production backend receipt; the proposal affiliation field still has no manual fallback and correspondence does not send email.
+
+- 2026-12-11 · OpenCode · #132: the unsaved proposal form now links recent author-owned drafts; catalogue and collection creation wait for Save draft and retain the collection. Clarified draft visibility, first-save behaviour and how to reply to editors. Five Svelte files compiled with no new warnings; no application tests or deployment.

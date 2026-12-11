@@ -69,7 +69,8 @@
 	let { newProposal = false }: { newProposal?: boolean } = $props();
 	let createdProposalId = $state('');
 	let initialProposal = '';
-	let proposalAuthorId = '';
+	let proposalAuthorId = $state('');
+	let recentDrafts = $state<{ id: string; title: string }[] | null>();
 
 	interface Edition {
 		id: string;
@@ -565,13 +566,37 @@
 		authorEmails = credits.map((_, i) => (i === index ? email : authorEmails[i] || ''));
 	}
 
+	async function loadRecentDrafts(userId: string) {
+		try {
+			const { items } = await pb.collection('editionUsers').getList(1, 3, {
+				filter: pb.filter(
+					'userId = {:userId} && role = "author" && editionId.isSandbox = false && editionId.status = "draft"',
+					{ userId }
+				),
+				sort: '-editionId.created',
+				expand: 'editionId',
+				fields: 'editionId,expand.editionId.id,expand.editionId.title',
+				skipTotal: true
+			});
+			if (!workflowDisposed && authStore.appUserId === userId)
+				recentDrafts = items.map((item) => ({
+					id: item.editionId,
+					title: item.expand?.editionId?.title || 'Untitled proposal'
+				}));
+		} catch {
+			if (!workflowDisposed && authStore.appUserId === userId) recentDrafts = null;
+		}
+	}
+
 	async function prepareNewProposal() {
 		try {
+			const collectionId = $page.url.searchParams.get('collection');
 			const profile = await authStore.refreshSession();
 			if (workflowDisposed) return;
 			if (!profile.orcid || !profile.orcidVerifiedAt)
 				throw new Error('Sign in with a verified ORCID account to start a proposal.');
 			proposalAuthorId = profile.id;
+			void loadRecentDrafts(profile.id);
 			credits = [
 				{
 					type: 'person',
@@ -583,7 +608,15 @@
 				}
 			];
 			if (profile.affiliation) authorAffiliations = { [profile.id]: profile.affiliation };
-			await Promise.all([loadProposalOpenCalls(), prefillOwnOrcidEmail()]);
+			const [collection] = await Promise.all([
+				collectionId
+					? pb.collection('collections').getFirstListItem(pb.filter('id = {:id}', { id: collectionId }), {
+							fields: 'id,title'
+						})
+					: null,
+				loadProposalOpenCalls(),
+				prefillOwnOrcidEmail()
+			]);
 			if (workflowDisposed) return;
 			isAuthor = true;
 			edition = {
@@ -591,8 +624,8 @@
 				title: '',
 				description: '',
 				status: EditionStatus.Draft,
-				collectionId: '',
-				collectionTitle: '',
+				collectionId: collection?.id || '',
+				collectionTitle: collection?.title || '',
 				peerReviewRequested: false,
 				created: '',
 				proposalSubmittedAt: ''
@@ -1033,7 +1066,12 @@
 			saveStatus = 'saving';
 			try {
 				const record = await pb.collection('editions').create(
-					{ ...draftWriteData(data), status: EditionStatus.Draft, isPublished: false },
+					{
+						...draftWriteData(data),
+						...(edition?.collectionId ? { collection: edition.collectionId } : {}),
+						status: EditionStatus.Draft,
+						isPublished: false
+					},
 					{ requestKey: null }
 				);
 				if (workflowDisposed) return;
@@ -1077,7 +1115,7 @@
 	}
 
 	async function uploadSupportingFiles(event: Event) {
-		if (!edition || !editionRecord || isSubmitting || isUploadingSupporting || isSaving) return;
+		if (!edition || !editionRecord || isSubmitting || isUploadingSupporting || isUploadingModel) return;
 		const input = event.currentTarget as HTMLInputElement;
 		const files = Array.from(input.files ?? []);
 		input.value = '';
@@ -1087,7 +1125,10 @@
 			return;
 		}
 		isUploadingSupporting = true;
+		const editionId = edition.id;
 		try {
+			await draft?.waitForIdle();
+			if (workflowDisposed || edition?.id !== editionId) return;
 			const form = new FormData();
 			for (const file of files) form.append('proposalSupportingFiles+', file);
 			editionRecord = await pb
@@ -1424,6 +1465,25 @@
 		{#if newProposal && saveStatus === 'error'}
 			<p class="mb-4 text-sm text-error" role="alert">{saveError}</p>
 		{/if}
+		{#if newProposal && !createdProposalId && authStore.appUserId === proposalAuthorId}
+			{#if recentDrafts?.length}
+				<section class="mb-4 rounded-box border border-base-300 p-4" aria-labelledby="resume-proposal">
+					<h2 id="resume-proposal" class="font-semibold">Continue a saved proposal</h2>
+					<p class="mt-1 text-sm">Choose a recent draft to resume it. Use the blank form below only for a different proposal.</p>
+					<ul class="my-2 space-y-1">
+						{#each recentDrafts as saved (saved.id)}
+							<li><a class="link" href={resolve('/editions/[slug]/workflow', { slug: saved.id })}>{saved.title}</a></li>
+						{/each}
+					</ul>
+					<a class="link text-sm" href={`${resolve('/profile')}#my-work`}>See all my proposals</a>
+				</section>
+			{:else if recentDrafts === null}
+				<p class="mb-4 text-sm" role="status">
+					Recent drafts could not be loaded.
+					<a class="link" href={`${resolve('/profile')}#my-work`}>Check My Work</a> before starting another proposal.
+				</p>
+			{/if}
+		{/if}
 
 		<!-- Header -->
 		<div class="mb-6 flex flex-wrap items-start gap-4">
@@ -1622,11 +1682,12 @@
 							</div>
 							<p class="text-sm text-base-content/65">
 								{#if newProposal}
-									Nothing is saved until you choose Save draft. Your saved draft will not be public.
+									{#if edition.collectionTitle}New proposal for {edition.collectionTitle}.{/if}
+									Nothing is saved until you choose Save draft.
 								{:else}
-									This draft is not public. People with access to the edition and the editorial team can
-									view it.
+									Changes to this draft save automatically.
 								{/if}
+								Saved drafts are not public. The editorial team and people with access to the edition can view them.
 								<a class="link link-hover" href={resolve('/documentation/authoring-drafts')}>
 									Authoring guide</a
 								>
@@ -1762,18 +1823,20 @@
 									<div class="space-y-2">
 										<h3 class="text-sm font-semibold">Model files</h3>
 										<p class="text-xs text-base-content/80">
-											Add one GLB, GLTF, OBJ, or PLY model at a time. Select or drop the primary
-											model and its companion files together, without zipping them. Maximum 200 MB
-											per file.
+											Add one GLB or glTF model at a time (200 MB per file). For glTF, include
+											the referenced buffers and textures in the same selection, without a ZIP.
+											If your model is OBJ or PLY, import it into Blender and export it as glTF
+											2.0, choosing GLB to keep the model and textures together.
 										</p>
 										{#if editionRecord}
 											<ProposalModelUploads
 												bind:edition={editionRecord}
-												disabled={isSubmitting || isUploadingSupporting || isSaving}
+												disabled={isSubmitting || isUploadingSupporting}
 												onupdated={(record) => (editionRecord = record)}
 												onuploadstatechange={(uploading) => {
 													isUploadingModel = uploading;
-													if (!uploading) resumeAutosave();
+													if (uploading) return draft?.waitForIdle();
+													resumeAutosave();
 												}}
 											/>
 										{:else if newProposal}
@@ -1816,55 +1879,57 @@
 										>{wordCount(proposalDigitisationSituation)}/150 words</span
 									>
 								</label>
-								<label class="form-control">
-									<span class="text-sm font-semibold">{OBJECT_LINKS_LABEL}</span>
-									<span class="mt-1 text-xs leading-relaxed text-base-content/80">
-										Add links to images, videos or websites to help us assess whether your object is
-										suitable for a 3D scholarly edition.
-									</span>
-									<textarea
-										class="textarea-bordered textarea mt-1 min-h-20 w-full"
-										bind:value={proposalSupportingLinks}
-										placeholder="One link per line"
-									></textarea>
-								</label>
-								{#if editionRecord}
-									<div>
-										<button
-											type="button"
-											class="btn btn-outline btn-sm"
-											onclick={() => document.getElementById('proposal-supporting-files')?.click()}
-											disabled={isUploadingSupporting || isSubmitting || isSaving}
-											>Add supporting files</button
-										>
-										<input
-											id="proposal-supporting-files"
-											class="hidden"
-											type="file"
-											multiple
-											onchange={uploadSupportingFiles}
-											disabled={isUploadingSupporting || isSubmitting}
-										/>
-										{#if isUploadingSupporting}<span class="ml-2 text-sm">Uploading…</span>{/if}
-										{#if Array.isArray(editionRecord.proposalSupportingFiles) && editionRecord.proposalSupportingFiles.length > 0}
-											<ul class="mt-2 space-y-1 text-sm">
-												{#each editionRecord.proposalSupportingFiles as filename (filename)}
-													<li class="flex items-center gap-2">
-														<span class="break-all">{filename}</span><button
-															type="button"
-															class="btn btn-ghost btn-xs"
-															onclick={() => removeSupportingFile(filename)}
-															disabled={isUploadingSupporting || isSubmitting || isSaving}
-															>Remove</button
-														>
-													</li>
-												{/each}
-											</ul>
-										{/if}
-									</div>
-								{:else if newProposal}
-									<p class="text-sm text-base-content/70">Save your draft to add supporting files.</p>
-								{/if}
+							{/if}
+							<label class="form-control">
+								<span class="text-sm font-semibold">{OBJECT_LINKS_LABEL}</span>
+								<span class="mt-1 text-xs leading-relaxed text-base-content/80">
+									Add one complete http:// or https:// address per line. You can link to
+									images, videos or websites that help explain your proposal.
+								</span>
+								<textarea
+									class="textarea-bordered textarea mt-1 min-h-20 w-full"
+									bind:value={proposalSupportingLinks}
+									placeholder="One link per line"
+								></textarea>
+							</label>
+							{#if editionRecord}
+								<div>
+									<button
+										type="button"
+										class="btn btn-outline btn-sm"
+										onclick={() => document.getElementById('proposal-supporting-files')?.click()}
+										disabled={isUploadingSupporting || isSubmitting || isSaving}
+										>Add supporting files</button
+									>
+									<input
+										id="proposal-supporting-files"
+										class="hidden"
+										type="file"
+										multiple
+										onchange={uploadSupportingFiles}
+										disabled={isUploadingSupporting || isSubmitting}
+									/>
+									{#if isUploadingSupporting}<span class="ml-2 text-sm">Uploading…</span>{/if}
+									{#if Array.isArray(editionRecord.proposalSupportingFiles) && editionRecord.proposalSupportingFiles.length > 0}
+										<ul class="mt-2 space-y-1 text-sm">
+											{#each editionRecord.proposalSupportingFiles as filename (filename)}
+												<li class="flex items-center gap-2">
+													<span class="break-all">{filename}</span><button
+														type="button"
+														class="btn btn-ghost btn-xs"
+														onclick={() => removeSupportingFile(filename)}
+														disabled={isUploadingSupporting || isSubmitting || isSaving}
+														>Remove</button
+													>
+												</li>
+											{/each}
+										</ul>
+									{/if}
+								</div>
+							{:else if newProposal}
+								<button type="button" class="btn btn-outline btn-sm" onclick={saveDraft}>
+									Save draft to attach files
+								</button>
 							{/if}
 						</section>
 					</fieldset>
@@ -2178,21 +2243,13 @@
 																<label class="label py-0.5" for="concept-audience"
 																	><span class="label-text text-sm">Audience</span></label
 																>
-																{#if vocabularyFor('audience').length}
-																	<SearchableSelect
-																		id="concept-audience"
-																		options={optionsFor('audience', conceptDcAudience)}
-																		bind:values={conceptDcAudience}
-																	/>
-																{:else}
-																	<input
-																		id="concept-audience"
-																		type="text"
-																		class="input-bordered input input-sm"
-																		value={conceptDcAudience.join(', ')}
-																		onchange={(event) => (conceptDcAudience = arrayInput(event))}
-																		placeholder="comma-separated"
-																	/>
+																<SearchableSelect
+																	id="concept-audience"
+																	options={optionsFor('audience', [])}
+																	bind:values={conceptDcAudience}
+																/>
+																{#if !vocabularyFor('audience').length}
+																	<p class="text-xs">No audience terms are available. Contact an administrator to add one.</p>
 																{/if}
 															</div>
 															<div class="grid grid-cols-2 gap-3">
