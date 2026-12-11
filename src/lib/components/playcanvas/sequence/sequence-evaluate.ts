@@ -1,5 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { solarPosition, worldSunDirection } from '../authoring/solar';
+import { sunTimeParts } from './sun-time';
 import { MAX_SEQUENCE_SECONDS } from './sequence-model';
 import { evaluateInspection } from './inspection/inspection';
 import { sampleSvxTransition } from './svx-reading';
@@ -239,7 +240,16 @@ export function evaluateSequence(
 	};
 	const soundtrack = getEnv('soundtrack');
 	const location = getEnv('location').value;
-	const sun = getEnv('sun').value;
+	const baseSun = getEnv('sun').value;
+	const firstSunKey = document.sunTimeKeys?.[0];
+	// This is main-ruler time, so waits and manual reading do not run the solar clock.
+	// An explicitly authored manual-step Sun setting still wins, including turning it off.
+	const sunTimeUTC = firstSunKey && manual?.environment?.sun === undefined
+		? Math.round(sample(time, firstSunKey.value, document.sunTimeKeys, mix).value)
+		: undefined;
+	const sun = baseSun && sunTimeUTC !== undefined
+		? { ...baseSun, ...sunTimeParts(sunTimeUTC) }
+		: baseSun;
 	const environment = {
 		grid: getEnv('grid').value,
 		ground: getEnv('ground').value,
@@ -326,6 +336,7 @@ export function evaluateSequence(
 		},
 		environment,
 		sunDirection: solar && solarPoint ? worldSunDirection(solar, solarPoint) : null,
+		sunTimeUTC,
 		instances,
 		stops: document.stops
 			.filter((stop) => stop === manual || stop.time === time)
@@ -395,7 +406,7 @@ export function evaluateSequence(
 		instances: blendedInstances,
 		visual: blendSequenceVisual(from.visual, destination.visual, factor, switched),
 		sunDirection:
-			from.sunDirection && destination.sunDirection
+			!firstSunKey && from.sunDirection && destination.sunDirection
 				? point(from.sunDirection, destination.sunDirection, factor)
 				: current.sunDirection,
 		environment: {

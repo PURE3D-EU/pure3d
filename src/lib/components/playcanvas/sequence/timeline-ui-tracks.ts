@@ -7,6 +7,7 @@ import type {
 	SequenceKey,
 	SequenceStoryClip
 } from './sequence-model';
+import { labelSunTime } from './sun-time';
 
 type ModelTrack = keyof Omit<SequenceInstance['tracks'], 'animation'>;
 type EnvironmentTrack = keyof SequenceEnvironment;
@@ -14,6 +15,7 @@ export type TimelineTrack =
 	| { kind: 'model'; instanceId: string; field: ModelTrack }
 	| { kind: 'animation'; instanceId: string }
 	| { kind: 'environment'; field: EnvironmentTrack }
+	| { kind: 'sun-time' }
 	| { kind: 'camera' | 'stops' | 'audio' | 'story' };
 
 export type TimelineValue =
@@ -71,6 +73,7 @@ export function instanceFor(doc: SequenceDocument, track: TimelineTrack) {
 
 export function keyframes(doc: SequenceDocument, track: TimelineTrack): TimelineKey[] {
 	if (track.kind === 'camera') return doc.cameraKeys;
+	if (track.kind === 'sun-time') return doc.sunTimeKeys ?? [];
 	if (track.kind === 'environment') return doc.environmentTracks[track.field] ?? [];
 	if (track.kind === 'model') return instanceFor(doc, track)?.tracks[track.field] ?? [];
 	return [];
@@ -81,6 +84,8 @@ export function writeKeys(doc: SequenceDocument, track: TimelineTrack, keys: Tim
 	const sorted = keys.toSorted((a, b) => a.time - b.time);
 	if (track.kind === 'camera')
 		return { ...doc, cameraKeys: sorted as SequenceDocument['cameraKeys'] };
+	if (track.kind === 'sun-time')
+		return { ...doc, sunTimeKeys: sorted.length ? (sorted as SequenceKey<number>[]) : undefined };
 	if (track.kind === 'environment')
 		return { ...doc, environmentTracks: { ...doc.environmentTracks, [track.field]: sorted } };
 	if (track.kind === 'model')
@@ -219,7 +224,7 @@ export function timelineItems(
 	return keyframes(doc, track).map((key) => ({
 		id: key.time,
 		start: key.time,
-		label: 'Keyframe',
+		label: track.kind === 'sun-time' && typeof key.value === 'number' ? labelSunTime(key.value) : 'Keyframe',
 		key,
 		level: 0
 	}));

@@ -3,6 +3,7 @@ import type {
 	EvaluatedSequence, SequenceCamera, SequenceDocument, SequenceInterval, SequenceStop
 } from './sequence-model';
 import { evaluateInspection, type ObjectInspection } from './inspection/inspection';
+import { authoredSunSettings } from './sun-time';
 
 /** Match reader ordering: authored ruler positions, then the manual step list. */
 export function orderedTourSteps(document: SequenceDocument) {
@@ -189,7 +190,10 @@ export function captureTourStep(
 	let library = document.library;
 	if (!document.captureFeatures) {
 		if (!camera) return document;
-		Object.assign(next, { camera, environment: frame.environment, objects: rawObjects() });
+		Object.assign(next, {
+			camera, environment: { ...frame.environment, sun: authoredSunSettings(frame.environment.sun) },
+			objects: rawObjects()
+		});
 	} else {
 		const visual = { ...step.visual };
 		const environment = { ...step.environment };
@@ -211,7 +215,7 @@ export function captureTourStep(
 		}
 		if (features.has('environment')) {
 			const { soundtrack: _soundtrack, exposure: _exposure, ...scene } = frame.environment;
-			Object.assign(environment, scene);
+			Object.assign(environment, scene, { sun: authoredSunSettings(scene.sun) });
 			takeVisual('backdrop', 'gridColour', 'gridOpacity', 'floor', 'lights', 'ibl');
 		}
 		if (features.has('viewer')) {

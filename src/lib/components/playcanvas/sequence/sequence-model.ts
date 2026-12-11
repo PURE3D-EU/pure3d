@@ -8,6 +8,7 @@ import { validateSequencePresentation, type SequencePresentation } from './svx-p
 import { validateSequenceAssetSelections, type SequenceAssetSelections } from './svx-assets/choices';
 import { readSequenceSourceActions, type SequenceSourceAction } from './svx-actions';
 import { readSvxModelTags, type SvxModelTags } from './svx-tags';
+import { validSunTimeInstant } from './sun-time';
 import {
 	validateInspection,
 	type SequenceInspection,
@@ -137,6 +138,8 @@ export type SequenceDocument = {
 	cameraKeys: SequenceKey<SequenceCamera>[];
 	environment: SequenceEnvironment;
 	environmentTracks: SequenceTracks<SequenceEnvironment>;
+	/** Absolute UTC Unix milliseconds. Authored keys are whole minutes. */
+	sunTimeKeys?: SequenceKey<number>[];
 	visual?: SequenceVisual;
 	presentation?: SequencePresentation;
 	assetSelections?: SequenceAssetSelections;
@@ -175,6 +178,8 @@ export type EvaluatedSequence = {
 	presentation?: SequencePresentation;
 	assetSelections?: SequenceAssetSelections;
 	sunDirection: SequencePoint | null;
+	/** Present for the sampled timeline track; never saved as an evaluated frame. */
+	sunTimeUTC?: number;
 	instances: EvaluatedInstance[];
 	stops: SequenceStop[];
 	activeStopId?: string | null;
@@ -381,7 +386,10 @@ const sun: Read<SunSettings> = (value, path) => {
 	const result = shape<SunSettings>(value, path, {
 		enabled: boolean,
 		date: text(10),
-		minutesUTC: numeric(0, 1439)
+		minutesUTC: numeric(0, 1439),
+		castShadows: optional(boolean),
+		showPath: optional(boolean),
+		showInReader: optional(boolean)
 	});
 	if (!validSolarDate(result.date) || !Number.isInteger(result.minutesUTC))
 		invalid(path, 'expected a real YYYY-MM-DD date and a whole UTC minute');
@@ -559,6 +567,10 @@ export function validateSequence(value: unknown): SequenceDocument {
 					environmentReaders.ambient(value === undefined ? DEFAULT_AMBIENT_LIGHT : value, path)
 			}),
 		environmentTracks: tracks(duration, environmentReaders),
+		sunTimeKeys: optional(keys(duration, (value, path) => {
+			if (!validSunTimeInstant(value)) invalid(path, 'expected a whole-minute UTC instant');
+			return value;
+		})),
 		visual: optional(validateSequenceVisual),
 		presentation: optional(validateSequencePresentation),
 		assetSelections: optional(validateSequenceAssetSelections),

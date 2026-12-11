@@ -1,4 +1,11 @@
-export type SunSettings = { enabled: boolean; date: string; minutesUTC: number };
+export type SunSettings = {
+	enabled: boolean;
+	date: string;
+	minutesUTC: number;
+	castShadows?: boolean;
+	showPath?: boolean;
+	showInReader?: boolean;
+};
 export type ViewportSolar = {
 	latitude: number;
 	longitude: number;
@@ -46,9 +53,9 @@ export function solarPosition(
 	if (
 		!validCoordinates(latitude, longitude) ||
 		!validSolarDate(date) ||
-		!Number.isInteger(minutesUTC) ||
+		!Number.isFinite(minutesUTC) ||
 		minutesUTC < 0 ||
-		minutesUTC > 1439
+		minutesUTC >= 1440
 	)
 		return null;
 	const rad = Math.PI / 180;

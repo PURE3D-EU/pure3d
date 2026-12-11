@@ -13,8 +13,10 @@
 	import Transcript from '~icons/ph/text-align-left';
 	import Video from '~icons/ph/video-camera';
 	import Waveform from '~icons/ph/waveform';
+	import Sun from '~icons/ph/sun';
 	import StudioContentField from '$lib/components/playcanvas/content/StudioContentField.svelte';
 	import { sequenceEase } from './sequence-evaluate';
+	import { sunTimeInstant, sunTimeParts } from './sun-time';
 	import {
 		MAX_SEQUENCE_SECONDS,
 		type SequenceAnimation,
@@ -123,7 +125,7 @@
 	let kind = $derived(selection.track.kind);
 	const trackIcons = {
 		camera: Camera, stops: Flag, audio: Waveform, story: Transcript,
-		animation: Video, environment: Sliders, model: Cube
+		animation: Video, environment: Sliders, model: Cube, 'sun-time': Sun
 	};
 	const TrackIcon = $derived(trackIcons[kind]);
 	let field = $derived('field' in selection.track ? selection.track.field : undefined);
@@ -205,6 +207,20 @@
 
 	function setValue(value: TimelineKey['value'], input?: HTMLInputElement) {
 		if (key) onkey({ ...key, value }, input);
+	}
+	function changeSunTime(input: HTMLInputElement, instant: number, part: 'date' | 'time') {
+		const previous = sunTimeParts(instant);
+		const oldTime = new Date(instant).toISOString().slice(11, 16);
+		const selected = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(input.value);
+		const next = input.validity.valid
+			? part === 'date'
+				? sunTimeInstant(input.value, previous.minutesUTC)
+				: selected ? sunTimeInstant(previous.date, Number(selected[1]) * 60 + Number(selected[2])) : null
+			: null;
+		if (next === null) {
+			input.value = part === 'date' ? previous.date : oldTime;
+			onerror('Enter a valid UTC date and time. The key is unchanged.');
+		} else setValue(next);
 	}
 
 	function setEasing(easing: SequenceEasing, input?: HTMLInputElement) {
@@ -708,7 +724,24 @@
 				{/if}
 			{:else if key}
 				{@const value = key.value}
-				{#if typeof value === 'boolean'}
+				{#if kind === 'sun-time' && typeof value === 'number'}
+					{@const date = new Date(value).toISOString()}
+					<fieldset>
+						<legend>Solar instant (UTC)</legend>
+						<p class="hint">The scene’s location and north stay unchanged. Set a location and enable simulated sun to see the light move.</p>
+						<div class="two">
+							<label>UTC date
+								<input type="date" required min="0001-01-01" max="9999-12-31"
+									value={date.slice(0, 10)} onchange={(event) => changeSunTime(event.currentTarget, value, 'date')} />
+							</label>
+							<label>UTC time
+								<input type="time" required step="60" value={date.slice(11, 16)}
+									onchange={(event) => changeSunTime(event.currentTarget, value, 'time')} />
+							</label>
+						</div>
+					</fieldset>
+					{@render easer(key.easing ?? 'linear')}
+				{:else if typeof value === 'boolean'}
 					<label class="check"
 						><input
 							type="checkbox"
@@ -900,6 +933,9 @@
 					its start and end.
 				{:else if kind === 'model'}This track changes the selected model during playback. Its scene
 					setup remains the baseline.
+				{:else if kind === 'sun-time'}
+					{#if manualId}Return to the main ruler to add Sun time keys.
+					{:else}Add UTC date and time keys on the main ruler. Playback advances the simulated sun at the scene’s location; the first and last keys hold outside their range.{/if}
 				{:else}This track overrides the scene environment during playback. Global settings remain
 					the baseline.{/if}
 			</p>
@@ -911,7 +947,7 @@
 		<div class="actions">
 			{#if pending}
 				<button onclick={oncancel}>Cancel placement</button>
-			{:else if !(manualId && kind === 'stops')}
+			{:else if !(manualId && (kind === 'stops' || kind === 'sun-time'))}
 				<button class="primary" onclick={onadd}
 					>{kind === 'camera'
 						? 'Capture camera'

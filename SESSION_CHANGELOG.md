@@ -319,3 +319,14 @@
 - 2026-12-09 · OpenCode · ORCID proposal email: checked the production lookup route without authentication to diagnose the preview message; no account or deployment changes.
 
 - 2026-12-09 · OpenCode · ORCID proposal email: removed the manual lookup action and failure notice. A verified public own-account address can prefill an empty field automatically; private or unavailable ORCID addresses leave it editable and blank. Scoped diff check passed; no deployment.
+
+- 2026-12-09 · OpenCode · Updated release and Pages action pins to upstream Node.js 24 versions, including the nested Pages uploader. Verified upstream runtime declarations, local YAML parsing and diff whitespace; no workflow run or deployment.
+
+- 2026-12-10 · OpenCode · Studio Sun time: added editable absolute UTC timeline keys and instant-based solar evaluation, with whole-minute authored capture and main-ruler waits. Integrated source changes were checked with focused Node Svelte diagnostics; browser playback and screenshots belong to the separate stage preview.
+
+- 2026-12-10 · OpenCode · PURE3D Studio Sun study: integrated scene-aligned solar guides, directional mesh and floor shadows, transient playback, undoable application, and bounded direct-exposure samples; integrated the Sun time timeline lane. Isolated Playwright verified time advance/pause, polar and reduced-motion behaviour, one-step undo, changing shadows and six real captures; no saved drafts or builds.
+
+- 2026-12-11 · OpenCode · PURE3D issue automation: confirmed repository access and identified an isolated twice-daily draft-PR option; no schedule or GitHub changes made.
+- 2026-12-11 · OpenCode · Created and verified the `auto-fix` label and enabled the 09:00/16:00 Amsterdam OpenChamber scan in isolated worktrees. Read back the schedule and confirmed no opted-in issues; no fix, branch or PR run was exercised.
+
+- 2026-12-11 · OpenCode · Proposal contact save: checked production schema, hook hashes and ORCID lookup registration after a save error. Production lacks the private contact field and current hooks; no writes or deployment.

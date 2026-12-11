@@ -4,6 +4,7 @@ import type {
 	SequencePoint,
 	SequenceTransform
 } from './sequence-model';
+import type { ExposureResult } from './sun-study/exposure';
 export type StageFrame = EvaluatedSequence;
 export type StageCamera = SequenceCamera;
 export type StageTransform = SequenceTransform;
@@ -77,6 +78,10 @@ export type StageProps = {
 	presentation?: boolean;
 	/** Scene setup may preview an authored idle orbit. Reader and timeline poses take priority. */
 	allowAutoOrbit?: boolean;
+	/** Draw the solar study guides without changing the saved camera or presentation. */
+	showSunGuides?: boolean;
+	sunExposure?: ExposureResult;
+	onsungeometrychange?: () => void;
 	/** Exclusive mesh pick mode. Change the request ID to invalidate pending picks. */
 	surfacePick?: { id: string; instanceId?: string } | null;
 	onsurfacepick?: (hit: StageSurfaceHit) => void;

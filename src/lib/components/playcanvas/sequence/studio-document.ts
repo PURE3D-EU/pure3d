@@ -173,6 +173,7 @@ export function newStudioTour(archive: StudioArchive, title: string): StudioArch
 	sequence.instances = sequence.instances.map((item) => ({ ...item, tracks: {} }));
 	sequence.cameraKeys = [];
 	sequence.environmentTracks = {};
+	sequence.sunTimeKeys = undefined;
 	sequence.stops = [];
 	sequence.story = [];
 	sequence.audio = [];

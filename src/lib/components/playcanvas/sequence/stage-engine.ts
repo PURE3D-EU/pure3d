@@ -10,10 +10,13 @@ import type {
 	Vec3
 } from 'playcanvas';
 import { configureAuthoringDraco } from '../authoring/draco-decoder';
+import type { ViewportSolar } from '../authoring/solar';
 import type { EvaluatedInstance, SequencePoint } from './sequence-model';
 import { makeStageAsset, resolvedStageUrl } from './stage-assets';
 import { createStageIbl } from './stage-ibl';
 import { createStageLights } from './stage-lights';
+import { createExposureProbes, snapshotSunTriangles } from './stage-sun-exposure';
+import { createStageSunGuides } from './stage-sun-guides';
 import { PRESENTATION_ASPECT } from './stage-types';
 import type {
 	StageAsset,
@@ -43,6 +46,7 @@ type Projected = {
 	story: StageProjectedMarker[];
 	markers: StageProjectedMarker[];
 	tapes: StageProjectedMarker[];
+	sun: StageProjectedMarker[];
 };
 type Status = { loading: number; failed: { id: string; label: string }[] };
 
@@ -81,8 +85,25 @@ export async function createStage(
 	optics.layers = optics.layers.filter((layer) => layer !== pc.LAYERID_SKYBOX);
 	const target = new pc.Vec3();
 	const light = new pc.Entity('Sequence key light');
-	light.addComponent('light', { type: 'directional' });
+	light.addComponent('light', {
+		type: 'directional',
+		shadowResolution: 2048,
+		shadowType: pc.SHADOW_PCF3,
+		shadowBias: 0.05,
+		normalOffsetBias: 0.01,
+		shadowIntensity: 0.68
+	});
 	app.root.addChild(light);
+	const keyLight = light.light!;
+	const keyDirection = new pc.Vec3();
+	const keyRotation = new pc.Quat();
+	const solarShadowBounds = new pc.BoundingBox();
+	const shadowMin = new pc.Vec3();
+	const shadowMax = new pc.Vec3();
+	const sunGuides = createStageSunGuides(pc, app);
+	const exposureProbes = createExposureProbes(pc, app);
+	let guideSolar: ViewportSolar | undefined;
+	let exposureSnapshot: { key: string; triangles: Float32Array } | undefined;
 	const authoredLights = createStageLights(pc, app);
 	let iblError = false;
 	const authoredIbl = createStageIbl(
@@ -102,6 +123,25 @@ export async function createStage(
 	groundMaterial.update();
 	ground.addComponent('render', { type: 'plane', material: groundMaterial });
 	app.root.addChild(ground);
+	// Multiplication leaves the existing neutral ground unchanged outside the actual shadow.
+	const shadowMaterial = new pc.StandardMaterial();
+	shadowMaterial.shadowCatcher = true;
+	shadowMaterial.blendType = pc.BLEND_MULTIPLICATIVE;
+	shadowMaterial.depthWrite = false;
+	// Offset in depth-buffer units; a tiny world-space lift flickers on large scenes.
+	shadowMaterial.depthBias = -4;
+	shadowMaterial.slopeDepthBias = -1;
+	shadowMaterial.update();
+	const shadowGround = new pc.Entity('Sun study shadow receiver');
+	shadowGround.addComponent('render', {
+		type: 'plane',
+		material: shadowMaterial,
+		castShadows: false,
+		receiveShadows: true
+	});
+	shadowGround.enabled = false;
+	for (const mesh of shadowGround.render!.meshInstances) mesh.pick = false;
+	app.root.addChild(shadowGround);
 	function makeFloorFade() {
 		const size = 64;
 		const texture = new pc.Texture(app.graphicsDevice, {
@@ -254,8 +294,8 @@ export async function createStage(
 	}
 
 	function fitShadowDistance(bounds = worldBounds()) {
-		if (!props?.frame.visual?.lights?.some((light) => light.type !== 'point' && light.castShadows))
-			return;
+		const authored = props?.frame.visual?.lights?.some((light) => light.type !== 'point' && light.castShadows);
+		if (!authored) return;
 		const direction = camera.forward;
 		const end = bounds
 			? bounds.center.clone().sub(camera.getPosition()).dot(direction) +
@@ -637,8 +677,54 @@ export async function createStage(
 		if (instance) applyInstance(id, instance);
 	}
 
+	function exposureGeometryKey() {
+		return JSON.stringify([
+			!!gizmoDrag,
+			props?.frame.visual?.section,
+			props?.frame.visual?.shader,
+			props?.frame.inspection?.objects,
+			props?.frame.instances.filter(({ visible }) => visible).map((instance) => [
+				instance.id, slots.get(instance.id)?.key, sourceScale(instance),
+				instance.position, instance.rotation, instance.scale, instance.opacity, instance.animation
+			])
+		]);
+	}
+
+	function invalidateSunGeometry() {
+		if (!exposureSnapshot) return;
+		exposureSnapshot = undefined;
+		exposureProbes.sync(undefined);
+		props?.onsungeometrychange?.();
+	}
+
+	function sunExposureGeometry() {
+		if (!props || disposed || loading.size || gizmoDrag)
+			throw new Error('Wait for the scene to finish loading or moving before analysing sunlight.');
+		const { frame } = props;
+		if (frame.visual?.section?.enabled || frame.inspection?.objects ||
+			(frame.visual?.shader && frame.visual.shader !== 'default'))
+			throw new Error('Switch off slices and diagnostic shading before analysing sunlight.');
+		const key = exposureGeometryKey();
+		if (key === exposureSnapshot?.key) return exposureSnapshot.triangles;
+		const meshes: MeshInstance[] = [];
+		for (const instance of frame.instances) {
+			if (!instance.visible || instance.opacity === 0) continue;
+			const render = slots.get(instance.id)?.render;
+			if (!render)
+				throw new Error('All visible models must be loaded before analysing sunlight.');
+			if (render.splat || instance.opacity !== 1 || instance.animation)
+				throw new Error('Hide splats and translucent models, and stop model animation before analysing sunlight.');
+			meshes.push(...render.meshInstances);
+		}
+		const triangles = snapshotSunTriangles(pc, meshes);
+		exposureSnapshot = { key, triangles };
+		return triangles;
+	}
+
 	function refreshView() {
 		const bounds = worldBounds();
+		if (exposureSnapshot && exposureSnapshot.key !== exposureGeometryKey()) invalidateSunGeometry();
+		exposureProbes.sync(exposureSnapshot ? props?.sunExposure : undefined, bounds?.halfExtents.length());
 		const ibl = props?.frame.visual?.ibl;
 		authoredIbl.sync(
 			ibl &&
@@ -686,6 +772,40 @@ export async function createStage(
 				ground.setLocalScale(floor.radius * 2, 1, floor.radius * 2);
 			}
 		} else ground.setLocalPosition(0, 0, 0);
+		guideSolar = undefined;
+		const env = props?.frame.environment;
+		if (props?.showSunGuides && props.frame.sunDirection && env?.sun && env.location && bounds) {
+			guideSolar = { ...env.location, ...env.sun, heading: env.north };
+			sunGuides.sync(guideSolar, bounds, ground.enabled ? ground.getLocalPosition().y : -Infinity);
+		}
+		shadowGround.enabled = !!bounds && !floor && ground.enabled && keyLight.castShadows;
+		if (shadowGround.enabled && bounds) {
+			const span = Math.max(0.00001, bounds.halfExtents.length());
+			shadowGround.setLocalPosition(bounds.center.x, ground.getLocalPosition().y, bounds.center.z);
+			shadowGround.setLocalScale(span * 16, 1, span * 16);
+		}
+		if (keyLight.castShadows && bounds) {
+			// Fit casters and their projected ground footprint, not the current camera frustum.
+			// Cap the footprint near sunrise/sunset to preserve useful shadow-map resolution.
+			const span = Math.max(0.00001, bounds.halfExtents.length());
+			const pad = span * 0.05;
+			shadowMin.copy(bounds.getMin()).addScalar(-pad);
+			shadowMax.copy(bounds.getMax()).addScalar(pad);
+			const sun = props?.frame.sunDirection;
+			if (sun && sun[1] > 0 && ground.enabled && (!floor || floor.receiveShadow)) {
+				const y = ground.getLocalPosition().y;
+				const reach = Math.min(span * 7, Math.max(0, bounds.getMax().y - y) / sun[1]);
+				const x = -sun[0] * reach;
+				const z = -sun[2] * reach;
+				shadowMin.x += Math.min(0, x);
+				shadowMin.y = Math.min(shadowMin.y, y - pad);
+				shadowMin.z += Math.min(0, z);
+				shadowMax.x += Math.max(0, x);
+				shadowMax.z += Math.max(0, z);
+			}
+			solarShadowBounds.setMinMax(shadowMin, shadowMax);
+			keyLight.shadowBounds = solarShadowBounds;
+		}
 		if (bounds) {
 			radius = Math.max(
 				0.00001,
@@ -830,8 +950,7 @@ export async function createStage(
 			visual?.backdrop?.style,
 			visual?.toneMapping,
 			visual?.floor,
-			visual?.lights,
-			next.frame.sunDirection
+			visual?.lights
 		]);
 		if (envKey !== lastEnvironment) {
 			lastEnvironment = envKey;
@@ -857,21 +976,25 @@ export async function createStage(
 			app.scene.ambientLight = new pc.Color(env.ambient, env.ambient, env.ambient);
 			app.scene.exposure = env.exposure;
 			authoredLights.sync(visual?.lights);
-			// A separately enabled native solar cue may augment the authored direct rig.
-			light.enabled = visual?.lights === undefined || next.frame.sunDirection !== null;
-			const azimuth = ((env.keyAzimuth - env.north) * Math.PI) / 180;
-			const elevation = (env.keyElevation * Math.PI) / 180;
-			const sun = next.frame.sunDirection;
-			const direction = sun
-				? new pc.Vec3(...sun)
-				: new pc.Vec3(
-						Math.sin(azimuth) * Math.cos(elevation),
-						Math.sin(elevation),
-						-Math.cos(azimuth) * Math.cos(elevation)
-					);
-			light.light!.intensity = env.keyIntensity * (sun ? Math.max(0, direction.y) : 1);
+		}
+		// Native sunlight supplements an imported direct rig only when explicitly enabled.
+		const sun = next.frame.sunDirection;
+		light.enabled = sun ? sun[1] > 0 : visual?.lights === undefined;
+		keyLight.castShadows = !!sun && sun[1] > 0 && env.keyIntensity > 0 && env.sun?.castShadows === true;
+		if (light.enabled) {
+			if (sun) keyDirection.set(...sun);
+			else {
+				const azimuth = ((env.keyAzimuth - env.north) * Math.PI) / 180;
+				const elevation = (env.keyElevation * Math.PI) / 180;
+				keyDirection.set(
+					Math.sin(azimuth) * Math.cos(elevation),
+					Math.sin(elevation),
+					-Math.cos(azimuth) * Math.cos(elevation)
+				);
+			}
+			keyLight.intensity = env.keyIntensity * (sun ? Math.max(0, keyDirection.y) : 1);
 			light.setRotation(
-				new pc.Quat().setFromDirections(pc.Vec3.DOWN, direction.normalize().mulScalar(-1))
+				keyRotation.setFromDirections(pc.Vec3.DOWN, keyDirection.normalize().mulScalar(-1))
 			);
 		}
 		const authored = next.frame.camera;
@@ -892,6 +1015,7 @@ export async function createStage(
 	for (const mode of ['move', 'rotate', 'scale'] as const) {
 		const gizmo = gizmos[mode];
 		gizmo.on(pc.TransformGizmo.EVENT_TRANSFORMSTART, () => {
+			invalidateSunGeometry();
 			const id = props?.selectedId;
 			if (id && !props?.readonly) gizmoDrag = { id, pose: currentPose(id) };
 		});
@@ -1196,7 +1320,8 @@ export async function createStage(
 			(props.tool === 'select' || props.tool === 'navigate')
 		)
 			orbit(((10 * Math.PI) / 180) * Math.min(delta, 0.05), 0, 1, true);
-		if (gizmoDrag && (visual?.section?.enabled || visual?.floor?.autoSize)) refreshView();
+		if (gizmoDrag && (visual?.section?.enabled || visual?.floor?.autoSize || props.showSunGuides))
+			refreshView();
 		const distance = camera.getPosition().distance(target);
 		const span = optics.projection === pc.PROJECTION_ORTHOGRAPHIC ? optics.orthoHeight : distance;
 		const step = 2 * 10 ** Math.floor(Math.log10(Math.max(span / 12, 0.00001)));
@@ -1258,7 +1383,9 @@ export async function createStage(
 			);
 			app.drawLines(points, selectionOutline);
 		}
-		const points: Projected = { story: [], markers: [], tapes: [] };
+		const points: Projected = { story: [], markers: [], tapes: [], sun: [] };
+		if (guideSolar && props.frame.sunDirection)
+			sunGuides.draw(guideSolar, props.frame.sunDirection, projectPoint, points.sun);
 		for (const story of props.frame.activeStory) {
 			if (!story.anchor) continue;
 			const p = projectPoint(story.id, story.label || story.title, new pc.Vec3(...story.anchor));
@@ -1343,6 +1470,8 @@ export async function createStage(
 		disposed = true;
 		authoredLights.destroy();
 		authoredIbl.destroy();
+		invalidateSunGeometry();
+		exposureProbes.destroy();
 		lifecycle.abort();
 		resize.disconnect();
 		visible.disconnect();
@@ -1352,6 +1481,7 @@ export async function createStage(
 		loads.clear();
 		picker.destroy();
 		groundMaterial.destroy();
+		shadowMaterial.destroy();
 		floorFade?.destroy();
 		app.destroy();
 		signal.removeEventListener('abort', destroy);
@@ -1381,6 +1511,7 @@ export async function createStage(
 			frameView();
 		},
 		captureCamera,
+		sunExposureGeometry,
 		modelPoint(instanceId: string, localPoint: SequencePoint) {
 			const world = anchorWorld(instanceId, localPoint, true);
 			return world ? tuple(world) : undefined;

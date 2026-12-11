@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { solarPosition, worldSunDirection, type SunSettings } from '../authoring/solar';
+	import { labelSunTime, sunTimeInstant } from './sun-time';
+	import SceneSunExposure from './SceneSunExposure.svelte';
+	import type { ExposureResult } from './sun-study/exposure';
 	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { innerHeight } from 'svelte/reactivity/window';
@@ -343,6 +347,9 @@
 	let editAnchors = $state(false);
 	let annotationPreview = $state.raw<TourAnnotation>();
 	let locationPreview = $state.raw<NonNullable<SequenceDocument['environment']['location']>>();
+	let sunPreview = $state.raw<SunSettings>();
+	let sunExposure = $state.raw<ExposureResult>();
+	let sunGeometryRevision = $state(0);
 	let readingRevision = $state(0);
 	const presentation = $derived(mode !== 'setup');
 	const anchorTools = $derived(inspectionOpen && (editAnchors || !!surfacePick));
@@ -354,6 +361,7 @@
 			: doc.environment,
 		cameraKeys: [],
 		environmentTracks: {},
+		sunTimeKeys: undefined,
 		audio: [],
 		story: [],
 		stops: [],
@@ -371,6 +379,18 @@
 				})
 	);
 	const stageFrame = $derived.by(() => {
+		if (mode === 'setup' && sunPreview && frame.environment.location) {
+			const environment = { ...frame.environment, sun: sunPreview };
+			const { latitude, longitude } = frame.environment.location;
+			const solar = { latitude, longitude, heading: environment.north, ...sunPreview };
+			const point = solarPosition(latitude, longitude, solar.date, solar.minutesUTC);
+			return {
+				...frame,
+				environment,
+				sunTimeUTC: sunTimeInstant(solar.date, solar.minutesUTC) ?? undefined,
+				sunDirection: point ? worldSunDirection(solar, point) : null
+			};
+		}
 		let camera = frame.camera;
 		if (annotationView) {
 			const { camera: to, from, transition, start } = annotationView;
@@ -757,6 +777,7 @@
 		cancelSurfacePick();
 		if (archive.publishedSvx !== next.publishedSvx) publicNotes = [];
 		archive = next;
+		sunPreview = undefined;
 		openingAction = undefined;
 		playedOpenings = new Set();
 		if (saved) baseline = JSON.stringify(next);
@@ -1425,6 +1446,7 @@
 		audioEnabled = false;
 		measurement = null;
 		editAnchors = false;
+		sunPreview = undefined;
 		if (tool === 'calibrate') tool = 'select';
 		mode = next;
 		if (next === 'reader') {
@@ -2024,6 +2046,14 @@
 							bind:this={stage}
 							{assets}
 							frame={stageFrame}
+							showSunGuides={mode === 'reader'
+								? stageFrame.environment.sun?.showInReader === true
+								: stageFrame.environment.sun?.showPath === true}
+							sunExposure={mode === 'setup' ? sunExposure : undefined}
+							onsungeometrychange={() => {
+								sunExposure = undefined;
+								sunGeometryRevision++;
+							}}
 							allowAutoOrbit={mode === 'setup'}
 							{presentation}
 							overlay={presentation && !anchorTools ? readingOverlay : undefined}
@@ -2140,6 +2170,11 @@
 							? 'Manual stop · no authored duration'
 							: `${clock(time)} / ${clock(doc.duration)}`}
 					</p>
+					{#if stageFrame.sunDirection && stageFrame.sunTimeUTC !== undefined}
+						<p class="studio-hint studio-glyph-label">
+							<Sun aria-hidden="true" /> {labelSunTime(stageFrame.sunTimeUTC)}
+						</p>
+					{/if}
 					<p class="studio-hint">Orbit to explore · Restore for the authored view</p>
 					{#if mode === 'timeline' && canReadMedia}<button
 							class="studio-button"
@@ -2194,6 +2229,7 @@
 						/>
 					{/key}
 				{:else}
+					{#key `${stageRevision}:${archive.reading?.id ?? ''}`}
 					<SceneEnvironmentInspector
 						environment={doc.environment}
 						onsetnorth={() => {
@@ -2206,9 +2242,25 @@
 							change({ ...doc, environment: { ...doc.environment, north } });
 						}}
 						onpreviewlocation={(location) => (locationPreview = location)}
+						onpreviewsun={(sun) => (sunPreview = sun)}
 						onupdate={(patch, input) =>
 							change({ ...doc, environment: { ...doc.environment, ...patch } }, input)}
-					/>
+					>
+						{#snippet exposure(date, location)}
+							<SceneSunExposure
+								{date}
+								{location}
+								north={doc.environment.north}
+								revision={sunGeometryRevision}
+								getTriangles={() => {
+									if (!stage) throw new Error('The 3D stage is not ready for sunlight analysis.');
+									return stage.sunExposureGeometry();
+								}}
+								onresult={(result) => (sunExposure = result)}
+							/>
+						{/snippet}
+					</SceneEnvironmentInspector>
+					{/key}
 					<SceneVisualInspector
 						visual={doc.visual}
 						instances={visualInstances}

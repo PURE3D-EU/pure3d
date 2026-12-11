@@ -13,6 +13,9 @@
 		readonly = false,
 		presentation = false,
 		allowAutoOrbit = false,
+		showSunGuides = false,
+		sunExposure,
+		onsungeometrychange,
 		overlay,
 		surfacePick,
 		onsurfacepick,
@@ -39,6 +42,7 @@
 	let pins = $state.raw<StageProjectedMarker[]>([]);
 	let projectedMarkers = $state.raw<StageProjectedMarker[]>([]);
 	let projectedTapes = $state.raw<StageProjectedMarker[]>([]);
+	let sunGuides = $state.raw<StageProjectedMarker[]>([]);
 	let hint = $state('');
 	let error = $state('');
 	let liveCamera = $state.raw<StageCamera>();
@@ -83,6 +87,7 @@
 		pins = [];
 		projectedMarkers = [];
 		projectedTapes = [];
+		sunGuides = [];
 		status = { loading: 0, failed: [] };
 		void createStage(
 			canvas,
@@ -94,10 +99,11 @@
 			(value) => {
 				hint = value;
 			},
-			({ story, markers, tapes }) => {
+			({ story, markers, tapes, sun }) => {
 				pins = story;
 				projectedMarkers = markers;
 				projectedTapes = tapes;
+				sunGuides = sun;
 			},
 			(message) => {
 				error = message;
@@ -125,6 +131,9 @@
 			readonly,
 			presentation,
 			allowAutoOrbit,
+			showSunGuides,
+			sunExposure,
+			onsungeometrychange,
 			surfacePick,
 			onsurfacepick,
 			onsurfacecancel,
@@ -148,6 +157,11 @@
 
 	export function frameSelection() {
 		stage?.frameSelection();
+	}
+
+	export function sunExposureGeometry() {
+		if (!stage) throw new Error('The 3D stage is not ready for sunlight analysis.');
+		return stage.sunExposureGeometry();
 	}
 	export function frameScene() {
 		stage?.frameScene();
@@ -208,6 +222,18 @@
 		>
 			3D scene. Use the object or camera controls to change the view.
 		</canvas>
+		{#if showSunGuides}
+			<div class="sun-guides" aria-hidden="true">
+				{#each sunGuides as guide (guide.id)}
+					<span
+						class="sun-guide"
+						class:disc={guide.id === 'sun-disc'}
+						style:--guide-x={`${guide.x}px`}
+						style:--guide-y={`${guide.y}px`}
+					>{guide.id === 'sun-disc' ? '' : guide.label}</span>
+				{/each}
+			</div>
+		{/if}
 		{#if liveCamera}
 			<SceneCompass camera={liveCamera} north={frame.environment.north} right={!!overlay} />
 		{/if}
@@ -331,6 +357,36 @@
 	canvas:focus-visible {
 		outline: 2px solid #18583d;
 		outline-offset: -3px;
+	}
+
+	.sun-guides {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		pointer-events: none;
+	}
+
+	.sun-guide {
+		position: absolute;
+		inset: 0 auto auto 0;
+		transform: translate(var(--guide-x), var(--guide-y)) translate(-50%, -50%);
+		display: grid;
+		place-items: center;
+		min-inline-size: 1.3rem;
+		block-size: 1.3rem;
+		border-radius: 50%;
+		background: #181a19e8;
+		color: #d7ddda;
+		font: 650 0.68rem / 1 var(--studio-mono, monospace);
+	}
+
+	.sun-guide.disc {
+		inline-size: 1.1rem;
+		min-inline-size: 0;
+		block-size: 1.1rem;
+		border: 1px solid #fff3bf;
+		background: #ffd378;
+		box-shadow: 0 0 0 0.28rem #ffc05c3b, 0 0 1.1rem 0.25rem #ffb13b8a;
 	}
 	canvas.surface-picking {
 		cursor: crosshair;

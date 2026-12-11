@@ -30,6 +30,7 @@
 	} from './sequence-model';
 	import { pruneTourReferences } from './tour-steps';
 	import { evaluateSequence } from './sequence-evaluate';
+	import { authoredSunSettings, setSunTimeKey, sunTimeInstant } from './sun-time';
 	import { clamp, numeric, rounded, rulerStep, rulerTicks, timecode } from './timeline-ui';
 	import {
 		cuesFor,
@@ -119,10 +120,11 @@
 	const audioRow: Row = { track: { kind: 'audio' }, label: 'Audio clips' };
 	const cameraRow: Row = { track: { kind: 'camera' }, label: 'Camera' };
 	const fixedRows = [stopsRow, cameraRow, storyRow, audioRow];
-	const envRows: Row[] = environmentTracks.map(([field, label]) => ({
-		track: { kind: 'environment', field },
-		label
-	}));
+	const sunTimeRow: Row = { track: { kind: 'sun-time' }, label: 'Sun time' };
+	const envRows: Row[] = [
+		...environmentTracks.map(([field, label]): Row => ({ track: { kind: 'environment', field }, label })),
+		sunTimeRow
+	];
 	let selection = $state<Selection>(stopsRow);
 	let previewKeyId = $state<ItemId>();
 	const retimed = new WeakMap<
@@ -229,6 +231,7 @@
 		Math.max(
 			0.001,
 			...doc.cameraKeys.map(({ time }) => time),
+			...(doc.sunTimeKeys ?? []).map(({ time }) => time),
 			...doc.stops.map(({ time }) => time ?? 0),
 			...cuesFor(doc, 'audio', null).map(({ end }) => end),
 			...cuesFor(doc, 'story', null).map(({ end }) => end),
@@ -339,6 +342,7 @@
 	}
 
 	function add(track: TimelineTrack, at = cursor) {
+		if (track.kind === 'sun-time' && manualId) return;
 		at = boundedTime(at, true);
 		select(track);
 		if (track.kind === 'camera') {
@@ -371,13 +375,21 @@
 			return;
 		}
 		const scene = evaluateSequence(doc, at);
+		const sun = authoredSunSettings(scene.environment.sun);
+		if (track.kind === 'sun-time') {
+			const instant = scene.sunTimeUTC !== undefined
+				? Math.round(scene.sunTimeUTC / 60_000) * 60_000
+				: sunTimeInstant(sun?.date ?? new Date().toISOString().slice(0, 10), sun?.minutesUTC ?? 720);
+			if (instant !== null && commit(setSunTimeKey(doc, at, instant))) select(track, at);
+			return;
+		}
 		const instance =
 			track.kind === 'model'
 				? scene.instances.find(({ id }) => id === track.instanceId)
 				: undefined;
 		const value =
 			track.kind === 'environment'
-				? scene.environment[track.field]
+				? track.field === 'sun' ? sun : scene.environment[track.field]
 				: track.kind === 'model'
 					? instance?.[track.field]
 					: undefined;
@@ -810,6 +822,7 @@
 	}
 
 	function activeLabel(track: TimelineTrack) {
+		if (track.kind === 'sun-time') return sunTimeRow.label;
 		if (track.kind === 'environment')
 			return (
 				envRows.find(({ track: row }) => trackId(row) === trackId(track))?.label ?? 'Environment'
@@ -843,6 +856,7 @@
 				{:else if track.kind === 'camera'}<CameraIcon aria-hidden="true" />
 				{:else if track.kind === 'audio'}<AudioIcon aria-hidden="true" />
 				{:else if track.kind === 'story'}<StoryIcon aria-hidden="true" />
+				{:else if track.kind === 'sun-time'}<SunIcon aria-hidden="true" />
 				{:else}<span class="property-dot" aria-hidden="true"></span>{/if}
 				<span>{label}</span>
 			</button>

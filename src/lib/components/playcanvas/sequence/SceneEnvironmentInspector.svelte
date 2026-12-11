@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import Aperture from '~icons/ph/aperture';
-	import Calendar from '~icons/ph/calendar-blank';
-	import Clock from '~icons/ph/clock';
 	import Compass from '~icons/ph/compass';
 	import Grid from '~icons/ph/grid-four';
 	import Ground from '~icons/ph/stack';
@@ -18,19 +16,25 @@
 	import Waveform from '~icons/ph/waveform';
 	import Elevation from '~icons/ph/arrow-up-right';
 	import { publicUrl } from '../authoring/tour-model';
+	import type { SunSettings } from '../authoring/solar';
 	import { defaultSequenceEnvironment, type SequenceEnvironment } from './sequence-model';
 	import { scrubDraft, studioFields } from './studio-fields.svelte';
+	import SceneSunStudy from './SceneSunStudy.svelte';
 
 	let {
 		environment,
 		onupdate,
 		onsetnorth,
-		onpreviewlocation
+		onpreviewlocation,
+		onpreviewsun,
+		exposure: exposurePanel
 	}: {
 		environment: SequenceEnvironment;
 		onupdate: (patch: Partial<SequenceEnvironment>, input?: HTMLInputElement) => void;
 		onsetnorth?: () => void;
 		onpreviewlocation: (location?: NonNullable<SequenceEnvironment['location']>) => void;
+		onpreviewsun: (sun?: SunSettings) => void;
+		exposure?: import('svelte').Snippet<[string, NonNullable<SequenceEnvironment['location']>]>;
 	} = $props();
 	const fields = studioFields();
 	const scalars = [
@@ -87,27 +91,32 @@
 	let editingLocation = $state(false);
 	let soundError = $state('');
 	let locationEnabled = $state<boolean | undefined>();
+	let locationDraft = $state.raw<NonNullable<SequenceEnvironment['location']>>();
+	let compassOpen = $state(false);
+	let studyOpen = $state(false);
+	let studyDisclosure: HTMLDetailsElement;
 	const hasLocation = $derived(locationEnabled ?? !!environment.location);
-	const sunDefaults = { enabled: false, date: '2026-03-20', minutesUTC: 720 };
+	const studyLocation = $derived(locationDraft ?? environment.location);
+	const sunDefaults = { enabled: false, date: new Date().toISOString().slice(0, 10), minutesUTC: 720 };
 	const sun = $derived(environment.sun ?? sunDefaults);
-	const clock = $derived(
-		`${String(Math.floor(sun.minutesUTC / 60)).padStart(2, '0')}:${String(sun.minutesUTC % 60).padStart(2, '0')}`
-	);
 	function coordinates(form: HTMLFormElement) {
 		const latitude = form.elements.namedItem('latitude') as HTMLInputElement;
 		const longitude = form.elements.namedItem('longitude') as HTMLInputElement;
-		if (!latitude.validity.valid || !longitude.validity.valid) return;
+		if (!latitude.validity.valid || !longitude.validity.valid ||
+			!Number.isFinite(latitude.valueAsNumber) || !Number.isFinite(longitude.valueAsNumber)) return;
 		return { latitude: latitude.valueAsNumber, longitude: longitude.valueAsNumber };
 	}
 	function previewLocation(form: HTMLFormElement) {
 		editingLocation = true;
 		locationError = '';
 		const location = coordinates(form);
-		if (location) onpreviewlocation(location);
+		locationDraft = location;
+		onpreviewlocation(location);
 	}
 	function clearLocationPreview() {
 		editingLocation = false;
 		locationError = '';
+		locationDraft = undefined;
 		onpreviewlocation();
 	}
 	onDestroy(clearLocationPreview);
@@ -184,7 +193,7 @@
 			{@render scalar(control)}
 		{/each}
 	</details>
-	<details class="studio-group">
+	<details class="studio-group" ontoggle={(event) => (compassOpen = event.currentTarget.open)}>
 		<summary class="studio-glyph-summary"><Compass aria-hidden="true" /><span>Scene compass and sunlight</span></summary>
 		{@render scalar(scalars[5])}
 		{#if onsetnorth}
@@ -263,38 +272,34 @@
 				type="checkbox"
 				checked={sun.enabled}
 				onchange={(event) => onupdate({ sun: { ...sun, enabled: event.currentTarget.checked } })}
-			/> <span class="studio-glyph-label"><Sun aria-hidden="true" /> Use simulated sun on meshes</span></label
+			/> <span class="studio-glyph-label"><Sun aria-hidden="true" /> Use saved sunlight on meshes</span></label
 		>
-		{#if sun.enabled}
-			<p class="studio-hint">
-				{environment.location
-					? 'Sun direction replaces the manual key angles.'
-					: 'Set coordinates to activate the sun. Until then, the manual light applies.'}
-			</p>
-			<label class="studio-field"
-				><span class="studio-glyph-label"><Calendar aria-hidden="true" /> Date</span><input
-					type="date"
-					min="0001-01-01"
-					max="9999-12-31"
-					{@attach fields.string(
-						() => sun.date,
-						(date, input) => onupdate({ sun: { ...sun, date } }, input)
-					)}
-				/></label
-			>
-			<label class="studio-field"
-				><span class="studio-glyph-label"><Clock aria-hidden="true" /> Time (UTC)</span><input
-					type="time"
-					{@attach fields.string(
-						() => clock,
-						(value, input) => {
-							const [hours, minutes] = value.split(':').map(Number);
-							onupdate({ sun: { ...sun, minutesUTC: hours * 60 + minutes } }, input);
-						}
-					)}
-				/></label
-			>
-		{/if}
+		<details class="studio-group" bind:this={studyDisclosure} ontoggle={(event) => (studyOpen = event.currentTarget.open)}>
+			<summary class="studio-glyph-summary"><Sun aria-hidden="true" /><span>Sun study</span></summary>
+			{#if compassOpen && studyOpen}
+				{#if studyLocation}
+					{@const location = studyLocation}
+					<SceneSunStudy
+						saved={environment.sun}
+						{location}
+						onpreview={onpreviewsun}
+						onapply={(sun) => {
+							const coordinates = location;
+							clearLocationPreview();
+							onupdate({ location: coordinates, sun });
+							studyDisclosure.open = false;
+							studyDisclosure.querySelector('summary')?.focus();
+						}}
+					>
+						{#snippet exposure(date)}
+							{@render exposurePanel?.(date, location)}
+						{/snippet}
+					</SceneSunStudy>
+				{:else}
+					<p class="studio-hint">Enter a valid latitude and longitude above to study the sun.</p>
+				{/if}
+			{/if}
+		</details>
 	</details>
 	<details class="studio-group">
 		<summary class="studio-glyph-summary"><Waveform aria-hidden="true" /><span>Scene soundtrack</span></summary>
