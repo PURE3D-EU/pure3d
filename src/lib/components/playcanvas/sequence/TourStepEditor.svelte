@@ -7,7 +7,6 @@
 	import Copy from '~icons/ph/copy';
 	import Eye from '~icons/ph/eye';
 	import Flag from '~icons/ph/flag';
-	import Plus from '~icons/ph/plus';
 	import Trash from '~icons/ph/trash';
 	import type { Snippet } from 'svelte';
 	import type { SequenceDocument, SequenceStop } from './sequence-model';
@@ -19,8 +18,6 @@
 		steps,
 		step,
 		canCapture,
-		onselect,
-		oncreate,
 		onrecapture,
 		onrestore,
 		onupdate,
@@ -33,8 +30,6 @@
 		steps: SequenceStop[];
 		step?: SequenceStop;
 		canCapture: boolean;
-		onselect: (stop: SequenceStop) => void;
-		oncreate: () => void;
 		onrecapture: (stop: SequenceStop) => void;
 		onrestore: () => void;
 		onupdate: (stop: SequenceStop, next: SequenceStop, input?: HTMLInputElement) => boolean;
@@ -68,35 +63,12 @@
 </script>
 
 <section id="tour-step-editor" class="studio-group">
-	<h3 class="studio-glyph-title"><Flag aria-hidden="true" /> Tour steps</h3>
-	<p class="studio-hint">
-		Orbit to compose a shot. Capture it as a new step or update the selected view.
-	</p>
-	<button
-		type="button"
-		class="studio-button btn-primary"
-		disabled={!canCapture || steps.length >= 100}
-		onclick={oncreate}><Plus aria-hidden="true" /> Create step from stage</button
-	>
-	{#if steps.length}
-		<ol class="outline-list" aria-label="Tour step order">
-			{#each steps as item, i (item.id)}
-				<li>
-					<button
-						type="button"
-						class="studio-button root-row"
-						aria-current={item.id === step?.id ? 'step' : undefined}
-						aria-pressed={item.id === step?.id}
-						onclick={() => onselect(item)}
-					>
-						<small>{i + 1}</small><span>{item.label}</span>
-						<small>{item.time === null ? 'Manual' : `${item.time.toFixed(1)} s`}</small>
-					</button>
-				</li>
-			{/each}
-		</ol>
-	{:else}
-		<p class="studio-hint">There are no steps yet. Frame a loaded model to create the first one.</p>
+	{#if !step}
+		<p class="studio-hint">
+			{steps.length
+				? 'Select a step in the outline to edit its view and timing.'
+				: 'Capture a step from the stage to edit its view and timing.'}
+		</p>
 	{/if}
 
 	{#if step}
@@ -105,6 +77,7 @@
 			<label class="studio-field"
 				><span class="studio-glyph-label"><Flag aria-hidden="true" /> Step title</span>
 				<input
+					data-step-title
 					value={item.label}
 					maxlength="200"
 					onchange={(event) => {

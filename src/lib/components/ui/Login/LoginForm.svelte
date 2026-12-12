@@ -2,6 +2,7 @@
 	import { authStore, isLocalBackend, pb } from '$lib/database';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { dev } from '$app/environment';
 	import { env } from '$env/dynamic/public';
 	import { onMount } from 'svelte';
@@ -40,13 +41,20 @@
 			});
 	});
 
+	function afterSignIn() {
+		// The workflow route reopens the requested Studio copy after checking the new account.
+		if (page.route.id === '/editions/[slug]/workflow' && page.url.searchParams.get('studio') === 'edition')
+			return;
+		return goto(resolve('/profile'));
+	}
+
 	async function signIn() {
 		if (!providerReady) return;
 		loading = true;
 		error = '';
 		try {
 			await authStore.loginWithOrcid();
-			await goto(resolve('/profile'));
+			await afterSignIn();
 		} catch {
 			error =
 				'Sign-in was not completed. Allow the ORCID popup and try again. If you already have a PURE3D account, ask an administrator to link your ORCID before signing in.';
@@ -61,7 +69,7 @@
 		error = '';
 		try {
 			await authStore.loginWithPassword(account.email, '1234567890');
-			await goto(resolve('/profile'));
+			await afterSignIn();
 		} catch {
 			error = `Could not sign in as ${account.label}. Rerun make install to provision local demo accounts.`;
 		} finally {

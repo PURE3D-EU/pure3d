@@ -14,6 +14,7 @@
 	import { authStore } from '$lib/database/stores/auth.svelte';
 	import {
 		CollectionRole,
+		EditionRole,
 		EditionStatus,
 		GlobalRole,
 		ReviewStage,
@@ -34,7 +35,6 @@
 	import EditionAssetsPanel from '$lib/components/uploads/EditionAssetsPanel.svelte';
 	import EditionStudioHost from '$lib/components/workflow/EditionStudioHost.svelte';
 	import { canOpenEditionStudio } from '$lib/workflow/edition-studio-access';
-	import { canPreviewEditionViewer } from '$lib/components/voyager/edition-viewer-experiment';
 	import ProposalModelUploads from '$lib/components/uploads/ProposalModelUploads.svelte';
 	import ProposalSummary from '$lib/components/workflow/ProposalSummary.svelte';
 	import ReadOnlyProposal from '$lib/components/workflow/ReadOnlyProposal.svelte';
@@ -105,11 +105,11 @@
 	let isAdmin = $derived(authStore.globalRole === GlobalRole.Admin);
 	const studioRequested = $derived($page.url.searchParams.get('studio') === 'edition');
 	let studioLauncherLink: HTMLAnchorElement | undefined = $state();
-	let verifiedStudioUser = $state<string | null>(null);
 	let hadStudio = false;
 	let collectionRole = $state<CollectionRole | undefined>(undefined);
 	let roleContext = $derived<UserRoleContext>({
 		globalRole: authStore.globalRole,
+		editionRole: isAuthor ? EditionRole.Author : isCollaborator ? EditionRole.Collaborator : undefined,
 		collectionRole
 	});
 	let canDelete = $derived(
@@ -352,9 +352,9 @@
 				].includes(edition.status))
 	);
 	const studioAllowed = $derived(
-		!!editionRecord && formReady &&
-			canPreviewEditionViewer(authStore.globalRole, authStore.appUserId) && viewMode === 'concept-form' &&
-			canViewEdition && canOpenEditionStudio(editionRecord)
+		!!editionRecord && formReady && canViewEdition &&
+			(viewMode === 'concept-form' || editionRecord.isPublished === true) &&
+			canOpenEditionStudio(editionRecord, authStore.appUserId, roleContext)
 	);
 
 	const currentWorkflowStageIndex = $derived.by(() => {
@@ -460,26 +460,13 @@
 	function launchStudio(event: MouseEvent) {
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
-		if (!studioAllowed || !verifiedStudioUser || verifiedStudioUser !== authStore.appUserId ||
-			editionAssetsBusy || !edition) return;
+		if (!studioAllowed || editionAssetsBusy || !edition) return;
 		void goto(studioUrl(true), {
 			noScroll: true,
 			keepFocus: true,
 			state: { ...$page.state, editionStudioFromWorkflow: edition.id }
 		});
 	}
-
-	$effect(() => {
-		const userId = authStore.appUserId;
-		verifiedStudioUser = null;
-		if (!studioAllowed || !userId) return;
-		let active = true;
-		void authStore.refreshSession().then((user) => {
-			if (active && user.id === userId && user.role === GlobalRole.Admin &&
-				authStore.appUserId === userId) verifiedStudioUser = userId;
-		}).catch(() => {});
-		return () => { active = false; };
-	});
 
 	function closeStudio(models = false) {
 		if (!models && edition && $page.state.editionStudioFromWorkflow === edition.id) {
@@ -2068,21 +2055,8 @@
 											{collectionPubNum}
 											{editionPubNum}
 											onupdated={(r) => (editionRecord = r)}
-										>
-											{#snippet studioLauncher(busy)}
-												{#if studioAllowed && verifiedStudioUser === authStore.appUserId}
-													{#if busy}
-														<button type="button" class="btn btn-secondary" disabled><IconStudio class="size-5" aria-hidden="true" />Open in PURE3D Studio (experimental)</button>
-													{:else}
-														<a
-															bind:this={studioLauncherLink}
-															href={studioUrl(true)}
-															class="btn btn-secondary"
-															onclick={launchStudio}><IconStudio class="size-5" aria-hidden="true" />Open in PURE3D Studio (experimental)</a>
-													{/if}
-												{/if}
-											{/snippet}
-										</EditionAssetsPanel>
+											studioLauncher={studioLink}
+										/>
 									{/if}
 								</div>
 
@@ -2620,6 +2594,12 @@
 								: 'Edition editing is locked.'}
 						{:else}{STATUS_LABELS[edition.status]}. Edition editing is locked.{/if}
 					</p>
+					{#if edition.status === EditionStatus.Published && studioAllowed}
+						<div class="flex flex-wrap items-center gap-3">
+							{@render studioLink(isSubmitting)}
+							<p class="text-sm">Edit a private copy without changing the published edition.</p>
+						</div>
+					{/if}
 					{#if edition.status === EditionStatus.Published && isAdmin}
 						<button
 							type="button"
@@ -3062,16 +3042,29 @@
 			></button>
 		</div>
 	{/if}
+	{#snippet studioLink(busy: boolean)}
+		{#if studioAllowed}
+			{#if busy}
+				<button type="button" class="btn btn-secondary" disabled>
+					<IconStudio class="size-5" aria-hidden="true" />Edit in PURE3D Studio
+				</button>
+			{:else}
+				<a
+					bind:this={studioLauncherLink}
+					href={studioUrl(true)}
+					class="btn btn-secondary"
+					onclick={launchStudio}
+				><IconStudio class="size-5" aria-hidden="true" />Edit in PURE3D Studio</a>
+			{/if}
+		{/if}
+	{/snippet}
 	{#if !newProposal && studioRequested && !isLoading && !editionAssetsBusy && edition && authStore.appUserId}
-		{#key studioAllowed}
-			<EditionStudioHost
-				editionId={edition.id}
-				userId={authStore.appUserId}
-				allowed={studioAllowed}
-				onclose={() => closeStudio()}
-				onmodels={() => closeStudio(true)}
-			/>
-		{/key}
+		<EditionStudioHost
+			editionId={edition.id}
+			userId={authStore.appUserId}
+			onclose={() => closeStudio()}
+			onmodels={() => closeStudio(true)}
+		/>
 	{/if}
 </div>
 

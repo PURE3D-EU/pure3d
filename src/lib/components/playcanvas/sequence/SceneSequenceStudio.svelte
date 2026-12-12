@@ -9,6 +9,22 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import Cube from '~icons/ph/cube';
+	import ArrowLeft from '~icons/ph/arrow-left';
+	import Article from '~icons/ph/article';
+	import CaretDown from '~icons/ph/caret-down';
+	import CheckCircle from '~icons/ph/check-circle';
+	import Circle from '~icons/ph/circle';
+	import DownloadSimple from '~icons/ph/download-simple';
+	import Eye from '~icons/ph/eye';
+	import EyeSlash from '~icons/ph/eye-slash';
+	import Flag from '~icons/ph/flag';
+	import FloppyDisk from '~icons/ph/floppy-disk';
+	import FolderOpen from '~icons/ph/folder-open';
+	import Keyboard from '~icons/ph/keyboard';
+	import ImageIcon from '~icons/ph/image';
+	import Layout from '~icons/ph/layout';
+	import MapPin from '~icons/ph/map-pin';
+	import UploadSimple from '~icons/ph/upload-simple';
 	import Sun from '~icons/ph/sun';
 	import Plus from '~icons/ph/plus';
 	import ArrowBendUpLeft from '~icons/ph/arrow-bend-up-left';
@@ -44,6 +60,12 @@
 	import SvxReaderChrome from './svx-presentation/SvxReaderChrome.svelte';
 	import { publishedSvxStudio } from '../authoring/svx-public-studio';
 	import { publishedStudioSource } from '../authoring/svx-import-content';
+	import SourceReportDialog from './workspace/SourceReportDialog.svelte';
+	import type { SvxImportReport } from './import-report/report';
+	import PlatformDrafts from './platform-drafts/PlatformDrafts.svelte';
+	import PublishedSceneDialog from './workspace/PublishedSceneDialog.svelte';
+	import ReadingPicker from './workspace/ReadingPicker.svelte';
+	import { readingChoicesFor, switchReading, translatedStop } from './workspace/readings';
 	import TimelineEditor from './TimelineEditor.svelte';
 	import TourStepEditor from './TourStepEditor.svelte';
 	import TourLibraryEditor from './library/TourLibraryEditor.svelte';
@@ -199,20 +221,24 @@
 	const doc = $derived(fieldPreview?.next ?? archive.sequence);
 	let baseline = $state('');
 	const committedDirty = $derived(!!baseline && JSON.stringify(archive) !== baseline);
-	const dirty = $derived(committedDirty || !!fieldPreview);
+	let libraryEditor: ReturnType<typeof TourLibraryEditor> | undefined = $state();
+	const pendingStory = $derived(libraryEditor?.pendingEdit());
+	const dirty = $derived(committedDirty || !!fieldPreview || !!pendingStory);
 	provideStudioFields(finishField);
 	$effect(() => {
 		draftDirty = dirty;
 	});
-	let stored: string | null;
-	let corrupt = false;
+	let stored = $state<string | null>(null);
+	let platformDrafts = $state<ReturnType<typeof PlatformDrafts>>();
+	let savedTo = $state<'browser' | number>();
+	let corrupt = $state(false);
 	let ready = $state(false);
 	let saving = $state(false);
 	let error = $state('');
 	let status = $state(
 		untrack(() =>
 			editionContext
-				? 'Edition workspace · browser draft only. Voyager and publication are unchanged.'
+				? 'Private Studio copy · Voyager and publication are unchanged.'
 				: 'Partner showcase · local only'
 		)
 	);
@@ -232,6 +258,33 @@
 	let picker: HTMLDialogElement;
 	let confirmation: HTMLDialogElement;
 	let filePane: HTMLDetailsElement;
+	let shortcuts: HTMLDialogElement;
+	let inspector = $state<HTMLElement>();
+	let tourPanel = $state<'step' | 'story'>('step');
+	const tourPanels = [
+		{ id: 'step', title: 'Step', icon: Flag },
+		{ id: 'story', title: 'Story', icon: BookOpen }
+	] as const;
+	const libraryViews = [
+		{ name: 'Articles', key: 'articles', icon: Article },
+		{ name: 'Media', key: 'media', icon: ImageIcon },
+		{ name: 'Annotations', key: 'annotations', icon: MapPin }
+	] as const;
+	const draftState = $derived(
+		saving
+			? 'Saving…'
+			: dirty
+				? 'Unsaved changes'
+				: typeof savedTo === 'number'
+					? `Platform revision ${savedTo}`
+					: savedTo === 'browser'
+						? 'Saved in browser'
+						: corrupt
+							? 'Unreadable browser draft'
+							: editionContext
+								? 'Private copy'
+								: 'Not saved yet'
+	);
 	let question = $state('');
 	let confirmed: (() => void) | null = null;
 	let localBusy = $state(false);
@@ -258,6 +311,22 @@
 	);
 	let resolving = new Set<string>();
 	let resolveErrors = $state.raw<Record<string, string>>({});
+	const failedModels = $derived(
+		doc.instances.filter(({ id, asset }) => resolveErrors[selectedContent[id]?.assetId ?? asset.id])
+	);
+	const sourceModels = $derived.by(() => {
+		const files = new Map(editionContext?.entries.map(({ id, name }) => [id, name]));
+		for (const { id, asset, label } of doc.instances) {
+			if (asset.kind === 'edition' || asset.kind === 'published')
+				files.set(selectedContent[id]?.assetId ?? asset.id, label);
+		}
+		return Array.from(files, ([id, name]) => ({
+			name,
+			status:
+				remoteFiles[id]?.preview ??
+				(remoteFiles[id] ? 'model file validated' : (resolveErrors[id] ?? 'not yet loaded'))
+		}));
+	});
 	const assets = $derived(
 		Object.fromEntries(
 			doc.instances.map(({ id, asset }) => {
@@ -278,6 +347,9 @@
 			})
 		)
 	);
+	const previewNotes = $derived([
+		...new Set(Object.values(assets).flatMap((asset) => (asset?.preview ? [asset.preview] : [])))
+	]);
 	const missingFiles = $derived(
 		archive.sequence.instances.filter(
 			({ asset }, i, list) =>
@@ -312,16 +384,15 @@
 	let editStopId = $state<string | null>(null);
 	const editStop = $derived(doc.stops.find(({ id }) => id === editStopId) ?? readStop);
 	const registry = new TourMediaRegistry();
-	let libraryEditor: ReturnType<typeof TourLibraryEditor> | undefined = $state();
 	let guide: HTMLDialogElement;
-	let editionSources = $state<HTMLDialogElement>();
-	let publicDialog = $state<HTMLDialogElement>();
+	let editionSources = $state<ReturnType<typeof SourceReportDialog>>();
+	let publicDialog = $state<ReturnType<typeof PublishedSceneDialog>>();
 	let tourDialog = $state<HTMLDialogElement>();
 	let tourNameInput = $state<HTMLInputElement>();
 	let newTourName = $state('');
-	let publicAddress = $state('');
 	let publicBusy = $state(false);
 	let publicNotes = $state.raw<string[]>([]);
+	let publicReport = $state.raw<SvxImportReport>();
 	const publicSessions = new Map<string, ReturnType<typeof publishedSvxStudio>>();
 	const publishedAddress = $derived(archive.publishedSvx);
 	let annotationView = $state.raw<{
@@ -343,7 +414,7 @@
 	let tapeStart = $state.raw<StageSurfaceHit>();
 	let pickingTape = $state(false);
 	const inspectionOpen = $derived(mode === 'timeline' && !playing);
-	const libraryOpen = $derived(inspectionOpen);
+	const libraryOpen = $derived(inspectionOpen && tourPanel === 'story');
 	let editAnchors = $state(false);
 	let annotationPreview = $state.raw<TourAnnotation>();
 	let locationPreview = $state.raw<NonNullable<SequenceDocument['environment']['location']>>();
@@ -452,16 +523,15 @@
 	const visibleTagOverride = $derived(
 		glide && frame.activeStopId !== tagStopId ? glide.fromTags : tagOverride
 	);
-	const readingChoices = $derived(
-		archive.reading
-			? [
-					{ ...archive.reading, sequence: archive.sequence },
-					...(archive.relatedSequences ?? [])
-				].toSorted((a, b) => a.id.localeCompare(b.id, 'en-GB', { numeric: true }))
-			: []
-	);
+	const readingChoices = $derived(readingChoicesFor(archive));
 	const editableTour = $derived(
 		archive.reading?.kind !== 'annotations' && archive.reading?.kind !== 'articles'
+	);
+	const canCapture = $derived(
+		editableTour &&
+			!playing &&
+			!glide &&
+			(!!doc.captureFeatures || Object.values(infos).some(Boolean))
 	);
 	const captureFeatures = $derived(doc.captureFeatures ?? LEGACY_SNAPSHOT_FEATURES);
 	const captureLabels: Record<SnapshotFeature, string> = {
@@ -522,15 +592,16 @@
 			(instanceId, localPoint) => stage?.modelPoint(instanceId, localPoint)
 		);
 		baseline = JSON.stringify(archive);
+		if (editionContext) activateReading();
 		try {
 			stored = currentStudioDraft(editionContext?.scope);
-			if (stored) {
+			if (stored && editionContext) {
+				status =
+					'Editing a private copy of the source. File → Reopen browser draft to resume local edits.';
+			} else if (stored) {
 				const saved = parseStudioArchive(stored, editionContext?.scope);
-				useArchive(saved, true);
-				mode = 'setup';
-				status = editionContext
-					? 'This edition’s browser draft reopened.'
-					: 'Saved local scene reopened.';
+				useArchive(saved, 'browser');
+				status = 'Saved local scene reopened.';
 			}
 		} catch (reason) {
 			corrupt = !!stored;
@@ -562,10 +633,10 @@
 		const destination = navigation.to?.url;
 		if (!destination) return;
 		navigation.cancel();
-		ask(
+		askReplace(
 			'Leave Studio?',
 			editionContext
-				? 'Save the browser draft or export JSON before leaving to keep your Studio changes.'
+				? 'Save a Studio draft or export JSON before leaving to keep your edits.'
 				: 'Save or export before leaving to keep unsaved changes in either workspace.',
 			() => {
 				leaving = true;
@@ -593,6 +664,7 @@
 		untrack(() => {
 			const apply = async () => {
 				try {
+					const expected = archive;
 					const sequence = sequenceFromTour(copy.tour);
 					const item = sequence.instances[0];
 					item.label = catalogueAsset(copy.tour.assetId)?.name ?? copy.file?.name ?? item.label;
@@ -601,6 +673,8 @@
 						item.asset = { kind: 'local', id: candidate.id };
 					}
 					if (lifetime.signal.aborted) return;
+					if (archive !== expected || fieldPreview || reviewPending())
+						throw new Error('You changed the open scene. Open the copy again when ready.');
 					const { archive: imported } = prepareStudioArchive(
 						studioArchive(sequence, copy.sourceMedia)
 					);
@@ -613,6 +687,7 @@
 					fail(reason, 'The original tour remains open and unchanged.');
 				}
 			};
+			if (reviewPending()) return;
 			if (dirty || stored)
 				ask(
 					'Open the original tour as a copy?',
@@ -642,12 +717,15 @@
 		const address = publishedAddress;
 		if (!ready || !active || editionContext || !address) {
 			publicCatalogue = undefined;
+			publicReport = undefined;
 			return;
 		}
 		let cancelled = false;
 		void publicSession(address)
 			.then((session) => {
-				if (!cancelled) publicCatalogue = session.assetCatalogue;
+				if (cancelled) return;
+				publicCatalogue = session.assetCatalogue;
+				publicReport = session.report;
 			})
 			.catch((reason) => {
 				if (!cancelled) fail(reason, 'The saved public source could not reconnect.');
@@ -772,48 +850,91 @@
 		confirmation.showModal();
 		confirmation.querySelector<HTMLButtonElement>('[value=cancel]')?.focus();
 	}
-	function useArchive(next: StudioArchive, saved = false) {
+	function askReplace(title: string, text: string, action: () => void) {
+		const warning = pendingStory
+			? ' Continuing discards unapplied story edits. Cancel and choose Apply in the story library to keep them.'
+			: '';
+		ask(title, text + warning, action);
+	}
+	function reviewPending() {
+		if (!pendingStory) return false;
+		openLibrary(pendingStory);
+		return true;
+	}
+	function useArchive(next: StudioArchive, saved?: 'browser' | number) {
 		finishField(undefined, true);
-		cancelSurfacePick();
-		if (archive.publishedSvx !== next.publishedSvx) publicNotes = [];
-		archive = next;
-		sunPreview = undefined;
-		openingAction = undefined;
-		playedOpenings = new Set();
-		if (saved) baseline = JSON.stringify(next);
+		savedTo = saved;
+		if (saved !== undefined) baseline = JSON.stringify(next);
 		past = [];
 		future = [];
+		activateReading(next);
+	}
+	function activateReading(next = archive, target?: Mode) {
+		const stopId =
+			target &&
+			next.reading &&
+			translatedStop(
+				archive,
+				{ ...next.reading, sequence: next.sequence },
+				mode === 'reader' ? readStop?.id : editStop?.id
+			);
+		cancelSurfacePick();
+		if (archive.publishedSvx !== next.publishedSvx) {
+			publicNotes = [];
+			publicCatalogue = undefined;
+			publicReport = undefined;
+		}
+		archive = next;
+		mode = target ?? (next.reading && next.reading.kind !== 'scene' ? 'timeline' : 'setup');
+		sunPreview = undefined;
+		audioEnabled = false;
+		editAnchors = false;
+		openingAction = undefined;
+		playedOpenings = new Set();
 		selectedId = next.sequence.instances[0]?.id ?? null;
 		measurement = null;
 		editStopId = null;
+		tourPanel = 'step';
 		waitId = null;
 		seek(0);
 		tool = 'select';
 		infos = {};
 		stageRevision++;
+		const first = readerStops.find((stop) => stop.id === stopId) ?? readerStops[0];
+		if (first && mode === 'timeline') selectStep(first);
+		else if (first && mode === 'reader') openStop(first);
+	}
+	function createTour() {
+		if (reviewPending()) return;
+		newTourName = '';
+		tourNameInput?.setCustomValidity('');
+		tourDialog?.showModal();
+		tourNameInput?.focus();
 	}
 	function selectReading(id: string) {
+		if (pendingStory) {
+			askReplace('Change reading list?', 'Other applied edits stay in this draft.', () =>
+				applyReading(id)
+			);
+		} else applyReading(id);
+	}
+	function applyReading(id: string) {
 		finishField();
-		const { reading, relatedSequences, sequence } = archive;
-		const choice = relatedSequences?.find((item) => item.id === id);
-		if (!reading || !choice) return;
-		const { sequence: next, ...metadata } = choice;
-		const previous = archive;
-		const history = past;
-		useArchive({
-			...archive,
-			reading: metadata,
-			sequence: next,
-			relatedSequences: [
-				...(relatedSequences ?? []).filter((item) => item.id !== id),
-				{ ...reading, sequence }
-			]
-		});
-		past = [...history.slice(-39), previous];
-		if (mode === 'reader' && next.stops[0]) openStop(next.stops[0]);
-		else if (mode === 'timeline' && next.stops[0]) selectStep(next.stops[0]);
+		const next = switchReading(archive, id);
+		if (next === archive) return;
+		past = [...past.slice(-39), archive];
+		future = [];
+		activateReading(
+			next,
+			mode === 'reader' ? 'reader' : next.reading?.kind === 'scene' ? 'setup' : 'timeline'
+		);
 	}
 	function createNamedTour(input: HTMLInputElement) {
+		if (pendingStory) {
+			tourDialog?.close();
+			reviewPending();
+			return;
+		}
 		const title = newTourName.trim();
 		if (!title) {
 			input.setCustomValidity('Enter a tour name.');
@@ -823,14 +944,13 @@
 		finishField();
 		try {
 			const previous = archive;
-			const history = past;
 			const { archive: next } = prepareStudioArchive(
 				newStudioTour(previous, title),
 				editionContext?.scope
 			);
-			useArchive(next);
-			past = [...history.slice(-39), previous];
-			mode = 'timeline';
+			past = [...past.slice(-39), previous];
+			future = [];
+			activateReading(next, 'timeline');
 			error = '';
 			status = 'Tour created as an independent local copy. Save the draft to keep it.';
 			tourDialog?.close();
@@ -887,11 +1007,18 @@
 			return false;
 		}
 	}
-	function undo(redo = false) {
+	function undo(redo = false, discard = false) {
 		finishField();
 		const stack = redo ? future : past;
 		const next = stack.at(-1);
 		if (!next) return;
+		const switched = archive.reading?.id !== next.reading?.id;
+		if (switched && pendingStory && !discard) {
+			askReplace('Change reading list?', 'This history entry opens another list.', () =>
+				undo(redo, true)
+			);
+			return;
+		}
 		if (redo) {
 			future = stack.slice(0, -1);
 			past = [...past, archive];
@@ -899,14 +1026,12 @@
 			past = stack.slice(0, -1);
 			future = [...future, archive];
 		}
-		const switched = archive.reading?.id !== next.reading?.id;
+		if (switched) {
+			activateReading(next, mode);
+			return;
+		}
 		archive = next;
 		glide = undefined;
-		if (switched) {
-			seek(0);
-			editStopId = null;
-			if (mode === 'reader' && next.sequence.stops[0]) openStop(next.sequence.stops[0]);
-		}
 		if (!archive.sequence.instances.some(({ id }) => id === selectedId)) selectedId = null;
 		if (!archive.sequence.stops.some(({ id }) => id === manualStopId)) manualStopId = null;
 		if (!archive.sequence.stops.some(({ id }) => id === waitId)) waitId = null;
@@ -935,6 +1060,13 @@
 		if (mode !== 'setup') return;
 		const item = doc.instances.find((entry) => entry.id === id);
 		if (item) updateInstance(id, { baseline: { ...item.baseline, ...patch } });
+	}
+	function toggleVisibility(item: SequenceInstance) {
+		const { visible, opacity } = item.baseline;
+		const show = !visible || opacity === 0;
+		updateInstance(item.id, {
+			baseline: { ...item.baseline, visible: show, opacity: show && !opacity ? 1 : opacity }
+		});
 	}
 	function ground() {
 		if (!instance) return;
@@ -1048,10 +1180,9 @@
 			resolving.delete(id);
 		}
 	}
-	function openPublishedScene() {
-		const address = publicAddress.trim();
+	function openPublishedScene(address: string) {
 		if (editionContext || !address || publicBusy) return;
-		publicDialog?.close();
+		if (reviewPending()) return;
 		const apply = async () => {
 			const expected = archive;
 			publicBusy = true;
@@ -1061,19 +1192,23 @@
 				const { archive: candidate, warnings } = session.project();
 				const { archive: next } = prepareStudioArchive(candidate);
 				if (lifetime.signal.aborted) return;
-				if (archive !== expected || fieldPreview)
+				if (archive !== expected || fieldPreview || reviewPending())
 					throw new Error(
 						'You changed the open scene while importing. Open the published copy again when ready.'
 					);
 				useArchive(next);
 				publicNotes = warnings;
-				mode = 'setup';
+				publicCatalogue = session.assetCatalogue;
+				publicReport = session.report;
 				status = warnings.length
-					? 'Opened a local Studio copy. See Edition sources for import notes.'
+					? 'Opened a local Studio copy. See Import report for details.'
 					: 'Opened a local Studio copy. Nothing was changed in Voyager.';
 				error = '';
 			} catch (reason) {
-				if (!lifetime.signal.aborted) fail(reason, 'The current scene was not changed.');
+				if (!lifetime.signal.aborted) {
+					status = 'Published scene not opened.';
+					fail(reason, 'The current scene was not changed.');
+				}
 			} finally {
 				publicBusy = false;
 			}
@@ -1098,7 +1233,7 @@
 			const width = infos[previous.id]?.dimensionsMetres[0] ?? 2;
 			item.baseline.position = [previous.baseline.position[0] + width * 1.15, 0, 0];
 		}
-		change({ ...doc, instances: [...doc.instances, item] });
+		if (!change({ ...doc, instances: [...doc.instances, item] })) return;
 		select(item.id);
 		picker.close();
 		status = 'Model instance added. Frame it after its geometry loads.';
@@ -1152,13 +1287,33 @@
 		expectedFile = expected;
 		localPicker.click();
 	}
-	async function save(replace = false) {
-		if (saving) return;
+	function openDrafts() {
+		if (!ready || saving || reviewPending()) return;
 		finishField();
-		if (corrupt && !replace) {
+		if (editionContext) platformDrafts?.open();
+		else void save();
+	}
+	function restorePlatform(next: StudioArchive, revision: number) {
+		editionContext?.scope.assertSession();
+		useArchive(next, revision);
+		status = `Opened a private copy of revision ${revision}. Your browser draft is unchanged.`;
+		error = '';
+	}
+	function savedPlatform(snapshot: StudioArchive, revision: number) {
+		baseline = JSON.stringify(snapshot);
+		savedTo = revision;
+		status = dirty
+			? `Saved platform revision ${revision}. Newer edits are still unsaved.`
+			: `Saved platform revision ${revision}. Voyager and your browser draft are unchanged.`;
+		error = '';
+	}
+	async function save(replace = false) {
+		if (saving || reviewPending()) return;
+		finishField();
+		if (!replace && (corrupt || (editionContext && stored && savedTo !== 'browser'))) {
 			ask(
-				'Replace the unreadable draft?',
-				'Studio could not reopen the saved data. Replacing it cannot be undone. Export the open scene first if needed.',
+				corrupt ? 'Replace the unreadable browser draft?' : 'Replace your browser draft?',
+				'This overwrites the local copy on this device. It cannot be undone. Platform revisions and Voyager files are unchanged.',
 				() => void save(true)
 			);
 			return;
@@ -1167,13 +1322,19 @@
 		error = '';
 		try {
 			await editionContext?.authorise();
-			if (lifetime.signal.aborted) return;
-			stored = await saveStudioDraft(archive, stored, editionContext?.scope);
-			baseline = stored;
+			if (lifetime.signal.aborted || reviewPending()) return;
+			// Multi-list drafts use a packed wire format. Compare the exact in-memory
+			// revision sent to storage, not that encoding or edits made while awaiting the lock.
+			const revision = archive;
+			stored = await saveStudioDraft(revision, stored, editionContext?.scope);
+			baseline = JSON.stringify(revision);
+			savedTo = 'browser';
 			corrupt = false;
-			status = editionContext
-				? 'Browser draft saved for this edition. Voyager and publication are unchanged.'
-				: 'Draft saved in this browser. Nothing was published.';
+			status = dirty
+				? 'Browser draft saved. Newer edits are still unsaved.'
+				: editionContext
+					? 'Browser draft saved for this edition. Voyager and publication are unchanged.'
+					: 'Draft saved in this browser. Nothing was published.';
 		} catch (reason) {
 			fail(reason);
 		} finally {
@@ -1196,24 +1357,28 @@
 				}
 				stored = raw;
 				corrupt = false;
-				useArchive(reopened, true);
-				mode = 'setup';
+				useArchive(reopened, 'browser');
 				status = editionContext
 					? 'This edition’s browser draft reopened.'
 					: 'Saved scene reopened. Reselect any local files to view them.';
 				error = '';
 			};
 			if (dirty)
-				ask('Reopen the saved draft?', 'Edits made since your last save will be discarded.', apply);
+				askReplace(
+					'Reopen the saved draft?',
+					'Edits made since your last save will be discarded.',
+					apply
+				);
 			else apply();
 		} catch (reason) {
 			fail(reason);
 		}
 	}
 	async function exportScene() {
+		if (reviewPending()) return;
 		try {
 			await editionContext?.authorise();
-			if (lifetime.signal.aborted) return;
+			if (lifetime.signal.aborted || reviewPending()) return;
 			finishField();
 			exportStudioArchive(archive, editionContext?.scope);
 			status = 'JSON exported. Source assets are not included.';
@@ -1230,12 +1395,11 @@
 			if (file.size > MAX_SEQUENCE_BYTES) throw new Error('Choose a JSON file smaller than 2 MB.');
 			const next = parseStudioArchive(await file.text(), editionContext?.scope);
 			if (lifetime.signal.aborted) return;
-			ask(
+			askReplace(
 				'Open this JSON copy?',
 				'This replaces the open scene. Your saved draft stays unchanged until you save.',
 				() => {
 					useArchive(next);
-					mode = 'setup';
 					status = editionContext
 						? 'Edition JSON opened in this browser. Voyager and publication are unchanged.'
 						: 'JSON opened. Reselect local files by identity; no media files were imported.';
@@ -1267,7 +1431,7 @@
 			error = '';
 		};
 		if (dirty || stored)
-			ask(
+			askReplace(
 				sample === 'showcase'
 					? 'Open the partner showcase?'
 					: sample === 'tutorial'
@@ -1405,6 +1569,7 @@
 		if (target) openStop(target, true);
 	}
 	function startPlayback() {
+		editStopId = null;
 		if (audioEnabled) audio?.unlock(hasPositionalSound);
 		playing = true;
 		audio?.sync(frame, audioEnabled, true);
@@ -1434,9 +1599,61 @@
 		]) {
 			pane.reset();
 		}
+		closeFile();
+		status = 'Panel sizes reset.';
+	}
+
+	function closeFile() {
 		filePane.open = false;
 		filePane.querySelector('summary')?.focus();
-		status = 'Panel sizes reset.';
+	}
+	function dismissFile(event: Event) {
+		if (filePane?.open && event.target instanceof Node && !filePane.contains(event.target))
+			filePane.open = false;
+	}
+	function studioKey(event: KeyboardEvent) {
+		if (!active || !ready || event.isComposing || event.altKey || event.defaultPrevented) return;
+		if (filePane.open && event.key === 'Escape') {
+			event.preventDefault();
+			closeFile();
+			return;
+		}
+		if (!(event.ctrlKey || event.metaKey) || !(event.target instanceof HTMLElement)) return;
+		if (
+			document.querySelector('#scene-sequence-studio dialog[open]') ||
+			(event.target !== document.body &&
+				!event.target.closest('#scene-sequence-studio, #edition-studio-host')) ||
+			(event.target.isContentEditable && event.key.toLowerCase() !== 's')
+		)
+			return;
+		const key = event.key.toLowerCase();
+		if (key === 's' && !event.shiftKey) {
+			event.preventDefault();
+			if (event.repeat) return;
+			if (event.target.matches('input, textarea, select')) event.target.blur();
+			openDrafts();
+		} else if (key === 'z' && !event.target.matches('input, textarea, select')) {
+			event.preventDefault();
+			undo(event.shiftKey);
+		}
+	}
+	function openPanel(panel: typeof tourPanel) {
+		if (panel !== tourPanel) cancelSurfacePick();
+		tourPanel = panel;
+		if (inspector) inspector.scrollTop = 0;
+	}
+	function openLibrary(view: (typeof libraryViews)[number]['name']) {
+		if (mode !== 'timeline') showTour();
+		playing = false;
+		openPanel('story');
+		void tick().then(() => libraryEditor?.openLibrary(view));
+	}
+	function jumpToPanel(id: string) {
+		const panel = document.getElementById(id);
+		panel?.scrollIntoView({ block: 'start' });
+		panel
+			?.querySelector<HTMLElement>('canvas, button:not(:disabled), input, select, summary')
+			?.focus({ preventScroll: true });
 	}
 
 	function switchMode(next: Mode) {
@@ -1449,6 +1666,7 @@
 		sunPreview = undefined;
 		if (tool === 'calibrate') tool = 'select';
 		mode = next;
+		if (inspector) inspector.scrollTop = 0;
 		if (next === 'reader') {
 			// Switching presentation hosts should keep the selected stop and exact playhead.
 			if (!readStop && time === 0 && readerStops[0]) openStop(readerStops[0]);
@@ -1459,6 +1677,7 @@
 		}
 	}
 	function selectStep(stop: SequenceStop) {
+		openPanel('step');
 		editStopId = stop.id;
 		openStop(stop);
 	}
@@ -1503,14 +1722,17 @@
 	function captureStep(step?: SequenceStop) {
 		if (!editableTour || glide || playing) return;
 		const camera = captureFeatures.includes('navigation') ? (stage?.captureCamera() ?? null) : null;
-		if (captureFeatures.includes('navigation') && !camera) return;
+		if (captureFeatures.includes('navigation') && !camera) {
+			error = 'The stage is not ready yet. Wait for the view to load, then capture the step.';
+			return;
+		}
 		const target = step ?? {
 			id: crypto.randomUUID(),
 			label: `Step ${doc.stops.length + 1}`,
 			time: null,
 			mode: 'wait' as const
 		};
-		edit(
+		const applied = edit(
 			() =>
 				captureTourStep(
 					doc,
@@ -1521,6 +1743,12 @@
 				),
 			target.id
 		);
+		if (applied && !step) {
+			openPanel('step');
+			void tick().then(() =>
+				inspector?.querySelector<HTMLInputElement>('[data-step-title]')?.select()
+			);
+		}
 	}
 	function deleteStep(step: SequenceStop) {
 		ask(
@@ -1621,6 +1849,8 @@
 	);
 </script>
 
+<svelte:window onkeydown={studioKey} onpointerdown={dismissFile} onfocusin={dismissFile} />
+
 <div
 	id="scene-sequence-studio"
 	{@attach studioTooltips}
@@ -1649,130 +1879,234 @@
 					data-studio-return
 					aria-label="Close Studio and return to edition workflow"
 					data-studio-tip=""
-					onclick={onclose}>←</button
+					onclick={onclose}><ArrowLeft aria-hidden="true" /></button
 				>
 			{:else}
-				<a href={resolve('/3d-lab')} class="studio-button" aria-label="Back to 3D Lab" data-studio-tip="">←</a>
+				<a
+					href={resolve('/3d-lab')}
+					class="studio-button"
+					aria-label="Back to 3D Lab"
+					data-studio-tip=""><ArrowLeft aria-hidden="true" /></a
+				>
 			{/if}
 			<div>
 				<h1>PURE3D <span>Studio</span></h1>
 				{#if editionContext}
-					<p class="max-w-48 truncate overline" title={editionContext.title}>
-						{editionContext.title}
+					<p class="studio-subtitle" title={editionContext.title}>
+						{editionContext.isPublished ? 'Published copy' : 'Edition copy'} · {editionContext.title}
 					</p>
 				{:else}
-					<p class="overline">Scene authoring / local</p>
+					<p class="studio-subtitle" title={doc.title}>
+						{publishedAddress ? 'Public copy' : 'Local'} · {doc.title}
+					</p>
 				{/if}
 			</div>
+			{#if editionContext || publishedAddress}
+				<button
+					type="button"
+					class="studio-button"
+					onclick={() => editionSources?.show()}
+					aria-label="Import report"
+					data-studio-tip="Review the Voyager source and import limits"
+				>
+					<Article aria-hidden="true" /><span class="hidden xl:inline">Import report</span>
+				</button>
+			{:else}
+				<button
+					type="button"
+					class="studio-button"
+					disabled={publicBusy}
+					onclick={() => publicDialog?.show()}
+					aria-label="Open edition"
+					data-studio-tip="Open a local copy of a published Voyager edition"
+				>
+					<FolderOpen aria-hidden="true" /><span class="hidden xl:inline"
+						>{publicBusy ? 'Opening…' : 'Open edition'}</span
+					>
+				</button>
+			{/if}
 		</div>
 		<nav aria-label="Studio workspaces" class="studio-switch">
 			<button
 				class="studio-button"
 				aria-pressed={mode === 'setup'}
+				data-studio-tip="Arrange models, lighting and the starting view"
 				onclick={() => switchMode('setup')}
 			>
 				<Cube aria-hidden="true" /> <span>Scene setup</span>
 			</button>
-			<button class="studio-button" aria-pressed={mode === 'timeline'} onclick={showTour}>
+			<button
+				class="studio-button"
+				aria-pressed={mode === 'timeline'}
+				onclick={showTour}
+				data-studio-tip="Edit steps, stories and timing"
+			>
 				<FilmStrip aria-hidden="true" /> <span>Tour</span>
 			</button>
 			<button
 				class="studio-button"
 				aria-pressed={mode === 'reader'}
+				data-studio-tip="Preview the current tour as a reader"
 				onclick={() => switchMode('reader')}
 			>
 				<BookOpen aria-hidden="true" /> <span>Read tour</span>
 			</button>
 		</nav>
 		<div class="studio-actions studio-top-actions">
-			<span class="draft-marker" class:changed={dirty}
-				>{dirty ? 'Unsaved changes' : editionContext ? 'Browser draft' : 'Local draft'}</span
-			>
-			{#if editionContext || archive.svxInfo}
-				<button class="studio-button" onclick={() => editionSources?.showModal()}
-					>Edition sources</button
+			{#if pendingStory}
+				<button
+					type="button"
+					class="draft-marker changed"
+					onclick={reviewPending}
+					data-studio-tip={`Open ${pendingStory} to apply edits before saving or exporting`}
 				>
+					<Circle aria-hidden="true" /> Review {pendingStory}
+				</button>
 			{:else}
-				<button class="studio-button" onclick={() => guide.showModal()}>Tutorial</button>
+				<span class="draft-marker" class:changed={dirty || (corrupt && !savedTo)} role="status">
+					{#if savedTo && !dirty && !saving}<CheckCircle aria-hidden="true" />
+					{:else}<Circle aria-hidden="true" />{/if}
+					{draftState}
+				</span>
 			{/if}
 			<details class="studio-file" bind:this={filePane}>
-				<summary class="studio-button">File <span aria-hidden="true">⌄</span></summary>
+				<summary class="studio-button">File <CaretDown aria-hidden="true" /></summary>
 				<div class="studio-menu">
-					<button type="button" class="studio-button" onclick={resetPanelSizes}
-						>Reset panel sizes</button
-					>
+					<p class="studio-hint">
+						{editionContext
+							? 'Platform revisions are private to your account. The browser draft is separate. Neither changes Voyager or publishes the edition.'
+							: 'One draft in this browser. Export JSON to keep another copy without the model files.'}
+					</p>
+					{#if editionContext}
+						<button
+							type="button"
+							class="studio-button"
+							disabled={saving || !ready}
+							onclick={() => {
+								closeFile();
+								openDrafts();
+							}}
+						>
+							<FloppyDisk aria-hidden="true" /> Platform drafts and history
+						</button>
+						<button
+							type="button"
+							class="studio-button"
+							disabled={saving || !ready}
+							onclick={() => {
+								closeFile();
+								void save();
+							}}
+						>
+							<FloppyDisk aria-hidden="true" /> Save in this browser
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="studio-button"
 						onclick={() => {
-							filePane.open = false;
-							newTourName = '';
-							tourDialog?.showModal();
-						}}><Plus aria-hidden="true" /> Create tour</button
+							closeFile();
+							createTour();
+						}}
 					>
+						<Plus aria-hidden="true" /> Create tour
+					</button>
+					{#if editionContext || publishedAddress || archive.svxInfo}
+						<button
+							class="studio-button"
+							onclick={() => {
+								closeFile();
+								editionSources?.show();
+							}}
+						>
+							<Article aria-hidden="true" /> Import report
+						</button>
+					{/if}
+					{#if editionContext}
+						<button
+							class="studio-button"
+							onclick={() => {
+								closeFile();
+								askReplace(
+									'Open the original edition scene?',
+									'This replaces the open scene with a copy of the edition as it was when Studio opened. Saved drafts stay unchanged.',
+									() => {
+										if (!editionContext) return;
+										useArchive(editionContext.initial);
+										status = 'Source copy opened. No saved drafts were changed.';
+									}
+								);
+							}}><Cube aria-hidden="true" /> Open original edition scene</button
+						>
+					{/if}
 					{#if !editionContext}<button
 							class="studio-button"
 							onclick={() => {
-								filePane.open = false;
+								closeFile();
 								openNew('blank');
-							}}>New scene</button
+							}}><Cube aria-hidden="true" /> New scene</button
 						>
 						<button
 							class="studio-button"
 							onclick={() => {
-								filePane.open = false;
+								closeFile();
 								openNew('showcase');
-							}}>Open partner showcase</button
+							}}><FilmStrip aria-hidden="true" /> Open partner showcase</button
 						>
 						<button
 							class="studio-button"
 							onclick={() => {
-								filePane.open = false;
+								closeFile();
 								openNew('tutorial');
-							}}>Open worked tutorial</button
+							}}><BookOpen aria-hidden="true" /> Open worked tutorial</button
 						>{/if}
 					{#if !editionContext}
 						<button
 							class="studio-button"
 							disabled={publicBusy}
 							onclick={() => {
-								filePane.open = false;
-								publicDialog?.showModal();
+								closeFile();
+								publicDialog?.show();
 							}}
 						>
-							Open published Voyager SVX
+							<FolderOpen aria-hidden="true" /> Open published Voyager SVX
 						</button>
 					{/if}
+					<hr />
 					<button
 						class="studio-button"
 						onclick={() => {
-							filePane.open = false;
+							closeFile();
 							void reopen();
-						}}>Reopen saved draft</button
+						}}><FolderOpen aria-hidden="true" /> Reopen browser draft</button
 					>
 					<button
 						class="studio-button"
 						onclick={() => {
-							filePane.open = false;
+							closeFile();
 							void exportScene();
-						}}>Export scene JSON</button
+						}}><DownloadSimple aria-hidden="true" /> Export scene JSON</button
 					>
 					<label class="studio-button studio-import"
-						>Import scene JSON<input
+						><UploadSimple aria-hidden="true" /> Import scene JSON<input
 							type="file"
 							accept=".json,application/json"
 							class="sr-only"
 							onchange={(event) => {
-								filePane.open = false;
+								closeFile();
 								void importArchive(event.currentTarget);
 							}}
 						/></label
 					>
+					<hr />
+					<button type="button" class="studio-button" onclick={resetPanelSizes}>
+						<Layout aria-hidden="true" /> Reset panel sizes
+					</button>
 					{#if !editionContext}
 						<button
 							class="studio-button"
 							onclick={() => {
-								filePane.open = false;
+								closeFile();
 								onlegacy?.();
 							}}>Original editor, World and Voyager</button
 						>{/if}
@@ -1781,46 +2115,60 @@
 			<button
 				type="button"
 				class="studio-button btn-primary"
+				aria-keyshortcuts="Control+S Meta+S"
+				data-studio-tip={editionContext
+					? 'Save a private platform revision or open history · Ctrl / ⌘ S'
+					: 'Save applied edits in this browser only · Ctrl / ⌘ S'}
 				disabled={saving || !ready}
-				onclick={() => void save()}
-				>{saving ? 'Saving…' : editionContext ? 'Save browser draft' : 'Save draft'}</button
+				onclick={openDrafts}
+				><FloppyDisk aria-hidden="true" />
+				<span class="max-sm:sr-only"
+					>{saving ? 'Saving…' : editionContext ? 'Platform drafts' : 'Save draft'}</span
+				></button
 			>
 		</div>
 	</header>
+	{#if compact.current}
+		<nav class="studio-jumps" aria-label="Jump to panel">
+			<button
+				type="button"
+				class="studio-button"
+				onclick={() => jumpToPanel('studio-scene-viewport')}>Stage</button
+			>
+			{#if mode !== 'reader'}
+				<button
+					type="button"
+					class="studio-button"
+					onclick={() => jumpToPanel('studio-scene-outline')}>Outline</button
+				>
+			{/if}
+			<button
+				type="button"
+				class="studio-button"
+				onclick={() => jumpToPanel('studio-scene-sidebar')}
+				>{mode === 'reader' ? 'Reader' : 'Inspector'}</button
+			>
+			{#if mode === 'timeline'}
+				<button type="button" class="studio-button" onclick={() => jumpToPanel('timeline-editor')}
+					>Timeline</button
+				>
+			{/if}
+		</nav>
+	{/if}
 
-	{#if readingChoices.length > 1 || error}
-		<div style:grid-row="2">
-			{#if readingChoices.length > 1}
-				<label class="studio-actions flex-wrap px-4 py-2">
-					<span>
-						<span class="studio-glyph-label"><BookOpen aria-hidden="true" /> Reading list</span>
-						<span class="studio-hint">Each list is an independent editable scene copy.</span>
-					</span>
-					<select
-						class="studio-button max-w-full min-w-0"
-						value={archive.reading?.id}
-						onchange={(event) => selectReading(event.currentTarget.value)}
-					>
-						{#each readingChoices as item (item.id)}
-							<option value={item.id}>
-								{item.sequence.title} · {item.language} · {item.kind === 'tour'
-									? 'Authored tour'
-									: item.kind === 'annotations'
-										? 'Annotation index'
-										: item.kind === 'articles'
-											? 'Article index'
-											: 'Scene sequence'}
-							</option>
-						{/each}
-					</select>
-				</label>
-			{/if}
-			{#if error}
-				<div class="studio-banner" role="alert">
-					<p>{error}</p>
-					<button class="studio-button" onclick={() => (error = '')}>Dismiss</button>
-				</div>
-			{/if}
+	{#snippet readingList()}
+		{#if archive.reading}
+			<ReadingPicker
+				choices={readingChoices}
+				current={archive.reading.id}
+				onselect={selectReading}
+			/>
+		{/if}
+	{/snippet}
+	{#if error}
+		<div class="studio-banner" role="alert">
+			<p>{error}</p>
+			<button class="studio-button" onclick={() => (error = '')}>Dismiss</button>
 		</div>
 	{/if}
 
@@ -1834,14 +2182,21 @@
 	>
 		{#if mode !== 'reader' && !compact.current}{@render outlineDock()}{/if}
 		{#snippet outlineDock()}
-			<aside id="studio-scene-outline" class="studio-outline" aria-label="Scene outline">
+			<aside
+				id="studio-scene-outline"
+				class="studio-outline"
+				aria-label={mode === 'setup' ? 'Scene outline' : 'Tour outline'}
+			>
 				<div class="studio-panel">
+					{@render readingList()}
 					<label class="studio-field"
-						><span>{archive.reading?.kind === 'tour'
+						><span
+							>{archive.reading?.kind === 'tour'
 								? 'Tour title'
 								: archive.reading?.kind === 'annotations' || archive.reading?.kind === 'articles'
 									? 'Reading list title'
-									: 'Scene title'}</span><input
+									: 'Scene title'}</span
+						><input
 							value={doc.title}
 							maxlength="200"
 							onchange={(event) => {
@@ -1851,30 +2206,91 @@
 							}}
 						/></label
 					>
+					{#if mode === 'timeline'}
+						<div class="outline-label">
+							<h2 class="overline">Tour steps</h2>
+							<span>{readerStops.length} / 100</span>
+						</div>
+						{#if editableTour}
+							<button
+								type="button"
+								class="studio-button btn-primary"
+								disabled={!canCapture || readerStops.length >= 100}
+								data-studio-tip="Capture the current view as a manual step"
+								onclick={() => captureStep()}
+								><Camera aria-hidden="true" /> Create step from stage</button
+							>
+							{#if !readerStops.length}
+								<p class="studio-hint">
+									Frame your first view, then capture it here. Add an article or annotation in
+									Story.
+								</p>
+							{/if}
+						{:else}
+							<p class="studio-hint">
+								This index follows its source. Create a tour to capture your own steps.
+							</p>
+							<button type="button" class="studio-button btn-primary" onclick={createTour}
+								><Plus aria-hidden="true" /> Create tour</button
+							>
+						{/if}
+						{#if readerStops.length}
+							<ol class="outline-list step-list" aria-label="Tour step order">
+								{#each readerStops as item, i (item.id)}
+									<li>
+										<button
+											type="button"
+											class="studio-button root-row"
+											aria-current={item.id === editStop?.id ? 'step' : undefined}
+											aria-pressed={item.id === editStop?.id}
+											onclick={() => selectStep(item)}
+										>
+											<small>{String(i + 1).padStart(2, '0')}</small>
+											<span>{item.label}</span>
+											<small>{item.time === null ? 'Manual' : `${item.time.toFixed(1)} s`}</small>
+										</button>
+									</li>
+								{/each}
+							</ol>
+						{/if}
+					{/if}
+					{#if mode === 'timeline'}{@render libraryLinks()}{/if}
 					<div class="outline-label">
-						<span class="overline">Outline</span><span
-							>{doc.instances.length} / {instanceLimit}</span
-						>
+						<h2 class="overline">Scene models</h2>
+						<span>{doc.instances.length} / {instanceLimit}</span>
 					</div>
 					<ul class="outline-list" role="list">
-						<li>
-							<button
-								class="studio-button root-row"
-								aria-pressed={selectedId === null}
-								onclick={() => select(null)}
-								><Sun aria-hidden="true" /> Environment <small>Scene</small></button
-							>
-						</li>
-						{#each doc.instances as object, index (object.id)}
+						{#if mode === 'setup'}
 							<li>
+								<button
+									class="studio-button root-row"
+									aria-pressed={selectedId === null}
+									onclick={() => select(null)}><Sun aria-hidden="true" /> Environment</button
+								>
+							</li>
+						{/if}
+						{#each doc.instances as object (object.id)}
+							{@const visible = object.baseline.visible && object.baseline.opacity > 0}
+							<li class="model-row" class:current={selectedId === object.id}>
 								<button
 									class="studio-button root-row"
 									aria-pressed={selectedId === object.id}
 									onclick={() => select(object.id)}
-									><Cube aria-hidden="true" /> <span>{object.label}</span><small
-										>{String(index + 1).padStart(2, '0')}</small
-									></button
+									><Cube aria-hidden="true" /> <span>{object.label}</span></button
 								>
+								{#if mode === 'setup'}
+									<button
+										type="button"
+										class="studio-button model-visibility"
+										aria-label={`${visible ? 'Hide' : 'Show'} ${object.label}`}
+										data-studio-tip={object.baseline.opacity === 0 ? 'Show at full opacity' : ''}
+										onclick={() => toggleVisibility(object)}
+									>
+										{#if visible}<Eye aria-hidden="true" />{:else}<EyeSlash
+												aria-hidden="true"
+											/>{/if}
+									</button>
+								{/if}
 							</li>
 						{/each}
 					</ul>
@@ -1885,6 +2301,22 @@
 							(editionContext && !editionContext.entries.length)}
 						><Plus aria-hidden="true" /> Add model</button
 					>
+					{#if mode === 'setup' || editableTour}
+						<button
+							type="button"
+							class="studio-button wide"
+							onclick={createTour}
+							data-studio-tip="Start a separate tour with these models and this library"
+						>
+							<FilmStrip aria-hidden="true" /> Create tour
+						</button>
+					{/if}
+					{#if mode === 'setup'}{@render libraryLinks()}{/if}
+					{#if editionContext || publishedAddress || archive.svxInfo}
+						<button class="studio-button wide" onclick={() => editionSources?.show()}>
+							<Article aria-hidden="true" /> Import report
+						</button>
+					{/if}
 					{#if missingFiles.length}
 						<section class="studio-group">
 							<h3>Reconnect local files</h3>
@@ -1899,7 +2331,7 @@
 							{/each}
 						</section>
 					{/if}
-					{#each doc.instances.filter(({ id, asset }) => resolveErrors[selectedContent[id]?.assetId ?? asset.id]) as item (item.id)}
+					{#each failedModels as item (item.id)}
 						{@const assetId = selectedContent[item.id]?.assetId ?? item.asset.id}
 						<p class="studio-error">{item.label}: {resolveErrors[assetId]}</p>
 						<button class="studio-button" onclick={() => void resolveAsset(assetId, true)}
@@ -1928,13 +2360,34 @@
 			/>
 		{/snippet}
 
+		{#snippet libraryLinks()}
+			<div class="outline-label">
+				<h2 class="overline">Story library</h2>
+			</div>
+			<ul class="outline-list" role="list">
+				{#each libraryViews as view (view.key)}
+					<li>
+						<button
+							type="button"
+							class="studio-button root-row"
+							data-studio-tip={`Edit ${view.name.toLowerCase()} in the tour`}
+							onclick={() => openLibrary(view.name)}
+						>
+							<view.icon aria-hidden="true" />
+							{view.name}<small>{doc.library?.[view.key].length ?? 0}</small>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/snippet}
+
 		<section id="studio-scene-viewport" class="studio-viewport" aria-label="3D stage">
 			<header class="stage-head">
 				<div>
 					<span class="overline">{presentation ? 'Tour stage · 16:9' : 'Object stage'}</span>
 					<p>
 						{mode === 'setup'
-							? 'Scene baseline'
+							? (instance?.label ?? 'Environment')
 							: anchorTools
 								? 'Anchor editing'
 								: 'Reader composition'}
@@ -1950,8 +2403,15 @@
 						<SvxReaderChrome presentation={frame.presentation ?? doc.presentation}>
 							{#snippet logo()}<span class="overline">PURE3D</span>{/snippet}
 							{#snippet menu()}
-								<button type="button" class="studio-button" onclick={restoreTourView}
-									><Camera aria-hidden="true" /> Restore tour view</button
+								<button
+									type="button"
+									class="studio-button"
+									onclick={restoreTourView}
+									aria-label="Restore tour view"
+									data-studio-tip=""
+									><Camera aria-hidden="true" /><span data-studio-tip-caption
+										>Restore tour view</span
+									></button
 								>
 							{/snippet}
 							{#snippet tools()}
@@ -1960,7 +2420,10 @@
 									class="studio-button"
 									onclick={() => stage?.frameScene()}
 									disabled={!Object.values(infos).some(Boolean)}
-									><CornersOut aria-hidden="true" /> Frame all</button
+									aria-label="Frame all"
+									data-studio-tip=""
+									><CornersOut aria-hidden="true" /><span data-studio-tip-caption>Frame all</span
+									></button
 								>
 							{/snippet}
 						</SvxReaderChrome>
@@ -1970,28 +2433,47 @@
 								type="button"
 								class="studio-button"
 								aria-pressed={editAnchors}
+								aria-label="Edit anchors"
+								data-studio-tip=""
 								disabled={!!surfacePick}
 								onclick={() => (editAnchors = !editAnchors)}
-								><Crosshair aria-hidden="true" /> Edit anchors</button
+								><Crosshair aria-hidden="true" /><span data-studio-tip-caption>Edit anchors</span
+								></button
 							>
 						{/if}
 						{#if presentation}
-							<button type="button" class="studio-button" onclick={restoreTourView}
-								><Camera aria-hidden="true" /> Restore tour view</button
+							<button
+								type="button"
+								class="studio-button"
+								onclick={restoreTourView}
+								aria-label="Restore tour view"
+								data-studio-tip=""
+								><Camera aria-hidden="true" /><span data-studio-tip-caption>Restore tour view</span
+								></button
 							>
 						{/if}
 						<button
 							class="studio-button"
 							onclick={() => stage?.frameScene()}
 							disabled={!Object.values(infos).some(Boolean)}
-							><CornersOut aria-hidden="true" /> Frame all</button
+							aria-label="Frame all"
+							data-studio-tip=""
+							><CornersOut aria-hidden="true" /><span data-studio-tip-caption>Frame all</span
+							></button
 						>
 						{#if mode === 'setup'}
 							<button
 								class="studio-button"
+								aria-label="Frame selected"
+								data-studio-tip=""
 								onclick={() => stage?.frameSelection()}
-								disabled={!instance || !infos[instance.id]}
-								><Crosshair aria-hidden="true" /> Frame selected</button
+								disabled={!instance ||
+									!infos[instance.id] ||
+									!stageFrame.instances.some(
+										(item) => item.id === selectedId && item.visible && item.opacity > 0
+									)}
+								><Crosshair aria-hidden="true" /><span data-studio-tip-caption>Frame selected</span
+								></button
 							>
 						{/if}
 					{/if}
@@ -2067,10 +2549,8 @@
 							onsurfacecancel={cancelSurfacePick}
 							onmarkerselect={(id) => {
 								if (anchorTools) {
-									libraryEditor?.openAnnotation(id);
-									document
-										.getElementById('tour-library-editor')
-										?.scrollIntoView({ block: 'nearest' });
+									openPanel('story');
+									void tick().then(() => libraryEditor?.openAnnotation(id));
 								}
 							}}
 							onselect={(id) => {
@@ -2124,11 +2604,9 @@
 				{:else if !Object.values(assets).some(Boolean) && !missingFiles.length}
 					<div class="stage-empty">
 						<p>
-							{Object.keys(resolveErrors).length
-								? 'No model could be resolved.'
-								: 'Resolving scene assets…'}
+							{failedModels.length ? 'No model could be resolved.' : 'Resolving scene assets…'}
 						</p>
-						{#if editionContext && Object.keys(resolveErrors).length}
+						{#if editionContext && failedModels.length}
 							<button class="studio-button" onclick={onmodels}>Return to edition model files</button
 							>
 						{/if}
@@ -2146,7 +2624,9 @@
 								onclick={() => {
 									tool = item.id;
 									measurement = null;
-								}}><item.icon aria-hidden="true" /><span data-studio-tip-caption>{item.label}</span></button
+								}}
+								><item.icon aria-hidden="true" /><span data-studio-tip-caption>{item.label}</span
+								></button
 							>
 						{/each}
 					</div>
@@ -2156,6 +2636,18 @@
 				{/if}
 			</div>
 			<footer class="stage-foot">
+				{#each previewNotes as note}
+					<p class="studio-hint" role="status">{note}</p>
+				{/each}
+				{#if failedModels.length}
+					{@const item = failedModels[0]}
+					{@const assetId = selectedContent[item.id]?.assetId ?? item.asset.id}
+					<p class="studio-error text-xs" role="status">
+						{item.label}: {resolveErrors[assetId]}
+						<button class="underline" onclick={() => void resolveAsset(assetId, true)}>Retry</button
+						>
+					</p>
+				{/if}
 				{#if mode === 'setup'}
 					<p class="studio-hint">Stage in metres · Y up</p>
 					<button
@@ -2172,10 +2664,15 @@
 					</p>
 					{#if stageFrame.sunDirection && stageFrame.sunTimeUTC !== undefined}
 						<p class="studio-hint studio-glyph-label">
-							<Sun aria-hidden="true" /> {labelSunTime(stageFrame.sunTimeUTC)}
+							<Sun aria-hidden="true" />
+							{labelSunTime(stageFrame.sunTimeUTC)}
 						</p>
 					{/if}
-					<p class="studio-hint">Orbit to explore · Restore for the authored view</p>
+					{#if !failedModels.length && !previewNotes.length}
+						<p class="studio-hint stage-guidance">
+							Orbit to explore · Restore for the authored view
+						</p>
+					{/if}
 					{#if mode === 'timeline' && canReadMedia}<button
 							class="studio-button"
 							aria-pressed={audioEnabled}
@@ -2200,8 +2697,17 @@
 		{:else}
 			{@render sideSplitter()}
 		{/if}
-		{#if mode === 'setup'}
-			<aside id="studio-scene-sidebar" class="studio-inspector" aria-label="Scene inspector">
+		<aside
+			id="studio-scene-sidebar"
+			bind:this={inspector}
+			class="studio-inspector"
+			aria-label={mode === 'setup'
+				? 'Scene inspector'
+				: mode === 'reader'
+					? 'Tour reading panel'
+					: 'Tour controls'}
+		>
+			{#if mode === 'setup'}
 				{#if instance}
 					{#key instance.id}
 						<SceneSetupInspector
@@ -2216,6 +2722,7 @@
 									: 'Local file. Not uploaded or included in exported JSON.'}
 							onupdate={(patch, input) => instance && updateInstance(instance.id, patch, input)}
 							onground={ground}
+							ontogglevisibility={() => instance && toggleVisibility(instance)}
 							onmeasure={measure}
 							oncalibrate={(metresPerUnit) => {
 								updateInstance(instance.id, { metresPerUnit, calibrated: true });
@@ -2230,36 +2737,36 @@
 					{/key}
 				{:else}
 					{#key `${stageRevision}:${archive.reading?.id ?? ''}`}
-					<SceneEnvironmentInspector
-						environment={doc.environment}
-						onsetnorth={() => {
-							const view = stage?.captureCamera();
-							const north = view && northFromView(view);
-							if (north == null) {
-								status = 'The stage needs a view before you can set scene north.';
-								return;
-							}
-							change({ ...doc, environment: { ...doc.environment, north } });
-						}}
-						onpreviewlocation={(location) => (locationPreview = location)}
-						onpreviewsun={(sun) => (sunPreview = sun)}
-						onupdate={(patch, input) =>
-							change({ ...doc, environment: { ...doc.environment, ...patch } }, input)}
-					>
-						{#snippet exposure(date, location)}
-							<SceneSunExposure
-								{date}
-								{location}
-								north={doc.environment.north}
-								revision={sunGeometryRevision}
-								getTriangles={() => {
-									if (!stage) throw new Error('The 3D stage is not ready for sunlight analysis.');
-									return stage.sunExposureGeometry();
-								}}
-								onresult={(result) => (sunExposure = result)}
-							/>
-						{/snippet}
-					</SceneEnvironmentInspector>
+						<SceneEnvironmentInspector
+							environment={doc.environment}
+							onsetnorth={() => {
+								const view = stage?.captureCamera();
+								const north = view && northFromView(view);
+								if (north == null) {
+									status = 'The stage needs a view before you can set scene north.';
+									return;
+								}
+								change({ ...doc, environment: { ...doc.environment, north } });
+							}}
+							onpreviewlocation={(location) => (locationPreview = location)}
+							onpreviewsun={(sun) => (sunPreview = sun)}
+							onupdate={(patch, input) =>
+								change({ ...doc, environment: { ...doc.environment, ...patch } }, input)}
+						>
+							{#snippet exposure(date, location)}
+								<SceneSunExposure
+									{date}
+									{location}
+									north={doc.environment.north}
+									revision={sunGeometryRevision}
+									getTriangles={() => {
+										if (!stage) throw new Error('The 3D stage is not ready for sunlight analysis.');
+										return stage.sunExposureGeometry();
+									}}
+									onresult={(result) => (sunExposure = result)}
+								/>
+							{/snippet}
+						</SceneEnvironmentInspector>
 					{/key}
 					<SceneVisualInspector
 						visual={doc.visual}
@@ -2320,75 +2827,104 @@
 						</button>
 					</section>
 				{/each}
-			</aside>
-		{:else}
-			<aside
-				id="studio-scene-sidebar"
-				class="studio-inspector"
-				aria-label={mode === 'reader' ? 'Tour reading panel' : 'Tour controls'}
-			>
-				<div class="studio-panel">
+			{:else if mode === 'timeline'}
+				<div class="tour-panels" role="group" aria-label="Tour inspector">
+					{#each tourPanels as panel (panel.id)}
+						<button
+							type="button"
+							class="studio-button"
+							aria-pressed={tourPanel === panel.id}
+							data-studio-tip={panel.id === 'step'
+								? 'View, timing and inspection'
+								: 'Articles, annotations and media'}
+							onclick={() => openPanel(panel.id)}
+						>
+							<panel.icon aria-hidden="true" />
+							{panel.title}
+						</button>
+					{/each}
+				</div>
+			{/if}
+			<div class:studio-panel={mode !== 'setup'} hidden={mode === 'setup'}>
+				{#if mode === 'reader'}
+					{@render readingList()}
 					<header>
-						<span class="overline">{mode === 'reader' ? 'Read / tour' : 'Author / tour'}</span>
+						<span class="overline">Tour preview</span>
 						<h2>{doc.title}</h2>
 					</header>
-					{#if mode === 'reader'}
-						{#if readerStops.length}
-							<p class="overline" aria-live="polite">
-								{readStop
-									? `Step ${readerStops.indexOf(readStop) + 1} of ${readerStops.length}`
-									: `${readerStops.length} steps`}
-							</p>
-							{#if visibleStop}<h3>{visibleStop.label}</h3>{/if}
-						{/if}
-						<div class="studio-actions">
-							<button
-								class="studio-button"
-								disabled={!readStop || readerStops.indexOf(readStop) < 1}
-								onclick={() => navigateReader(-1)}><CaretLeft aria-hidden="true" /> Previous</button
-							>
-							{#if !manualStopId || manualEnd(manualStopId) > 0}
-								<button class="studio-button" disabled={!!waitId} onclick={togglePlay}>
-									{#if playing}<Pause aria-hidden="true" />{:else}<Play aria-hidden="true" />{/if}
-									{playing ? 'Pause' : manualStopId ? 'Play this stop' : 'Play tour'}
-								</button>
-							{/if}
-							<button
-								class="studio-button btn-primary"
-								disabled={waitId
-									? time >= doc.duration && !readerStops.some((stop) => stop.time === null)
-									: !readerStops.length || readStop?.id === readerStops.at(-1)?.id}
-								onclick={() => navigateReader(1)}>Next <CaretRight aria-hidden="true" /></button
-							>
-						</div>
-						{#if waitId}<p class="studio-hint">Paused at this stop. Select Next to continue.</p>
-						{:else if manualStopId}<p class="studio-hint">
-								This stop has no authored duration. Read at your pace, then select Next.
-							</p>{/if}
-						{#if readerStops.length}
-							<details>
-								<summary class="studio-glyph-summary">
-									<ListNumbers aria-hidden="true" /><span>All tour steps</span>
-								</summary>
-								<ol class="outline-list" aria-label="Tour step list">
-									{#each readerStops as stop, i (stop.id)}
-										<li>
-											<button
-												type="button"
-												class="studio-button root-row"
-												aria-current={stop.id === readStop?.id ? 'step' : undefined}
-												aria-pressed={stop.id === readStop?.id}
-												onclick={() => openStop(stop)}
-											>
-												<small>{i + 1}</small><span>{stop.label}</span>
-											</button>
-										</li>
-									{/each}
-								</ol>
-							</details>
-						{/if}
+					{#if readerStops.length}
+						<p class="overline" aria-live="polite">
+							{readStop
+								? `Step ${readerStops.indexOf(readStop) + 1} of ${readerStops.length}`
+								: `${readerStops.length} steps`}
+						</p>
+						{#if visibleStop}<h3>{visibleStop.label}</h3>{/if}
 					{/if}
-					{#if mode === 'timeline'}
+					{#if !readerStops.length && !doc.cameraKeys.length && !doc.story.length && !doc.audio.length}
+						<p class="studio-hint">
+							Preview the scene here. Capture a step in Tour to guide your readers.
+						</p>
+						<button type="button" class="studio-button" onclick={showTour}
+							><FilmStrip aria-hidden="true" /> Edit tour</button
+						>
+					{/if}
+					<div class="studio-actions">
+						<button
+							class="studio-button"
+							disabled={!readStop || readerStops.indexOf(readStop) < 1}
+							onclick={() => navigateReader(-1)}><CaretLeft aria-hidden="true" /> Previous</button
+						>
+						{#if !manualStopId || manualEnd(manualStopId) > 0}
+							<button class="studio-button" disabled={!!waitId} onclick={togglePlay}>
+								{#if playing}<Pause aria-hidden="true" />{:else}<Play aria-hidden="true" />{/if}
+								{playing ? 'Pause' : manualStopId ? 'Play this stop' : 'Play tour'}
+							</button>
+						{/if}
+						<button
+							class="studio-button btn-primary"
+							disabled={waitId
+								? time >= doc.duration && !readerStops.some((stop) => stop.time === null)
+								: !readerStops.length || readStop?.id === readerStops.at(-1)?.id}
+							onclick={() => navigateReader(1)}>Next <CaretRight aria-hidden="true" /></button
+						>
+					</div>
+					{#if waitId}<p class="studio-hint">Paused at this stop. Select Next to continue.</p>
+					{:else if manualStopId}<p class="studio-hint">
+							This stop has no authored duration. Read at your pace, then select Next.
+						</p>{/if}
+					{#if readerStops.length}
+						<details open={readerStops.length <= 8}>
+							<summary class="studio-glyph-summary">
+								<ListNumbers aria-hidden="true" /><span>All tour steps</span>
+							</summary>
+							<ol class="outline-list" aria-label="Tour step list">
+								{#each readerStops as stop, i (stop.id)}
+									<li>
+										<button
+											type="button"
+											class="studio-button root-row"
+											aria-current={stop.id === readStop?.id ? 'step' : undefined}
+											aria-pressed={stop.id === readStop?.id}
+											onclick={() => openStop(stop)}
+										>
+											<small>{String(i + 1).padStart(2, '0')}</small><span>{stop.label}</span>
+										</button>
+									</li>
+								{/each}
+							</ol>
+						</details>
+					{/if}
+				{/if}
+				{#if mode === 'timeline'}
+					<header class="tour-context">
+						<span class="overline"
+							>{editStop
+								? `Step ${readerStops.indexOf(editStop) + 1} of ${readerStops.length}`
+								: 'Tour'}</span
+						>
+						<h2>{editStop?.label ?? doc.title}</h2>
+					</header>
+					<div hidden={tourPanel !== 'step'}>
 						{#if editableTour}
 							<details class="studio-group">
 								<summary class="studio-glyph-summary">
@@ -2428,12 +2964,7 @@
 							{doc}
 							steps={readerStops}
 							step={editStop}
-							canCapture={editableTour &&
-								!playing &&
-								!glide &&
-								(!!doc.captureFeatures || Object.values(infos).some(Boolean))}
-							onselect={selectStep}
-							oncreate={() => captureStep()}
+							{canCapture}
 							onrecapture={captureStep}
 							onrestore={() => stage?.restoreCamera()}
 							onupdate={editStep}
@@ -2501,73 +3032,86 @@
 								/>
 							{/snippet}
 						</TourStepEditor>
-						{#if libraryOpen}
-							{#key stageRevision}
-								<TourLibraryEditor
-									bind:this={libraryEditor}
-									library={doc.library}
-									stopId={editStop?.id}
-									instances={doc.instances}
-									modelTags={labelTags}
-									{registry}
-									onchange={(library) => change({ ...doc, library })}
-									onpreview={(annotation) => (annotationPreview = annotation)}
-									onpick={(request) => {
-										if (request) {
-											if (request.instanceId && assets[request.instanceId]?.kind !== 'mesh') {
-												error =
-													'Surface annotations need a loaded mesh. Gaussian splats have no pickable mesh surface.';
-												void tick().then(() => libraryEditor?.cancelPick());
-												return;
-											}
-											pickingTape = false;
-											tapeStart = undefined;
-										}
-										if (!pickingTape) surfacePick = request;
-									}}
-								/>
-							{/key}
-						{/if}
+					</div>
+					{#if tourPanel === 'story' && playing}
+						<button class="studio-button" onclick={() => (playing = false)}
+							><Pause aria-hidden="true" /> Pause to edit the story</button
+						>
 					{/if}
-					{#if canReadMedia}
-						<section class="studio-group">
-							<h3 class="studio-glyph-title"><Speaker aria-hidden="true" /> Sound and captions</h3>
-							{#if mode === 'reader'}<button
-									class="studio-button"
-									aria-pressed={audioEnabled}
-									onclick={toggleAudio}>{@render audioToggleLabel()}</button
-								>{/if}
-							<label class="studio-check"
-								><input type="checkbox" bind:checked={captions} /> Show captions</label
-							>
-							<p class="studio-hint">
-								Enabling audio allows playback to connect to the recording hosts. Captions are
-								available without audio.
-							</p>
-							{#if audioError}<p class="studio-error" role="status">{audioError}</p>{/if}
-							{#if captions}
-								{#each frame.activeAudio as cue (cue.id)}
-									<figure class="captions">
-										<figcaption>
-											{cue.mode === 'spatial' ? 'Positional sound' : 'Narration'}{cue.credit
-												? ` · ${cue.credit}`
-												: ''}
-										</figcaption>
-										<p>{cue.transcript}</p>
-									</figure>
-								{/each}
-								{#if frame.soundtrack}<figure class="captions">
-										<figcaption>
-											Soundtrack{frame.soundtrack.credit ? ` · ${frame.soundtrack.credit}` : ''}
-										</figcaption>
-										<p>{frame.soundtrack.transcript}</p>
-									</figure>{/if}
-							{/if}
-						</section>
+				{/if}
+				<div hidden={!libraryOpen}>
+					{#if pendingStory}
+						<p class="studio-hint story-pending">
+							Choose Apply in {pendingStory} before saving or exporting.
+						</p>
 					{/if}
+					{#key `${stageRevision}:${archive.reading?.id ?? ''}`}
+						<TourLibraryEditor
+							bind:this={libraryEditor}
+							{selectedId}
+							resolveSourceMedia={editionContext?.resolveSourceMedia ??
+								(archive.publishedSvx ? resolvePublicMedia : undefined)}
+							library={doc.library}
+							stopId={editStop?.id}
+							instances={doc.instances}
+							modelTags={labelTags}
+							{registry}
+							onchange={(library) => change({ ...doc, library })}
+							onpreview={(annotation) => (annotationPreview = annotation)}
+							onpick={(request) => {
+								if (request) {
+									if (request.instanceId && assets[request.instanceId]?.kind !== 'mesh') {
+										error =
+											'Surface annotations need a loaded mesh. Gaussian splats have no pickable mesh surface.';
+										void tick().then(() => libraryEditor?.cancelPick());
+										return;
+									}
+									pickingTape = false;
+									tapeStart = undefined;
+								}
+								if (!pickingTape) surfacePick = request;
+							}}
+						/>
+					{/key}
 				</div>
-			</aside>
-		{/if}
+				{#if mode !== 'setup' && canReadMedia}
+					<section class="studio-group">
+						<h3 class="studio-glyph-title"><Speaker aria-hidden="true" /> Sound and captions</h3>
+						{#if mode === 'reader'}<button
+								class="studio-button"
+								aria-pressed={audioEnabled}
+								onclick={toggleAudio}>{@render audioToggleLabel()}</button
+							>{/if}
+						<label class="studio-check"
+							><input type="checkbox" bind:checked={captions} /> Show captions</label
+						>
+						<p class="studio-hint">
+							Enabling audio allows playback to connect to the recording hosts. Captions are
+							available without audio.
+						</p>
+						{#if audioError}<p class="studio-error" role="status">{audioError}</p>{/if}
+						{#if captions}
+							{#each frame.activeAudio as cue (cue.id)}
+								<figure class="captions">
+									<figcaption>
+										{cue.mode === 'spatial' ? 'Positional sound' : 'Narration'}{cue.credit
+											? ` · ${cue.credit}`
+											: ''}
+									</figcaption>
+									<p>{cue.transcript}</p>
+								</figure>
+							{/each}
+							{#if frame.soundtrack}<figure class="captions">
+									<figcaption>
+										Soundtrack{frame.soundtrack.credit ? ` · ${frame.soundtrack.credit}` : ''}
+									</figcaption>
+									<p>{frame.soundtrack.transcript}</p>
+								</figure>{/if}
+						{/if}
+					</section>
+				{/if}
+			</div>
+		</aside>
 		{#if compact.current}{@render sideSplitter()}{/if}
 	</div>
 
@@ -2592,31 +3136,36 @@
 
 	{#if mode === 'timeline'}
 		<div class="studio-timeline">
-			<TimelineEditor
-				layoutPanes={timelinePanes}
-				{doc}
-				committed={archive.sequence}
-				{time}
-				{playing}
-				waiting={!!waitId}
-				selectedInstanceId={selectedId}
-				onchange={change}
-				onfinishpreview={finishField}
-				onseek={(seconds) => {
-					editStopId = null;
-					seek(seconds);
-				}}
-				ontoggleplay={togglePlay}
-				oncapturecamera={captureCamera}
-				onselectinstance={select}
-				animationClips={clips}
-				{manualStopId}
-				{manualTime}
-				onmanualseek={(id, seconds) => {
-					editStopId = null;
-					seekManual(id, seconds);
-				}}
-			/>
+			{#key stageRevision}
+				<TimelineEditor
+					layoutPanes={timelinePanes}
+					{doc}
+					committed={archive.sequence}
+					{time}
+					{playing}
+					waiting={!!waitId}
+					selectedInstanceId={selectedId}
+					onchange={change}
+					onfinishpreview={finishField}
+					onseek={(seconds) => {
+						editStopId = null;
+						seek(seconds);
+					}}
+					ontoggleplay={togglePlay}
+					oncapturecamera={captureCamera}
+					onselectinstance={select}
+					onselectstep={selectStep}
+					onpreview={() => switchMode('reader')}
+					onopenpanel={openPanel}
+					animationClips={clips}
+					{manualStopId}
+					{manualTime}
+					onmanualseek={(id, seconds) => {
+						editStopId = null;
+						seekManual(id, seconds);
+					}}
+				/>
+			{/key}
 		</div>
 	{/if}
 
@@ -2625,25 +3174,69 @@
 			<button
 				class="studio-button"
 				aria-label="Undo scene change"
-				title="Undo"
+				aria-keyshortcuts="Control+Z Meta+Z"
+				data-studio-tip="Undo · Ctrl / ⌘ Z"
 				disabled={!past.length && !fieldPreview}
-				onclick={() => undo()}><ArrowBendUpLeft aria-hidden="true" /> Undo</button
+				onclick={() => undo()}><ArrowBendUpLeft aria-hidden="true" /></button
 			>
 			<button
 				class="studio-button"
 				aria-label="Redo scene change"
-				title="Redo"
+				aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
+				data-studio-tip="Redo · Ctrl / ⌘ Shift Z"
 				disabled={!future.length || !!fieldPreview}
-				onclick={() => undo(true)}><ArrowBendUpRight aria-hidden="true" /> Redo</button
+				onclick={() => undo(true)}><ArrowBendUpRight aria-hidden="true" /></button
 			>
 		</div>
-		<p role="status">{status}</p>
+		<p role="status">
+			{pendingStory
+				? `Unapplied changes in ${pendingStory}. Choose Apply there before saving or exporting.`
+				: status}
+		</p>
+		<button
+			class="studio-button"
+			onclick={() => shortcuts.showModal()}
+			aria-label="Keyboard shortcuts"
+			data-studio-tip=""
+			><Keyboard aria-hidden="true" /> <span data-studio-tip-caption>Shortcuts</span></button
+		>
 		{#if editionContext}
 			<button class="studio-button" onclick={onclose}>Close Studio</button>
 		{:else}
-			<button class="studio-button" onclick={onlegacy}>Original editor ↗</button>
+			<button class="studio-button" onclick={() => guide.showModal()}
+				><BookOpen aria-hidden="true" /> Tutorial</button
+			>
 		{/if}
 	</footer>
+
+	<dialog bind:this={shortcuts} aria-labelledby="studio-shortcuts-title">
+		<div class="modal-body">
+			<h2 id="studio-shortcuts-title">Keyboard shortcuts</h2>
+			<p class="studio-hint">
+				Use ⌘ instead of Ctrl on a Mac. Apply story edits before saving the draft.
+			</p>
+			<dl class="studio-shortcuts">
+				<dt>{editionContext ? 'Open platform drafts' : 'Save draft in this browser'}</dt>
+				<dd><kbd>Ctrl S</kbd></dd>
+				<dt>Undo scene change</dt>
+				<dd><kbd>Ctrl Z</kbd></dd>
+				<dt>Redo scene change</dt>
+				<dd><kbd>Ctrl Shift Z</kbd></dd>
+				<dt>Orbit the focused stage</dt>
+				<dd><kbd>Arrow keys</kbd></dd>
+				<dt>Pan the focused stage</dt>
+				<dd><kbd>Shift + arrows</kbd></dd>
+				<dt>Zoom the focused stage</dt>
+				<dd><kbd>+</kbd> <kbd>−</kbd></dd>
+				<dt>Resize a focused panel divider</dt>
+				<dd><kbd>Arrow keys</kbd></dd>
+			</dl>
+			<p class="studio-hint">
+				For editing keys and clips, open Mouse and keyboard tips on the timeline.
+			</p>
+			<form method="dialog"><button class="studio-button">Close</button></form>
+		</div>
+	</dialog>
 
 	<dialog bind:this={tourDialog} aria-labelledby="create-tour-title">
 		<div class="modal-body">
@@ -2679,33 +3272,18 @@
 		</div>
 	</dialog>
 
-	{#if !editionContext}
-		<dialog bind:this={publicDialog} aria-labelledby="public-svx-title">
-			<div class="modal-body">
-				<h2 id="public-svx-title">Open published Voyager SVX</h2>
-				<p>
-					Use the address of an SVX file in the public PURE3D edition directory. Studio opens a
-					local copy.
-				</p>
-				<form
-					onsubmit={(event) => {
-						event.preventDefault();
-						openPublishedScene();
-					}}
-				>
-					<label class="grid gap-1">
-						Published SVX address
-						<input type="url" required bind:value={publicAddress} class="input w-full" />
-					</label>
-					<div class="studio-actions">
-						<button type="button" class="studio-button" onclick={() => publicDialog?.close()}
-							>Cancel</button
-						>
-						<button type="submit" class="studio-button btn-primary">Open a copy</button>
-					</div>
-				</form>
-			</div>
-		</dialog>
+	{#if editionContext}
+		<PlatformDrafts
+			bind:this={platformDrafts}
+			context={editionContext}
+			{archive}
+			{dirty}
+			pending={!!pendingStory || !!fieldPreview || saving}
+			onrestore={restorePlatform}
+			onsaved={savedPlatform}
+		/>
+	{:else}
+		<PublishedSceneDialog bind:this={publicDialog} busy={publicBusy} onopen={openPublishedScene} />
 	{/if}
 
 	<input
@@ -2755,40 +3333,16 @@
 				</p>{/if}
 		</div>
 	</dialog>
-	{#if editionContext || archive.svxInfo}
-		<dialog bind:this={editionSources} aria-labelledby="edition-studio-sources-title">
-			<div class="modal-body">
-				<h2 id="edition-studio-sources-title">
-					{editionContext?.title ?? 'Published Voyager source'}
-				</h2>
-				<p class="studio-hint">
-					{editionContext
-						? 'Browser draft for this account and edition. It does not change Voyager, review or publication. Do not save private content on a shared device.'
-						: 'Studio edits do not change the original published scene.'}
-				</p>
-				{#if archive.svxInfo}
-					<dl>
-						{#if archive.svxInfo.version}<dt>Source format version</dt>
-							<dd>{archive.svxInfo.version}</dd>{/if}
-						{#if archive.svxInfo.generator}<dt>Source generator</dt>
-							<dd>{archive.svxInfo.generator}</dd>{/if}
-						{#if archive.svxInfo.copyright}<dt>SVX copyright statement (not a model licence)</dt>
-							<dd>{archive.svxInfo.copyright}</dd>{/if}
-					</dl>
-				{/if}
-				<ul class="list-disc space-y-2 pl-5">
-					{#each editionContext?.notes ?? publicNotes as note}<li>{note}</li>{/each}
-					{#each editionContext?.entries ?? [] as entry (entry.id)}
-						<li>
-							{entry.name}: {remoteFiles[entry.id]
-								? 'model file validated'
-								: (resolveErrors[entry.id] ?? 'edition reference; not yet loaded')}
-						</li>
-					{/each}
-				</ul>
-				<form method="dialog"><button class="studio-button">Close</button></form>
-			</div>
-		</dialog>
+	{#if editionContext || publishedAddress || archive.svxInfo}
+		<SourceReportDialog
+			bind:this={editionSources}
+			title={editionContext?.title}
+			address={publishedAddress}
+			report={editionContext?.report ?? publicReport}
+			notes={editionContext?.notes ?? publicNotes}
+			info={archive.svxInfo}
+			models={sourceModels}
+		/>
 	{/if}
 	<dialog
 		bind:this={confirmation}

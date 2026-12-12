@@ -4,7 +4,7 @@
 	import ContentRenderer from '$lib/components/content/ContentRenderer.svelte';
 	import SafeLink from '$lib/components/ui/SafeLink.svelte';
 	import { base, resolve } from '$app/paths';
-	import { onMount, tick, untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { EditionViewData, ViewPreset } from './edition-view';
 	import VoyagerViewer, {
 		type VoyagerAPI,
@@ -38,9 +38,11 @@
 	import ImagineModal from '$lib/components/ui/ImagineModal.svelte';
 	import StatusBadge from '$lib/components/workflow/StatusBadge.svelte';
 	import { authStore } from '$lib/database/stores/auth.svelte';
-	import { EditionStatus, GlobalRole, Permission, type UserRoleContext } from '$lib/types/roles';
-	import { hasPermission } from '$lib/utils/permissions';
+	import { EditionStatus, type UserRoleContext } from '$lib/types/roles';
+	import { canEditEdition } from '$lib/utils/permissions';
 	import { resolvePageContext } from '$lib/utils/page-permissions';
+	import { canOpenEditionStudio } from '$lib/workflow/edition-studio-access';
+	import IconStudio from '~icons/lucide/clapperboard';
 	import CircleHelpIcon from '~icons/lucide/circle-help';
 	import BookOpenIcon from '~icons/lucide/book-open';
 	import InfoIcon from '~icons/lucide/info';
@@ -593,23 +595,28 @@
 	}
 
 	// --- Manage link visibility ---
-	let permissionContext = $state<UserRoleContext>({ globalRole: GlobalRole.User });
-	let canManagePage = $derived(hasPermission(permissionContext, Permission.EditionEdit));
+	let permissionContext = $state<UserRoleContext>();
+	const canManagePage = $derived(!!permissionContext && canEditEdition(permissionContext));
+	const canEditCopy = $derived(
+		edition.isPublished && !!permissionContext &&
+			canOpenEditionStudio(edition, authStore.appUserId, permissionContext)
+	);
 
-	onMount(async () => {
-		if (edition.id === 'demo') return;
-
-		if (!authStore.isAuthenticated || !authStore.appUserId) {
-			permissionContext = { globalRole: authStore.globalRole };
-			return;
-		}
-
-		permissionContext = await resolvePageContext({
+	$effect(() => {
+		const userProfileId = authStore.appUserId;
+		permissionContext = undefined;
+		if (!userProfileId || edition.id === 'demo') return;
+		const request = new AbortController();
+		void resolvePageContext({
 			globalRole: authStore.globalRole,
-			userProfileId: authStore.appUserId,
-			collectionId: (edition as unknown as { collectionId?: string }).collectionId || null,
-			editionId: edition.id
+			userProfileId,
+			collectionId: edition.collectionId,
+			editionId: edition.id,
+			signal: request.signal
+		}).then((roles) => {
+			if (!request.signal.aborted) permissionContext = roles;
 		});
+		return () => request.abort();
 	});
 </script>
 
@@ -695,7 +702,7 @@
 		{/if}
 
 		<!-- Title and Authors -->
-		<div class="mb-8 flex items-start justify-between gap-6">
+		<div class="mb-8 flex flex-col items-start justify-between gap-6 md:flex-row">
 			<div class="min-w-0 flex-1">
 				{#if !useExperimentalLayout && (edition.hasPeerReview || edition.isPublished === false || (edition.id !== 'demo' && edition.status === EditionStatus.Draft))}
 					<div
@@ -735,16 +742,28 @@
 					</p>
 				{/if}
 			</div>
-			<div class="flex shrink-0 flex-col gap-2">
-				{#if canManagePage}
+			{#if canManagePage}
+				<div class="flex shrink-0 flex-wrap items-start gap-2 md:flex-col md:items-end">
+					{#if canEditCopy}
+						<a
+							href={`${resolve('/editions/[slug]/workflow', { slug: edition.id })}?studio=edition`}
+							class="btn btn-sm btn-primary"
+							aria-describedby="studio-copy-note"
+						><IconStudio class="size-4" aria-hidden="true" />Edit in PURE3D Studio</a>
+						<p id="studio-copy-note" class="text-sm text-base-content/70">
+							Only your private copy changes.
+						</p>
+					{/if}
 					<a
 						href={resolve('/editions/[slug]/workflow', { slug: edition.id })}
-						class="btn btn-sm btn-primary"
+						class="btn btn-sm"
+						class:btn-primary={!canEditCopy}
+						class:btn-outline={canEditCopy}
 					>
 						Manage
 					</a>
-				{/if}
-			</div>
+				</div>
+			{/if}
 		</div>
 
 		<!-- Main Content Grid -->

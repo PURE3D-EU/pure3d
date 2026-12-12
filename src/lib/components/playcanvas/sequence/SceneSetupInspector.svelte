@@ -27,6 +27,7 @@
 		measuring,
 		credit,
 		onupdate,
+		ontogglevisibility,
 		onground,
 		onmeasure,
 		oncalibrate,
@@ -38,6 +39,7 @@
 		measuring: boolean;
 		credit?: string;
 		onupdate: (patch: Partial<SequenceInstance>, input?: HTMLInputElement) => void;
+		ontogglevisibility: () => void;
 		onground: () => void;
 		onmeasure: () => void;
 		oncalibrate: (metres: number) => void;
@@ -62,6 +64,7 @@
 	] as const;
 	const compact = (value: number) => String(Number(value.toPrecision(4)));
 	const fields = studioFields();
+	const visible = $derived(instance.baseline.visible && instance.baseline.opacity > 0);
 	function updateAxis(
 		key: (typeof groups)[number]['key'],
 		index: number,
@@ -175,14 +178,14 @@
 			<button
 				type="button"
 				class="visibility"
-				aria-label="Instance visibility"
-				aria-pressed={instance.baseline.visible}
-				onclick={() =>
-					onupdate({ baseline: { ...instance.baseline, visible: !instance.baseline.visible } })}
+				class:visible
+				aria-label={visible ? 'Hide instance' : 'Show instance'}
+				data-studio-tip={instance.baseline.opacity === 0 ? 'Show at full opacity' : ''}
+				onclick={ontogglevisibility}
 			>
-				{#if instance.baseline.visible}<Eye aria-hidden="true" /> Visible{:else}<EyeSlash
+				{#if visible}<Eye aria-hidden="true" /> Hide{:else}<EyeSlash
 						aria-hidden="true"
-					/> Hidden{/if}
+					/> Show{/if}
 			</button>
 		</div>
 	</div>
@@ -240,7 +243,7 @@
 				</p>
 				<button
 					class="studio-button"
-					disabled={!info || !instance.baseline.visible}
+					disabled={!info || !visible}
 					onclick={() => {
 						known = undefined;
 						onmeasure();
@@ -457,7 +460,7 @@
 		border-color: var(--studio-border);
 		background: var(--studio-raised);
 	}
-	.visibility[aria-pressed='true'] {
+	.visibility.visible {
 		color: var(--studio-accent);
 	}
 	.visibility:hover {

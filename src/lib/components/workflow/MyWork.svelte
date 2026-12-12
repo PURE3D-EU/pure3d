@@ -8,7 +8,8 @@
 	import toast from 'svelte-french-toast';
 	import { pb } from '$lib/database/client';
 	import { authStore } from '$lib/database/stores/auth.svelte';
-	import { EditionStatus } from '$lib/types/roles';
+	import { EditionRole, EditionStatus } from '$lib/types/roles';
+	import { canOpenEditionStudio } from '$lib/workflow/edition-studio-access';
 	import type { ReviewAssignment, EditionReview } from '$lib/types/reviews';
 	import { ReviewDecision, ReviewAssignmentStatus } from '$lib/types/reviews';
 	import AlphaReviewProgress from '$lib/components/workflow/AlphaReviewProgress.svelte';
@@ -25,12 +26,21 @@
 		thumbnail: string;
 		created: string;
 		isSandbox: boolean;
+		isPublished: boolean;
+		editionRole?: EditionRole;
 	}
 
 	let activeTab = $state<'reviews' | 'editions' | 'sandboxes'>('editions');
 	let isLoading = $state(true);
 	let loadError = $state(false);
 	let isCreatingSandbox = $state(false);
+
+	function canEditCopy(edition: DashEdition) {
+		return edition.isPublished && canOpenEditionStudio(edition, authStore.appUserId, {
+			globalRole: authStore.globalRole,
+			editionRole: edition.editionRole
+		});
+	}
 
 	async function createSandbox() {
 		if (isCreatingSandbox || !authStore.appUserId) return;
@@ -140,7 +150,9 @@
 					sort: '-created'
 				}),
 				pb.collection('editionUsers').getList(1, 500, {
-					filter: `userId = "${userId}" && role = "author"`
+					filter: pb.filter('userId = {:userId} && (role = "author" || role = "collaborator")', {
+						userId
+					})
 				})
 			]);
 
@@ -159,8 +171,12 @@
 
 			// Collect all edition IDs we need
 			const assignmentEditionIds = assignResult.items.map((r) => r.editionId);
-			const authorEditionIds = edUserResult.items.map((r) => r.editionId);
-			const allEditionIds = [...new Set([...assignmentEditionIds, ...authorEditionIds])];
+			const memberships = new Map<string, EditionRole>();
+			for (const row of edUserResult.items) {
+				if (row.role === EditionRole.Author || !memberships.has(row.editionId))
+					memberships.set(row.editionId, row.role);
+			}
+			const allEditionIds = [...new Set([...assignmentEditionIds, ...memberships.keys()])];
 
 			// Load edition details
 			const editionMap = new SvelteMap<string, DashEdition>();
@@ -197,7 +213,9 @@
 						collectionTitle: col?.title || '',
 						thumbnail,
 						created: r.created,
-						isSandbox: !!r.isSandbox
+						isSandbox: !!r.isSandbox,
+						isPublished: !!r.isPublished,
+						editionRole: memberships.get(r.id)
 					});
 				}
 			}
@@ -217,11 +235,14 @@
 				edition: editionMap.get(r.editionId)
 			}));
 
-			const authoredEditions = authorEditionIds
+			const sharedEditions = [...memberships.keys()]
 				.map((id) => editionMap.get(id))
-				.filter((e): e is DashEdition => !!e);
-			myEditions = authoredEditions.filter((edition) => !edition.isSandbox);
-			mySandboxes = authoredEditions.filter((edition) => edition.isSandbox);
+				.filter((e): e is DashEdition =>
+					!!e && (e.editionRole === EditionRole.Author ||
+						(!e.isSandbox && e.status !== EditionStatus.Draft))
+				);
+			myEditions = sharedEditions.filter((edition) => !edition.isSandbox);
+			mySandboxes = sharedEditions.filter((edition) => edition.isSandbox);
 		} catch (error) {
 			loadError = true;
 			console.error('Error loading dashboard data:', error);
@@ -580,7 +601,14 @@
 															</div>
 														{/if}
 													</div>
-													<div class="flex shrink-0 flex-wrap items-center gap-2">
+													<div class="flex flex-wrap items-center gap-2">
+														{#if canEditCopy(edition)}
+															<a
+																href={`${resolve('/editions/[slug]/workflow', { slug: edition.id })}?studio=edition`}
+																class="btn btn-outline btn-sm"
+																aria-label={`Edit in PURE3D Studio: private copy of ${edition.title}`}
+															>Edit in PURE3D Studio</a>
+														{/if}
 														{#if edition.status === EditionStatus.Draft}
 															<button
 																type="button"

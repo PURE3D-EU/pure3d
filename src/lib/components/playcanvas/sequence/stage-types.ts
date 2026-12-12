@@ -17,6 +17,8 @@ export type StageAsset = {
 	url: string;
 	name: string;
 	filename?: string;
+	/** Runtime-only disclosure for a reduced, in-memory viewing copy. */
+	preview?: string;
 	/** Source correction in XYZ Euler degrees, applied before authored rotation. */
 	initialRotation?: SequencePoint;
 	/** Canonical metres per native unit, if supplied by the resolver. */

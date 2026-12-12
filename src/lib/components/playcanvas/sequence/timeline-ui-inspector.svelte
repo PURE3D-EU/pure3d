@@ -4,6 +4,8 @@
 	import Scale from '~icons/ph/arrows-out';
 	import Move from '~icons/ph/arrows-out-cardinal';
 	import Camera from '~icons/ph/camera';
+	import Previous from '~icons/ph/caret-left';
+	import Next from '~icons/ph/caret-right';
 	import Clock from '~icons/ph/clock';
 	import Crosshair from '~icons/ph/crosshair';
 	import Cube from '~icons/ph/cube';
@@ -38,6 +40,7 @@
 		cursor,
 		mainTime,
 		selection,
+		trackItems,
 		selectedStop,
 		selectedItem,
 		selectedCue,
@@ -49,7 +52,7 @@
 		animationChoices,
 		onadd,
 		oncancel,
-		onseek,
+		onvisit,
 		onmanual,
 		onmanualorder,
 		onmoveLinked,
@@ -66,6 +69,7 @@
 		cursor: number;
 		mainTime: number;
 		selection: { track: TimelineTrack; id?: ItemId };
+		trackItems: TimelineItem[];
 		selectedStop?: SequenceStop;
 		selectedItem?: TimelineItem;
 		selectedCue?: SequenceAudioClip | SequenceStoryClip;
@@ -77,7 +81,7 @@
 		animationChoices: readonly { name: string; duration: number }[];
 		onadd: () => void;
 		oncancel: () => void;
-		onseek: (seconds: number) => void;
+		onvisit: (item: TimelineItem) => void;
 		onmanual: () => void;
 		onmanualorder: (slot: number) => void;
 		onmoveLinked: (value: boolean) => void;
@@ -121,6 +125,13 @@
 	let key = $derived(selectedItem?.key);
 	let stop = $derived(selectedStop);
 	let item = $derived(selectedItem);
+	const index = $derived(trackItems.findIndex((entry) => entry.id === item?.id));
+	const previous = $derived(
+		index >= 0 ? trackItems[index - 1] : trackItems.findLast((entry) => entry.start < cursor)
+	);
+	const next = $derived(
+		index >= 0 ? trackItems[index + 1] : trackItems.find((entry) => entry.start >= cursor)
+	);
 	let cue = $derived(selectedCue);
 	let kind = $derived(selection.track.kind);
 	const trackIcons = {
@@ -417,8 +428,38 @@
 
 <aside id="timeline-ui-inspector" aria-label="Timeline inspector">
 	<header>
-		<h3 class="studio-glyph-title"><TrackIcon aria-hidden="true" /> {label}</h3>
-		<span>{selectedModel?.label ?? (manualId ? 'Stop local' : 'Sequence')}</span>
+		<div class="context">
+			<h3 class="studio-glyph-title"><TrackIcon aria-hidden="true" /> {label}</h3>
+			{#if selectedModel || manualId}
+				<span>{selectedModel?.label ?? 'Stop clock'}</span>
+			{/if}
+		</div>
+		{#if !pending && stop?.time !== null && trackItems.length}
+			<div class="browse" role="group" aria-label={`Browse ${label}`}>
+				<button
+					disabled={!previous}
+					aria-label={`Previous item on ${label}`}
+					data-studio-tip={previous && `Previous · ${previous.label} at ${timecode(previous.start)}`}
+					onclick={() => previous && onvisit(previous)}
+				><Previous aria-hidden="true" /></button>
+				{#if item}
+					<button
+						class="go-to"
+						aria-label={`Go to ${item.label} at ${timecode(item.start)}`}
+						data-studio-tip={`Go to ${item.label} · ${index + 1} of ${trackItems.length}`}
+						onclick={() => item && onvisit(item)}
+					><Crosshair aria-hidden="true" />{timecode(item.start)}</button>
+				{:else}
+					<span>{trackItems.length} {trackItems.length === 1 ? 'item' : 'items'}</span>
+				{/if}
+				<button
+					disabled={!next}
+					aria-label={`Next item on ${label}`}
+					data-studio-tip={next && `Next · ${next.label} at ${timecode(next.start)}`}
+					onclick={() => next && onvisit(next)}
+				><Next aria-hidden="true" /></button>
+			</div>
+		{/if}
 	</header>
 	<div class="body">
 		{#if stop}
@@ -506,7 +547,9 @@
 						/>
 					</label>
 				{/if}
-				<button onclick={onmanual}>Open stop clock</button>
+				{#if manualId !== stop.id}
+					<button onclick={onmanual}>Open stop clock</button>
+				{/if}
 			{/if}
 		{:else if pending}
 			{#key pending}
@@ -941,9 +984,6 @@
 			</p>
 		{/if}
 
-		{#if item && !stop}
-			<p class="hint">The stage previews at the playhead. Use Go to to see this key or clip start.</p>
-		{/if}
 		<div class="actions">
 			{#if pending}
 				<button onclick={oncancel}>Cancel placement</button>
@@ -957,9 +997,6 @@
 								? 'Add clip'
 								: 'Add keyframe'}</button
 				>
-			{/if}
-			{#if item}
-				<button onclick={() => item && onseek(item.start)}>Go to</button>
 			{/if}
 			{#if item || stop}
 				<button class="danger" onclick={onremove}>Remove</button>
@@ -982,18 +1019,54 @@
 		grid-template-rows: auto minmax(0, 1fr);
 		min-inline-size: 0;
 		min-block-size: 0;
-		background: #1f1f1f;
-		border-inline-start: 1px solid #404040;
+		background: var(--studio-panel);
+		border-inline-start: 1px solid var(--studio-border);
 	}
 	header {
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: space-between;
-		align-items: baseline;
+		align-items: center;
 		gap: 4px 8px;
 		padding: 8px 12px;
-		background: #272727;
-		border-block-end: 1px solid #404040;
+		background: var(--studio-raised);
+		border-block-end: 1px solid var(--studio-border);
+	}
+	.context {
+		min-inline-size: 0;
+		max-inline-size: 100%;
+	}
+	.context span {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.browse {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		border-radius: 6px;
+		background: var(--studio-inset);
+	}
+	.browse span {
+		padding-inline: 8px;
+		color: var(--studio-muted);
+	}
+	.browse button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+		min-inline-size: 26px;
+		padding: 4px;
+		background: transparent;
+		border: none;
+	}
+	.browse .go-to {
+		color: var(--accent);
+		font-family: var(--studio-mono);
+		font-variant-numeric: tabular-nums;
 	}
 	h3 {
 		color: #f0f0f0;

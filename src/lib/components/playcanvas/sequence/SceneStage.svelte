@@ -1,8 +1,14 @@
 <script lang="ts">
 	import { onMount, untrack, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import SceneCompass from './SceneCompass.svelte';
 	import { createStage } from './stage-engine';
-	import { PRESENTATION_ASPECT, type StageCamera, type StageProjectedMarker, type StageProps } from './stage-types';
+	import {
+		PRESENTATION_ASPECT,
+		type StageCamera,
+		type StageProjectedMarker,
+		type StageProps
+	} from './stage-types';
 	import type { SequencePoint } from './sequence-model';
 
 	let {
@@ -61,17 +67,35 @@
 				: base;
 	});
 	const navigation = $derived(frame.visual?.orbit?.enabled !== false);
-	let sizingHelp = $derived(
-		!readonly && surfacePick
-			? 'Click a visible mesh surface. Press Escape to cancel.'
-			: !readonly && tool === 'calibrate'
-				? 'Choose two points on the selected object. Use the calibration fields to enter a known distance.'
-				: !readonly && (tool === 'move' || tool === 'rotate' || tool === 'scale')
-					? 'Drag the selected object’s handles or use the object’s numeric fields.'
-					: navigation
-						? 'Drag to orbit · Shift-drag to pan · Scroll to zoom'
-						: 'Camera navigation is disabled for this view.'
-	);
+	const touch = new MediaQuery('(pointer: coarse)');
+	const setup = $derived(!presentation && !readonly);
+	const hasModel = $derived(frame.instances.some(({ id }) => assets[id]));
+	const selected = $derived(frame.instances.find(({ id }) => id === selectedId));
+	const picking = $derived(!readonly && (!!surfacePick || tool === 'calibrate'));
+	const help = $derived.by(() => {
+		if (!readonly && surfacePick) {
+			const model = frame.instances.find(({ id }) => id === surfacePick?.instanceId);
+			return `Pick a surface on ${model?.label || 'a mesh'} · Esc to cancel`;
+		}
+		if (!readonly && tool === 'calibrate') return 'Pick two points on the selected object.';
+		if (setup && selected && (!selected.visible || selected.opacity <= 0))
+			return 'The selected object is hidden. Show it to edit it on the stage.';
+		if (setup && (tool === 'move' || tool === 'rotate' || tool === 'scale')) {
+			if (!selected) return 'Select an object to show its handles.';
+			if (tool === 'move') return 'Drag an arrow to move along its axis.';
+			if (tool === 'rotate') return 'Drag a ring to rotate around its axis.';
+			return 'Drag a handle to scale along its axis.';
+		}
+		if (!navigation) return 'Camera navigation is disabled for this view.';
+		if (setup && touch.current) return 'Drag to orbit · Pinch to zoom · Pan with two fingers';
+		if (setup && tool === 'select') return 'Drag to orbit · Double-click an object to focus';
+		return 'Drag to orbit · Shift-drag to pan · Scroll to zoom';
+	});
+
+	function chooseView(view: { bearing: number; pitch: number } | null) {
+		if (view) stage?.lookTowards(view.bearing, view.pitch);
+		else stage?.restoreCamera();
+	}
 
 	onMount(() => {
 		mounted = true;
@@ -177,7 +201,7 @@
 	}
 
 	function keydown(event: KeyboardEvent) {
-		if (!stage) return;
+		if (!stage || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
 		switch (event.key) {
 			case 'Escape':
 				if (readonly) return;
@@ -211,10 +235,11 @@
 </script>
 
 <div id="scene-stage" class:presentation style:--aspect={PRESENTATION_ASPECT}>
-	<div class="aperture" bind:this={host} style:background>
+	<div class="aperture" class:setup bind:this={host} style:background>
 		<canvas
 			bind:this={canvas}
-			class:surface-picking={!readonly && !!surfacePick}
+			class:surface-picking={picking}
+			class:orbiting={setup && navigation && tool === 'navigate'}
 			tabindex="0"
 			aria-label="Interactive 3D scene"
 			aria-describedby={`${uid}-help`}
@@ -234,11 +259,25 @@
 				{/each}
 			</div>
 		{/if}
-		{#if liveCamera}
-			<SceneCompass camera={liveCamera} north={frame.environment.north} right={!!overlay} />
+		{#if liveCamera && (!setup || hasModel)}
+			<SceneCompass
+				camera={liveCamera}
+				north={frame.environment.north}
+				right={!!overlay || setup}
+				onview={setup && navigation && !picking && !status.loading && stage ? chooseView : undefined}
+			/>
 		{/if}
-		<p id={`${uid}-help`} class="stage-help" class:sr-only={!!overlay}>
-			{sizingHelp}{#if navigation}<span class="sr-only"
+		<p
+			id={`${uid}-help`}
+			class="stage-help"
+			class:sr-only={!!overlay ||
+				!!hint ||
+				!!error ||
+				!!status.loading ||
+				!!status.failed.length ||
+				(setup && (!stage || !hasModel || tool === 'calibrate'))}
+		>
+			{help}{#if navigation}<span class="sr-only"
 					>. Use arrow keys to orbit, Shift and the arrow keys to pan, and plus or minus to zoom.</span
 				>{/if}
 		</p>
@@ -284,7 +323,11 @@
 				{tape.label}
 			</p>
 		{/each}
-		<div class="stage-status" class:beside-compass={!!(overlay && liveCamera)}>
+		<div
+			class="stage-status"
+			class:measuring={setup && tool === 'calibrate'}
+			class:beside-compass={!!(overlay && liveCamera)}
+		>
 			<p role="status">{hint}</p>
 			{#if error}
 				<p role="status">{error}</p>
@@ -321,7 +364,7 @@
 	}
 
 	#scene-stage.presentation {
-		--reading-shelf: clamp(5.5rem, 14cqh, 8rem);
+		--reading-shelf: clamp(5.5rem, 23cqh, 8rem);
 		display: grid;
 		place-items: center;
 		container-type: size;
@@ -334,6 +377,10 @@
 		block-size: 100%;
 		overflow: hidden;
 		background: #272727;
+	}
+
+	.setup {
+		container-type: size;
 	}
 
 	.presentation .aperture {
@@ -391,6 +438,12 @@
 	canvas.surface-picking {
 		cursor: crosshair;
 	}
+	canvas.orbiting {
+		cursor: grab;
+	}
+	canvas.orbiting:active {
+		cursor: grabbing;
+	}
 
 	.stage-help,
 	.stage-status,
@@ -426,6 +479,21 @@
 		inset-block-start: 0.625rem;
 		inset-inline-end: 0.625rem;
 		max-inline-size: min(26rem, calc(100% - 7rem));
+	}
+	.setup .stage-help:not(.sr-only) {
+		inset-block: auto 0.75rem;
+		inset-inline-end: 0.75rem;
+		text-wrap: balance;
+		text-align: center;
+	}
+	.setup .stage-help,
+	.setup .stage-status p:not(:empty) {
+		background: var(--studio-inset);
+		color: #f5f5f5;
+	}
+	.setup .stage-status.measuring {
+		inset-block-end: 4.5rem;
+		justify-items: end;
 	}
 
 	.stage-pin {

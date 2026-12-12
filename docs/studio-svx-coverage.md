@@ -3,6 +3,41 @@
 Studio opens an editable, native projection. Voyager remains the authoritative source; Studio
 does not overwrite it. A Studio browser draft or JSON archive is not a Voyager/SVX export.
 
+## Reading the import report
+
+The report compares the loaded SVX with the Studio copy made from it, before subsequent edits.
+It is rebuilt from the source on reconnection, not saved in Studio JSON. A reconnected source
+may differ from the one used for an older draft. Without a readable SVX, the workspace shows
+the loader notes rather than inventing a comparison.
+
+- **Imported / source** compares active model nodes with Studio instances and declared tours
+  and steps with their editable counterparts. The first imported language counts once per
+  source tour index. Generated article and annotation indexes are not tours. Annotations and
+  articles count distinct nonempty source IDs. A record can survive without a pin or article
+  body. A language list does not guarantee every field has a translation.
+- **Native Studio content** counts registered derivatives per instance, distinct model file
+  references and library media handles. Several qualities can share a file; one audio record
+  can have several language files. These counts do not verify downloads or playback.
+- **Not imported or unsupported** and **Import notes** identify gaps including unavailable
+  files, missing snapshot links and unsupported placement. Tour/step and target numbers start
+  at one. Use the original edition to check missing material before sharing the copy.
+- **Approximations** and **Retained metadata** distinguish rendering differences from saved
+  information such as AR placement intent. **Unknown or unverified** flags snapshot targets
+  outside the report vocabulary and samples unclassified keys on the document, active scene,
+  setup, viewer, nodes, models and metadata. This is not exhaustive nested schema validation.
+  A recognised field, a matched count or a clean import is not a fidelity score.
+
+The public import dialog offers the real
+[Codex Cospi edition](https://pure3d.eu/editions/6uo0xp24uoruesr)
+([14/1 SVX](https://api.pure3d.eu/assets/project/14/edition/1/scene.svx.json)) by Alice Bordignon
+and Davide Domenici, University of Bologna (CC BY, version unspecified), and
+[The Battle at 25 Northumberland Road](https://pure3d.eu/editions/9jg8xfo1rdqesyz)
+([1/1 SVX](https://api.pure3d.eu/assets/project/1/edition/1/scene.svx.json)) by Susan Schreibman,
+Kelly Gillikin Schoueri, John Kaulakis, Luca Moine and Sandra Martinez Bohme (all rights reserved).
+Both use the same validated public importer as a pasted address. They require access to the
+remote publication. No example assets are bundled and there is no replacement scene on failure.
+Access does not confer redistribution rights. Protected editions keep their own authorised loader.
+
 ## Evidence and scope
 
 The public catalogue census on 8 December 2026 counted **67 published editions in 15 collections**. The public

@@ -3,6 +3,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { innerHeight } from 'svelte/reactivity/window';
 	import PlayIcon from '~icons/ph/play-fill';
+	import EyeIcon from '~icons/ph/eye';
 	import PauseIcon from '~icons/ph/pause-fill';
 	import StartIcon from '~icons/ph/skip-back';
 	import PlusIcon from '~icons/ph/plus';
@@ -15,6 +16,7 @@
 	import CaretIcon from '~icons/ph/caret-right';
 	import ZoomInIcon from '~icons/ph/magnifying-glass-plus';
 	import ZoomOutIcon from '~icons/ph/magnifying-glass-minus';
+	import MagnetIcon from '~icons/ph/magnet';
 	import HelpIcon from '~icons/ph/question';
 	import SettingsIcon from '~icons/ph/sliders-horizontal';
 	import PencilIcon from '~icons/ph/pencil-simple';
@@ -29,9 +31,17 @@
 		type SequenceStoryClip
 	} from './sequence-model';
 	import { pruneTourReferences } from './tour-steps';
-	import { evaluateSequence } from './sequence-evaluate';
+	import { activeSequenceStop, evaluateSequence } from './sequence-evaluate';
 	import { authoredSunSettings, setSunTimeKey, sunTimeInstant } from './sun-time';
-	import { clamp, numeric, rounded, rulerStep, rulerTicks, timecode } from './timeline-ui';
+	import {
+		clamp,
+		numeric,
+		parseTimecode,
+		rounded,
+		rulerStep,
+		rulerTicks,
+		timecode
+	} from './timeline-ui';
 	import {
 		cuesFor,
 		environmentTracks,
@@ -48,6 +58,7 @@
 		type TimelineTrack
 	} from './timeline-ui-tracks';
 	import TimelineInspector from './timeline-ui-inspector.svelte';
+	import SnapshotTimeline from './snapshot-timeline/SnapshotTimeline.svelte';
 	import { scrubDraft } from './studio-fields.svelte';
 	import StudioSplitter from './StudioSplitter.svelte';
 	import type { StudioPane } from './studio-pane.svelte';
@@ -64,11 +75,14 @@
 		onfinishpreview,
 		onseek,
 		ontoggleplay,
+		onpreview,
 		oncapturecamera,
 		onselectinstance,
 		animationClips = {},
 		manualStopId = null,
 		manualTime = 0,
+		onselectstep,
+		onopenpanel,
 		onmanualseek
 	}: {
 		layoutPanes: {
@@ -91,11 +105,14 @@
 		onfinishpreview: (input: HTMLElement, cancel?: boolean) => void;
 		onseek: (seconds: number) => void;
 		ontoggleplay: () => void;
+		onpreview?: () => void;
 		oncapturecamera: (at: number) => void;
 		onselectinstance: (id: string) => void;
 		animationClips?: Record<string, readonly { name: string; duration: number }[]>;
 		manualStopId?: string | null;
 		manualTime?: number;
+		onselectstep: (stop: SequenceStop) => void;
+		onopenpanel: (panel: 'step' | 'story') => void;
 		onmanualseek?: (id: string | null, seconds: number) => void;
 	} = $props();
 
@@ -132,8 +149,10 @@
 		{ from: WeakRef<SequenceDocument>; track: TimelineTrack; before: ItemId; after: ItemId }
 	>();
 	let previousCommitted: SequenceDocument | undefined;
-	let zoom = $state(72);
+	let zoom = $state<number | null>(null);
 	let snap = $state(0.25);
+	let timeDraft = $state<string>();
+	let hoverTime = $state<number>();
 	const stacked = new MediaQuery('(max-width: 850px)');
 	let workspaceWidth = $state(1200);
 	// The timeline can grow until only a small strip of the stage remains above it.
@@ -168,12 +187,18 @@
 		owner: HTMLButtonElement;
 		track: TimelineTrack;
 		item: TimelineItem;
+		mode: RangeMode;
 		range: Drag['range'];
 	}>();
+	const gesture = $derived(drag?.moved ? drag : nudge);
+	const guideTime = $derived(
+		gesture?.mode === 'end' ? gesture.range.end : gesture?.range.start ?? hoverTime
+	);
 	let reorderId = $state<string | null>(null);
 	let overId = $state<string | null>(null);
 	let pending = $state<{ track: TimelineTrack; at: number } | null>(null);
 	let notice = $state('');
+	let editMessage = $state('');
 	let removeDialog: HTMLDialogElement;
 	let removal = $state<{
 		item: TimelineItem;
@@ -182,17 +207,21 @@
 		manual: boolean;
 	} | null>(null);
 
-	let manualId = $derived(
-		doc.stops.find(
-			({ id, time }) => id === (onmanualseek ? manualStopId : localManualId) && time === null
-		)?.id ?? null
+	const manualStops = $derived(doc.stops.filter(({ time }) => time === null));
+	let showSteps = $state(untrack(() => manualStops.length > 0));
+	const snapshotView = $derived(showSteps && manualStops.length > 0);
+	const manualStop = $derived(
+		manualStops.find(({ id }) => id === (onmanualseek ? manualStopId : localManualId))
 	);
+	const manualId = $derived(manualStop?.id ?? null);
 	let cursor = $derived(manualId ? (onmanualseek ? manualTime : localManualTime) : time);
+	// Keep the scale fixed while the last clip on a local clock is being trimmed.
+	let clockDoc = $derived(drag || nudge ? committed : doc);
 	let manualEnd = $derived(
 		manualId
 			? Math.max(
 					0,
-					...[...cuesFor(doc, 'story', manualId), ...cuesFor(doc, 'audio', manualId)].map(
+					...[...cuesFor(clockDoc, 'story', manualId), ...cuesFor(clockDoc, 'audio', manualId)].map(
 						({ end }) => end
 					)
 				)
@@ -202,23 +231,24 @@
 	let duration = $derived(
 		manualId ? Math.min(MAX_SEQUENCE_SECONDS, Math.max(5, manualEnd + 2)) : doc.duration
 	);
-	let axis = $derived(Math.min(zoom, 8_000_000 / duration));
-	let timelineWidth = $derived(Math.max(duration * axis + 24, visibleWidth - headWidth - 2));
+	const trackWidth = $derived(Math.max(1, visibleWidth - headWidth - 24));
+	const fitAxis = $derived(trackWidth / duration);
+	const maxAxis = $derived(Math.min(384, 8_000_000 / duration));
+	let axis = $derived(Math.max(fitAxis, Math.min(zoom ?? fitAxis, maxAxis)));
+	let timelineWidth = $derived(duration * axis + 24);
 	let step = $derived(rulerStep(axis));
 	let ticks = $derived(
 		rulerTicks(duration, step, (scrollLeft - 84) / axis, (scrollLeft + visibleWidth) / axis)
 	);
 	let gridStep = $derived(step * axis);
+	const insertion = $derived(boundedTime(cursor, true));
 	let selectedTrack = $derived(trackId(selection.track));
 	let selectedModel = $derived(instanceFor(doc, selection.track));
 	let selectedStop = $derived(
 		selection.track.kind === 'stops' ? doc.stops.find(({ id }) => id === selection.id) : undefined
 	);
-	let selectedItem = $derived(
-		timelineItems(doc, selection.track, manualId).find(
-			({ id }) => id === (previewKeyId ?? selection.id)
-		)
-	);
+	let trackItems = $derived(timelineItems(doc, selection.track, manualId));
+	let selectedItem = $derived(trackItems.find(({ id }) => id === (previewKeyId ?? selection.id)));
 	let committedItem = $derived(
 		timelineItems(committed, selection.track, manualId).find(({ id }) => id === selection.id)
 	);
@@ -227,28 +257,42 @@
 			? doc[selection.track.kind].find(({ id }) => id === selection.id)
 			: undefined
 	);
-	let minDuration = $derived.by(() =>
-		Math.max(
-			0.001,
-			...doc.cameraKeys.map(({ time }) => time),
-			...(doc.sunTimeKeys ?? []).map(({ time }) => time),
-			...doc.stops.map(({ time }) => time ?? 0),
-			...cuesFor(doc, 'audio', null).map(({ end }) => end),
-			...cuesFor(doc, 'story', null).map(({ end }) => end),
-			...Object.values(doc.environmentTracks).flatMap((keys) => keys.map(({ time }) => time)),
-			...doc.instances.flatMap(({ tracks }) =>
-				Object.values(tracks).flatMap((keys) => keys.map(({ time }) => time))
-			)
+	const mainTimes = $derived([
+		...doc.cameraKeys.map(({ time }) => time),
+		...(doc.sunTimeKeys ?? []).map(({ time }) => time),
+		...doc.stops.flatMap(({ time }) => (time === null ? [] : [time])),
+		...cuesFor(doc, 'audio', null).map(({ end }) => end),
+		...cuesFor(doc, 'story', null).map(({ end }) => end),
+		...Object.values(doc.environmentTracks).flatMap((keys) => keys.map(({ time }) => time)),
+		...doc.instances.flatMap(({ tracks }) =>
+			Object.values(tracks).flatMap((keys) => keys.map(({ time }) => time))
 		)
-	);
+	]);
+	const minDuration = $derived(Math.max(0.001, ...mainTimes));
 
+	function reveal(at: number) {
+		if (!scrollHost) return;
+		const x = at * axis;
+		if (x < scrollHost.scrollLeft || x > scrollHost.scrollLeft + trackWidth)
+			scrollHost.scrollLeft = Math.max(0, x - trackWidth / 3);
+	}
+
+	// Follow seeks from either pane, but leave the viewport alone when an author pans.
 	$effect(() => {
-		if (!playing || !scrollHost) return;
-		const x = cursor * axis;
-		const screen = visibleWidth - headWidth;
-		if (x < scrollLeft || x > scrollLeft + screen - 12) {
-			scrollHost.scrollLeft = Math.max(0, x - Math.max(24, screen / 3));
-		}
+		reveal(cursor);
+	});
+
+	let previousClock: string | null = null;
+	$effect(() => {
+		if (previousClock === manualId) return;
+		previousClock = manualId;
+		untrack(() => {
+			cancelDrag();
+			void finishNudge(true);
+			timeDraft = undefined;
+			hoverTime = undefined;
+			select(stopsRow.track, manualId ?? undefined);
+		});
 	});
 
 	$effect(() => {
@@ -319,31 +363,87 @@
 		}
 	}
 
+	function chooseView(view: string) {
+		const previous = snapshotView;
+		cancelDrag();
+		void finishNudge(true);
+		notice = '';
+		timeDraft = undefined;
+		hoverTime = undefined;
+		showSteps = view === 'steps';
+		if (!showSteps) useClock(view === 'main' ? null : view.slice('local:'.length));
+		else {
+			const current = activeSequenceStop(doc, time, manualId ?? undefined);
+			onselectstep(current ?? manualStops[0]);
+		}
+		if (previous !== showSteps)
+			void tick().then(() => document.getElementById(`${uiId}-clock`)?.focus());
+	}
+
 	function scrub(at: number) {
 		if (manualId) useClock(manualId, at);
 		else onseek(at);
+		reveal(at);
+	}
+
+	function visit(item: TimelineItem) {
+		select(selection.track, item.id);
+		scrub(item.start);
+	}
+
+	function commitTime(input: HTMLInputElement) {
+		if (timeDraft === undefined) return;
+		const at = parseTimecode(timeDraft);
+		timeDraft = undefined;
+		if (at === undefined || at > playbackEnd) {
+			notice = `Enter seconds or minutes:seconds between 0 and ${timecode(playbackEnd)}.`;
+		} else {
+			notice = '';
+			scrub(at);
+		}
+		input.value = timecode(cursor);
+	}
+
+	function seekKey(event: KeyboardEvent) {
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		event.preventDefault();
+		const increment = event.altKey ? 0.001 : snap || 0.05;
+		const at = rounded(cursor + (event.key === 'ArrowLeft' ? -increment : increment));
+		scrub(clamp(at, 0, playbackEnd));
+	}
+
+	async function changeZoom(next: number | null) {
+		const offset = clamp(cursor * axis - scrollLeft, 0, trackWidth);
+		zoom = next === null || next <= fitAxis ? null : Math.min(next, maxAxis);
+		hoverTime = undefined;
+		await tick();
+		if (scrollHost) scrollHost.scrollLeft = Math.max(0, cursor * axis - offset);
 	}
 
 	function boundedTime(at: number, useSnap: boolean) {
 		return clamp(rounded(useSnap && snap ? Math.round(at / snap) * snap : at), 0, duration);
 	}
 
+	function pointerTime(event: MouseEvent) {
+		const target = event.currentTarget as HTMLElement;
+		return boundedTime((event.clientX - target.getBoundingClientRect().left) / axis, !event.altKey);
+	}
+
 	function rulerSeek(event: PointerEvent) {
 		if (event.button !== 0 || !event.isPrimary) return;
 		const ruler = event.currentTarget as HTMLButtonElement;
 		ruler.setPointerCapture(event.pointerId);
-		scrub(boundedTime((event.clientX - ruler.getBoundingClientRect().left) / axis, true));
+		rulerMove(event);
 	}
 
 	function rulerMove(event: PointerEvent) {
 		const ruler = event.currentTarget as HTMLButtonElement;
-		if (ruler.hasPointerCapture(event.pointerId))
-			scrub(boundedTime((event.clientX - ruler.getBoundingClientRect().left) / axis, true));
+		hoverTime = pointerTime(event);
+		if (ruler.hasPointerCapture(event.pointerId)) scrub(hoverTime);
 	}
 
-	function add(track: TimelineTrack, at = cursor) {
-		if (track.kind === 'sun-time' && manualId) return;
-		at = boundedTime(at, true);
+	function add(track: TimelineTrack, at = insertion) {
+		if (manualId && track.kind !== 'story' && track.kind !== 'audio') return;
 		select(track);
 		if (track.kind === 'camera') {
 			oncapturecamera(at);
@@ -599,6 +699,7 @@
 			onchange(next, input, (applied) => {
 				previewKeyId = undefined;
 				if (!applied) return;
+				editMessage = `${original.label}: ${timecode(start)}${end === undefined ? '' : ` to ${timecode(end)}`}`;
 				if (nextId !== original.id && committed !== base)
 					retimed.set(committed, {
 						from: new WeakRef(base),
@@ -639,6 +740,8 @@
 		if (event.button !== 0 || !event.isPrimary) return;
 		const target = event.currentTarget as HTMLButtonElement;
 		const handle = (event.target as HTMLElement).dataset.edge;
+		hoverTime = undefined;
+		target.focus({ preventScroll: true });
 		target.setPointerCapture(event.pointerId);
 		select(track, item.id);
 		drag = {
@@ -692,7 +795,11 @@
 	}
 
 	function itemKey(event: KeyboardEvent, track: TimelineTrack, item: TimelineItem) {
-		if (event.key === 'Delete' || event.key === 'Backspace') {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			select(track, item.id);
+			scrub(item.start);
+		} else if (event.key === 'Delete' || event.key === 'Backspace') {
 			event.preventDefault();
 			requestRemoval(track, item);
 		} else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -700,12 +807,14 @@
 			const owner = event.currentTarget as HTMLButtonElement;
 			if (nudge?.owner !== owner) {
 				select(track, item.id);
-				nudge = { owner, track, item, range: item };
+				nudge = { owner, track, item, mode: 'move', range: item };
 			}
 			const direction = event.key === 'ArrowLeft' ? -1 : 1;
-			const mode = event.shiftKey ? (event.altKey ? 'start' : 'end') : 'move';
-			const range = shifted({ ...item, ...nudge.range }, mode, direction * (snap || 0.05), false);
-			nudge = { ...nudge, range };
+			const mode = item.end === undefined || !event.shiftKey ? 'move' : event.altKey ? 'start' : 'end';
+			const increment = event.altKey && !event.shiftKey ? 0.001 : snap || 0.05;
+			const range = shifted({ ...item, ...nudge.range }, mode, direction * increment, false);
+			nudge = { ...nudge, mode, range };
+			reveal(mode === 'end' ? range.end ?? range.start : range.start);
 			previewRetime(range.start, range.end, owner);
 		} else if (event.key === 'Escape' && (drag || nudge)) {
 			event.preventDefault();
@@ -783,7 +892,9 @@
 
 	function rowItems(track: TimelineTrack) {
 		// Keep the focused/captured button mounted while its temporary time changes.
-		return timelineItems(drag || nudge ? committed : doc, track, manualId);
+		const moving = drag ?? nudge;
+		const source = moving && trackId(moving.track) === trackId(track) ? committed : doc;
+		return timelineItems(source, track, manualId);
 	}
 
 	function dragPosition(track: TimelineTrack, item: TimelineItem) {
@@ -838,6 +949,10 @@
 	{@const items = rowItems(track)}
 	{@const key = trackId(track)}
 	{@const levels = Math.max(1, ...items.map(({ level }) => level + 1))}
+	{@const spanItems = (drag || nudge) && selectedTrack === key ? trackItems : items}
+	{@const addLabel = track.kind === 'camera'
+		? `${items.some((item) => item.start === insertion) ? 'Replace' : 'Capture'} camera key`
+		: `Add to ${label}`}
 	<div
 		class="lane"
 		class:current={selectedTrack === key}
@@ -850,7 +965,7 @@
 				class="label-button"
 				aria-pressed={selectedTrack === key}
 				onclick={() => select(track)}
-				title={label}
+				data-studio-tip={label}
 			>
 				{#if track.kind === 'stops'}<FlagIcon aria-hidden="true" />
 				{:else if track.kind === 'camera'}<CameraIcon aria-hidden="true" />
@@ -863,24 +978,34 @@
 			<button
 				class="lane-add"
 				data-studio-tip=""
-				aria-label={`Add to ${label} at the playhead`}
+				aria-label={`${addLabel} at ${timecode(insertion)}`}
 				onclick={() => add(track)}><PlusIcon aria-hidden="true" /></button
 			>
 		</div>
 		<div class="lane-body">
+			{#if spanItems.length > 1 && spanItems[0].key}
+				<span
+					class="key-span"
+					aria-hidden="true"
+					style:left={`${spanItems[0].start * axis}px`}
+					style:width={`${(spanItems[spanItems.length - 1].start - spanItems[0].start) * axis}px`}
+				></span>
+			{/if}
 			<button
 				class="lane-empty"
 				aria-label={`Jump to a time on ${label}`}
 				tabindex="-1"
+				onpointermove={(event) => {
+					if (event.pointerType !== 'touch') hoverTime = pointerTime(event);
+				}}
+				onpointerleave={() => (hoverTime = undefined)}
 				onclick={(event) => {
-					const at = (event.clientX - event.currentTarget.getBoundingClientRect().left) / axis;
-					scrub(boundedTime(at, true));
+					scrub(pointerTime(event));
 					select(track);
 				}}
-				ondblclick={(event) =>
-					add(track, (event.clientX - event.currentTarget.getBoundingClientRect().left) / axis)}
+				ondblclick={(event) => add(track, pointerTime(event))}
 			></button>
-			{#each items as item (item.id)}
+			{#each items as item, index (item.id)}
 				{@const position = dragPosition(track, item)}
 				{@const range = position.end !== undefined}
 				{@const at = timecode(position.start)}
@@ -893,7 +1018,8 @@
 					aria-pressed={selectedTrack === key &&
 						((drag || nudge ? selection.id : previewKeyId) ?? selection.id) === item.id}
 					aria-label={`${label}: ${item.label}, ${at}${range ? ` to ${timecode(position.end!)}` : ''}${item.wait ? ', wait for Next' : ''}`}
-					data-studio-tip={`Select ${item.label} at ${at}${range ? ` to ${timecode(position.end!)}` : ''}`}
+					aria-describedby={`${uiId}-item-help`}
+					data-studio-tip={`${item.label} · ${at}${range ? ` to ${timecode(position.end!)}` : ''}${item.wait ? ' · Wait for Next' : ''}. Double-click to preview.`}
 					style:left={`${position.start * axis}px`}
 					style:--level={item.level}
 					style:--item-width={range
@@ -923,6 +1049,12 @@
 						<span class="edge" data-edge="end" aria-hidden="true"></span>
 					{:else if track.kind === 'stops'}
 						<FlagIcon aria-hidden="true" />
+						{@const space = ((items[index + 1]?.start ?? duration) - position.start) * axis - 28}
+						{#if space >= 32}
+							<span class="marker-name" aria-hidden="true" style:max-width={`${space}px`}>
+								{item.label}
+							</span>
+						{/if}
 					{:else}
 						<span class="diamond" aria-hidden="true"></span>
 					{/if}
@@ -931,40 +1063,107 @@
 			{#if track.kind === 'stops' && !items.length}<span class="lane-tip"
 					>Add a stop at the playhead</span
 				>{/if}
-			<span class="needle" aria-hidden="true" style:left={`${cursor * axis}px`}></span>
+			<span class="needle" aria-hidden="true"></span>
 		</div>
 	</div>
 {/snippet}
 
-<section id="timeline-editor" aria-label="Sequence timeline" style:--label-width={`${headWidth}px`}>
-	{#if !stacked.current}
+{#snippet viewMenu()}
+	<div class="clock">
+		<label for={`${uiId}-clock`}>
+			<span class="visually-hidden">Timeline view</span>
+			<select
+				id={`${uiId}-clock`}
+				data-studio-tip="Show tour steps, the main sequence or a step’s local clips"
+				class:local={snapshotView || !!manualId}
+				value={snapshotView ? 'steps' : manualId ? `local:${manualId}` : 'main'}
+				onchange={(event) => chooseView(event.currentTarget.value)}
+			>
+				<option value="steps">Tour steps</option>
+				<option value="main">Main sequence</option>
+				<optgroup label="Local clocks">
+					{#each manualStops as stop (stop.id)}
+						<option value={`local:${stop.id}`}>{stop.label} · Local</option>
+					{/each}
+				</optgroup>
+			</select>
+		</label>
+		{#if !snapshotView && manualId}
+			<button class="ghost" onclick={() => select(stopsRow.track, manualId!)}>
+				<PencilIcon aria-hidden="true" /> Edit stop
+			</button>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet inspectorSplitter()}
+	<StudioSplitter
+		class="timeline-inspector-split"
+		label="Resize timeline inspector"
+		controls={snapshotView ? 'snapshot-fields' : 'timeline-ui-inspector'}
+		axis={stacked.current ? 'y' : 'x'}
+		reverse={!stacked.current}
+		value={inspectorSize}
+		min={inspectorMin}
+		max={inspectorMax}
+		onresize={inspectorPane.resize}
+	/>
+{/snippet}
+
+{#snippet tracksSplitter()}
+	{#if stacked.current}
 		<StudioSplitter
 			class="timeline-height-split"
-			label="Resize timeline height"
-			controls={`${uiId}-workspace`}
+			label="Resize timeline tracks height"
+			controls={snapshotView ? 'snapshot-grid' : `${uiId}-tracks`}
 			axis="y"
-			reverse
 			value={height}
 			min={144}
 			max={heightMax}
 			onresize={layoutPanes.height.resize}
 		/>
+	{:else}
+		{@render inspectorSplitter()}
 	{/if}
+{/snippet}
+
+{#snippet playback()}
+	{#if snapshotView && !playing && !waiting && (manualStop ? manualEnd === 0 : !mainTimes.length)}
+		{@const step = manualStop ?? manualStops[0]}
+		<button
+			type="button"
+			class="ghost"
+			data-studio-tip={onpreview ? 'Preview in the reader' : `Preview ${step.label} on the stage`}
+			onclick={onpreview ?? (() => onselectstep(step))}
+		>
+			<EyeIcon aria-hidden="true" /> Preview step
+		</button>
+	{:else}
+		<button
+			type="button"
+			class="play"
+			disabled={!playing && !!manualId && (!onmanualseek || manualEnd === 0)}
+			data-studio-tip={!playing && waiting ? undefined : manualId && manualEnd === 0
+				? 'Add a clip before playing this stop'
+				: ''}
+			aria-label={playing ? 'Pause' : waiting ? 'Next' : manualId ? 'Play this stop' : 'Play timeline'}
+			onclick={ontoggleplay}
+		>
+			{#if playing}<PauseIcon aria-hidden="true" />{:else if waiting}<span>Next</span
+				>{:else}<PlayIcon aria-hidden="true" />{/if}
+		</button>
+	{/if}
+{/snippet}
+
+{#snippet timedTimeline()}
 	<header class="toolbar">
 		<h2 class="visually-hidden">Timeline</h2>
+		<span class="visually-hidden" id={`${uiId}-item-help`}>
+			Press Space to select or Enter to preview. Use left and right arrows to move, or hold Alt
+			to move by one millisecond.
+		</span>
 		<div class="transport">
-			<button
-				class="play"
-				disabled={!!manualId && (!onmanualseek || manualEnd === 0)}
-				data-studio-tip={!playing && waiting ? undefined : manualId && manualEnd === 0
-					? 'Add a clip before playing this stop'
-					: ''}
-				aria-label={playing ? 'Pause' : waiting ? 'Next' : manualId ? 'Play this stop' : 'Play timeline'}
-				onclick={ontoggleplay}
-			>
-				{#if playing}<PauseIcon aria-hidden="true" />{:else if waiting}<span>Next</span
-					>{:else}<PlayIcon aria-hidden="true" />{/if}
-			</button>
+			{@render playback()}
 			<button
 				class="ghost icon"
 				data-studio-tip=""
@@ -972,13 +1171,37 @@
 				onclick={() => scrub(0)}><StartIcon aria-hidden="true" /></button
 			>
 			<div class="timecode">
-				<span>{timecode(cursor)}</span><span class="duration"> / {timecode(playbackEnd)}</span>
+				<input
+					type="text"
+					aria-label="Go to time"
+					aria-describedby={`${uiId}-time-help`}
+					data-studio-tip="Go to time · Enter seconds or minutes:seconds"
+					disabled={playbackEnd === 0}
+					value={timeDraft ?? timecode(cursor)}
+					onfocus={(event) => event.currentTarget.select()}
+					oninput={(event) => (timeDraft = event.currentTarget.value)}
+					onblur={(event) => commitTime(event.currentTarget)}
+					onkeydown={(event) => {
+						if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
+						event.preventDefault();
+						if (event.key === 'Escape') timeDraft = undefined;
+						event.currentTarget.blur();
+					}}
+				/>
+				<span class="duration"> / {timecode(playbackEnd)}</span>
 			</div>
+			<span class="visually-hidden" id={`${uiId}-time-help`}>
+				Enter seconds or minutes:seconds, with up to three decimal places.
+			</span>
+			<span class="visually-hidden" id={`${uiId}-seek-help`}>
+				Use left and right arrows to seek. Hold Alt to move by one millisecond.
+			</span>
 			<input
 				type="range"
 				class="scrub"
 				aria-label={manualId ? 'Stop local playback position' : 'Sequence playback position'}
-				aria-valuetext={`${cursor.toFixed(2)} seconds`}
+				aria-valuetext={`${rounded(cursor)} seconds`}
+				aria-describedby={`${uiId}-seek-help`}
 				min="0"
 				max={playbackEnd}
 				step="any"
@@ -986,61 +1209,46 @@
 				value={cursor}
 				style:--progress={percent(cursor, 0, playbackEnd)}
 				oninput={(event) => scrub(event.currentTarget.valueAsNumber)}
+				onkeydown={seekKey}
 			/>
 		</div>
-		<div class="clock">
-			<label for={`${uiId}-clock`}
-				><span class="visually-hidden">Clock</span>
-				<select
-					id={`${uiId}-clock`}
-					title="Choose which clock the timeline shows"
-					class:local={!!manualId}
-					value={manualId ?? ''}
-					onchange={(event) => {
-						const id = event.currentTarget.value;
-						useClock(id || null);
-						select(stopsRow.track, id || undefined);
-					}}
-				>
-					<option value="">Main sequence</option>
-					{#each doc.stops.filter(({ time }) => time === null) as stop (stop.id)}
-						<option value={stop.id}>{stop.label} · Manual</option>
-					{/each}
+		{#if manualStops.length}
+			{@render viewMenu()}
+		{/if}
+		<div class="tools">
+			<label class="snap" class:enabled={snap > 0} data-studio-tip="Snap to intervals · Hold Alt to move freely">
+				<MagnetIcon aria-hidden="true" />
+				<span>Snap</span>
+				<select aria-label="Snap interval" bind:value={snap}>
+					<option value={0}>Off</option>
+					<option value={0.01}>0.01 s</option>
+					<option value={0.05}>0.05 s</option>
+					<option value={0.25}>0.25 s</option>
+					<option value={0.5}>0.5 s</option>
+					<option value={1}>1 s</option>
 				</select>
 			</label>
-			{#if manualId}
-				<button class="ghost" onclick={() => select(stopsRow.track, manualId!)}>
-					<PencilIcon aria-hidden="true" /> Edit stop
-				</button>
-			{/if}
-		</div>
-		<div class="tools">
 			<div class="zoom">
 				<button
 					class="ghost icon"
 					data-studio-tip=""
 					aria-label="Zoom timeline out"
-					disabled={zoom <= 12}
-					onclick={() => (zoom = Math.max(12, zoom - 24))}
+					disabled={axis <= fitAxis}
+					onclick={() => changeZoom(axis / 2)}
 					><ZoomOutIcon aria-hidden="true" /></button
 				>
-				<label for={`${uiId}-zoom`}
-					><span class="visually-hidden">Zoom</span><input
-						id={`${uiId}-zoom`}
-						type="range"
-						min="12"
-						max="192"
-						step="4"
-						style:--progress={percent(zoom, 12, 192)}
-						bind:value={zoom}
-					/></label
-				>
+				<button
+					class="ghost fit"
+					data-studio-tip=""
+					aria-label="Fit whole timeline"
+					disabled={axis <= fitAxis}
+					onclick={() => changeZoom(null)}>Fit</button>
 				<button
 					class="ghost icon"
 					data-studio-tip=""
 					aria-label="Zoom timeline in"
-					disabled={zoom >= 192}
-					onclick={() => (zoom = Math.min(192, zoom + 24))}
+					disabled={axis >= maxAxis}
+					onclick={() => changeZoom(axis * 2)}
 					><ZoomInIcon aria-hidden="true" /></button
 				>
 			</div>
@@ -1053,18 +1261,22 @@
 				<div class="menu-panel tips">
 					<h3>Working with the timeline</h3>
 					<dl>
+						<dt>Time display</dt>
+						<dd>Type seconds or minutes:seconds to jump</dd>
+						<dt>Playback slider</dt>
+						<dd>Use ← → to seek, or Alt + ← → for 1 ms</dd>
 						<dt>Drag</dt>
 						<dd>Move a clip, key or marker</dd>
 						<dt>Drag an edge</dt>
 						<dd>Trim a clip</dd>
-						<dt>Alt while dragging</dt>
+						<dt>Alt + click or drag</dt>
 						<dd>Ignore snapping</dd>
 						<dt>Double-click a lane</dt>
 						<dd>Add at that time</dd>
-						<dt>Double-click an item</dt>
+						<dt>Double-click or <kbd>Enter</kbd></dt>
 						<dd>Move the playhead to it</dd>
 						<dt><kbd>←</kbd> <kbd>→</kbd></dt>
-						<dd>Nudge the selection</dd>
+						<dd>Nudge the selection, or hold Alt for 1 ms</dd>
 						<dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt>
 						<dd>Trim the end</dd>
 						<dt><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt>
@@ -1107,16 +1319,6 @@
 							>
 						</label>
 					{/if}
-					<label class="field" for={`${uiId}-snap`}
-						>Snap
-						<select id={`${uiId}-snap`} bind:value={snap}>
-							<option value={0}>Off</option>
-							<option value={0.05}>0.05 s</option>
-							<option value={0.25}>0.25 s</option>
-							<option value={0.5}>0.5 s</option>
-							<option value={1}>1 s</option>
-						</select>
-					</label>
 					<label class="field" for={`${uiId}-height`}
 						>Height <input
 							id={`${uiId}-height`}
@@ -1135,13 +1337,7 @@
 		</div>
 	</header>
 
-	<div
-		id={`${uiId}-workspace`}
-		class="workspace"
-		bind:clientWidth={workspaceWidth}
-		style:--workspace-height={`${height}px`}
-		style:--timeline-side-size={`${inspectorSize}px`}
-	>
+	<div id={`${uiId}-workspace`} class="workspace">
 		<div id={`${uiId}-tracks`} class="track-workspace">
 			<div
 				class="track-scroll"
@@ -1153,6 +1349,7 @@
 					class="track-grid"
 					style:--timeline-width={`${timelineWidth}px`}
 					style:--grid-step={`${gridStep}px`}
+					style:--cursor={`${cursor * axis}px`}
 				>
 					<div class="ruler-line">
 						<div id={`${uiId}-labels`} class="ruler-label">
@@ -1173,13 +1370,25 @@
 							aria-label="Scrub the timeline ruler"
 							onpointerdown={rulerSeek}
 							onpointermove={rulerMove}
+							onpointerleave={() => (hoverTime = undefined)}
+							onlostpointercapture={() => (hoverTime = undefined)}
 						>
 							{#each ticks as tick (tick)}
-								<span class="tick" aria-hidden="true" style:left={`${tick * axis}px`}
-									>{tick === 0 ? '0' : `${tick} s`}</span
-								>
+								{#if (duration - tick) * axis > 52}
+									<span class="tick" aria-hidden="true" style:left={`${tick * axis}px`}
+										>{tick === 0 ? '0' : `${tick} s`}</span
+									>
+								{/if}
 							{/each}
-							<span class="needle head" aria-hidden="true" style:left={`${cursor * axis}px`}></span>
+							<span class="tick finish" aria-hidden="true">{rounded(duration)} s</span>
+							<span class="needle head" aria-hidden="true"></span>
+							{#if guideTime !== undefined}
+								<span
+									class="guide-time"
+									aria-hidden="true"
+									style:left={`${clamp(guideTime * axis, scrollLeft + 38, scrollLeft + trackWidth - 38)}px`}
+								>{timecode(guideTime)}</span>
+							{/if}
 						</button>
 					</div>
 					{#if manualId}
@@ -1247,7 +1456,7 @@
 									</button>
 								</div>
 								<div class="group-body">
-									<span class="needle" aria-hidden="true" style:left={`${cursor * axis}px`}></span>
+									<span class="needle" aria-hidden="true"></span>
 								</div>
 							</div>
 							{#if expanded}
@@ -1281,7 +1490,7 @@
 								>
 							</div>
 							<div class="group-body">
-								<span class="needle" aria-hidden="true" style:left={`${cursor * axis}px`}></span>
+								<span class="needle" aria-hidden="true"></span>
 							</div>
 						</div>
 						{#if openEnvironment}
@@ -1290,28 +1499,23 @@
 							{/each}
 						{/if}
 					{/if}
+					{#if guideTime !== undefined}
+						<span
+							class="guide"
+							aria-hidden="true"
+							style:left={`calc(var(--label-width) + 12px + ${guideTime * axis}px)`}
+						></span>
+					{/if}
 				</div>
 			</div>
 		</div>
-		{#if stacked.current}
-			<StudioSplitter
-				class="timeline-height-split"
-				label="Resize timeline tracks height"
-				controls={`${uiId}-tracks`}
-				axis="y"
-				value={height}
-				min={144}
-				max={heightMax}
-				onresize={layoutPanes.height.resize}
-			/>
-		{:else}
-			{@render inspectorSplitter()}
-		{/if}
+		{@render tracksSplitter()}
 		<TimelineInspector
 			{doc}
 			{cursor}
 			mainTime={time}
 			{selection}
+			{trackItems}
 			{selectedStop}
 			{selectedItem}
 			{selectedCue}
@@ -1323,7 +1527,7 @@
 			animationChoices={selectedModel ? (animationClips[selectedModel.id] ?? []) : []}
 			onadd={() => add(selection.track)}
 			oncancel={() => (pending = null)}
-			onseek={scrub}
+			onvisit={visit}
 			onmanual={() => selectedStop && useClock(selectedStop.id)}
 			onmanualorder={(order) => selectedStop && reorderManualStop(selectedStop.id, order)}
 			onmoveLinked={(value) => (moveLinked = value)}
@@ -1353,21 +1557,55 @@
 		/>
 		{#if stacked.current}{@render inspectorSplitter()}{/if}
 	</div>
-	{#snippet inspectorSplitter()}
+{/snippet}
+
+<section
+	id="timeline-editor"
+	aria-label="Sequence timeline"
+	bind:clientWidth={workspaceWidth}
+	style:--label-width={`${headWidth}px`}
+	style:--workspace-height={`${height}px`}
+	style:--timeline-side-size={`${inspectorSize}px`}
+>
+	{#if !stacked.current}
 		<StudioSplitter
-			class="timeline-inspector-split"
-			label="Resize timeline inspector"
-			controls="timeline-ui-inspector"
-			axis={stacked.current ? 'y' : 'x'}
-			reverse={!stacked.current}
-			value={inspectorSize}
-			min={inspectorMin}
-			max={inspectorMax}
-			onresize={inspectorPane.resize}
+			class="timeline-height-split"
+			label="Resize timeline height"
+			controls={snapshotView ? 'snapshot-timeline' : `${uiId}-workspace`}
+			axis="y"
+			reverse
+			value={height}
+			min={144}
+			max={heightMax}
+			onresize={layoutPanes.height.resize}
 		/>
-	{/snippet}
+	{/if}
+	{#if snapshotView}
+		<SnapshotTimeline
+			{doc}
+			stop={activeSequenceStop(doc, time, manualId ?? undefined)}
+			atStart={!manualId && time === 0 && !playing && !waiting}
+			{onchange}
+			{animationClips}
+			{onselectinstance}
+			{onopenpanel}
+			{onselectstep}
+			onselectscene={() => {
+				onseek(0);
+				return activeSequenceStop(doc, 0)?.id;
+			}}
+			onclock={(stop) => chooseView(stop.time === null ? `local:${stop.id}` : 'main')}
+			{viewMenu}
+			{playback}
+			{tracksSplitter}
+			footerSplitter={stacked.current ? inspectorSplitter : undefined}
+		/>
+	{:else}
+		{@render timedTimeline()}
+	{/if}
 	<p class="editor-footer" class:active={!!notice} aria-live="polite">
-		{#if notice}<span class="notice">{notice}</span>{/if}
+		{#if notice}<span class="notice">{notice}</span>
+		{:else}<span class="visually-hidden">{editMessage}</span>{/if}
 	</p>
 	<dialog
 		bind:this={removeDialog}
@@ -1393,19 +1631,14 @@
 </section>
 
 <style>
-	/*
-	 * A calm, rounded timeline: soft clip blocks on an open canvas, few borders, and secondary
-	 * controls that appear on hover, on focus or in the toolbar menus.
-	 */
 	section {
-		--accent: #a7d8bc;
-		--surface: #181818;
-		--raised: #242426;
+		--accent: var(--studio-accent);
+		--surface: var(--studio-inset);
+		--raised: var(--studio-raised);
 		--hover: rgb(255 255 255 / 0.07);
 		--soft-line: rgb(255 255 255 / 0.07);
-		--muted: #a3a3a3;
+		--muted: var(--studio-muted);
 		--playhead: #f4f4f2;
-		--radius: 10px;
 		color: #ededed;
 		background: var(--surface);
 		border-block-start: 1px solid var(--soft-line);
@@ -1436,6 +1669,7 @@
 	.transport,
 	.clock,
 	.tools,
+	.snap,
 	.zoom {
 		display: flex;
 		align-items: center;
@@ -1446,16 +1680,50 @@
 		flex-wrap: wrap;
 		min-block-size: 52px;
 		padding: 8px 12px;
-		column-gap: 20px;
+		column-gap: 12px;
 		row-gap: 6px;
+		background: var(--studio-panel);
+		border-block-end: 1px solid var(--studio-border);
 	}
 
 	.transport {
-		gap: 8px;
+		gap: 4px;
+		flex: 1;
+		min-inline-size: 0;
+		flex-basis: 340px;
 	}
 
 	.tools {
 		margin-inline-start: auto;
+	}
+
+	.snap,
+	.zoom {
+		gap: 0;
+		background: var(--surface);
+		border-radius: 8px;
+	}
+
+	.snap {
+		gap: 4px;
+		padding-inline-start: 8px;
+		color: var(--muted);
+	}
+
+	.snap.enabled {
+		color: var(--accent);
+	}
+
+	.snap select,
+	.ghost.fit {
+		min-block-size: 32px;
+		background: transparent;
+		border-radius: 6px;
+		padding-inline: 8px;
+	}
+
+	.snap select:hover {
+		background: var(--hover);
 	}
 
 	button,
@@ -1540,9 +1808,23 @@
 	.timecode {
 		margin-inline: 4px;
 		white-space: nowrap;
-		font-family: ui-monospace, monospace;
-		font-size: 0.8125rem;
+		font-family: var(--studio-mono);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.timecode input {
+		inline-size: calc(11ch + 10px);
+		padding: 4px;
+		min-block-size: 32px;
+		color: var(--accent);
+		background: var(--surface);
+		border-radius: 6px;
+		text-align: center;
+	}
+
+	.timecode input:hover,
+	.timecode input:focus {
+		background: var(--hover);
 	}
 
 	.timecode .duration {
@@ -1553,7 +1835,7 @@
 	input[type='range'] {
 		appearance: none;
 		inline-size: 72px;
-		block-size: 20px;
+		block-size: 28px;
 		background: transparent;
 		cursor: pointer;
 	}
@@ -1606,7 +1888,10 @@
 	}
 
 	input.scrub {
-		inline-size: 96px;
+		flex: 1;
+		min-inline-size: 32px;
+		max-inline-size: 180px;
+		margin-inline: 4px;
 	}
 
 	select,
@@ -1617,9 +1902,11 @@
 	}
 
 	.clock select {
-		max-inline-size: min(240px, 34vw);
+		max-inline-size: min(192px, 42vw);
 		text-overflow: ellipsis;
 		font-weight: 550;
+		border-radius: 8px;
+		min-block-size: 32px;
 	}
 
 	.clock select.local {
@@ -1667,7 +1954,6 @@
 		color: var(--muted);
 	}
 
-	.field select,
 	.field .unit {
 		color: #ededed;
 	}
@@ -1695,7 +1981,7 @@
 	}
 
 	.tips {
-		min-inline-size: min(320px, calc(100vw - 32px));
+		min-inline-size: min(340px, calc(100vw - 76px));
 	}
 
 	.tips h3 {
@@ -1756,9 +2042,11 @@
 		scrollbar-width: thin;
 		scrollbar-color: rgb(255 255 255 / 0.2) transparent;
 		padding-block-end: 8px;
+		scroll-padding: 34px 12px 8px calc(var(--label-width) + 12px);
 	}
 
 	.track-grid {
+		position: relative;
 		inline-size: max-content;
 		min-inline-size: 100%;
 		direction: ltr;
@@ -1775,7 +2063,8 @@
 		position: sticky;
 		inset-block-start: 0;
 		z-index: 4;
-		background: var(--surface);
+		background: var(--studio-panel);
+		border-block-end: 1px solid var(--studio-border);
 	}
 
 	.ruler-label,
@@ -1794,6 +2083,10 @@
 		padding-inline: 14px 32px;
 		font-size: 0.6875rem;
 		color: var(--muted);
+		background: var(--studio-panel);
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		font-weight: 600;
 	}
 
 	.ruler-label :global(.track-label-split) {
@@ -1820,7 +2113,11 @@
 	.ruler {
 		min-block-size: 30px;
 		border-radius: 0;
-		background: transparent;
+		background: repeating-linear-gradient(
+			to right,
+			var(--studio-border) 0 1px,
+			transparent 1px calc(var(--grid-step) / 5)
+		) left bottom / calc(100% - 12px) 4px no-repeat;
 		color: var(--muted);
 		cursor: ew-resize;
 		touch-action: pan-y;
@@ -1832,7 +2129,17 @@
 		padding-inline-start: 4px;
 		font-size: 0.6875rem;
 		font-variant-numeric: tabular-nums;
+		font-family: var(--studio-mono);
 		white-space: nowrap;
+	}
+
+	.tick.finish {
+		inset-inline-end: 12px;
+		padding-inline: 0 4px;
+	}
+
+	.tick.finish::before {
+		inset-inline: auto 0;
 	}
 
 	.tick::before {
@@ -1848,6 +2155,7 @@
 
 	.needle {
 		position: absolute;
+		left: var(--cursor);
 		inset-block: 0;
 		inline-size: 2px;
 		margin-inline-start: -1px;
@@ -1860,20 +2168,44 @@
 
 	.needle.head::after {
 		position: absolute;
-		inset-block-start: 3px;
+		inset-block-start: 0;
 		inset-inline-start: -5px;
 		inline-size: 12px;
 		block-size: 12px;
-		border-radius: 50%;
+		clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
 		background: var(--playhead);
 		box-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
 		content: '';
 	}
 
+	.guide-time,
+	.guide {
+		position: absolute;
+		pointer-events: none;
+	}
+
+	.guide-time {
+		z-index: 3;
+		inset-block-start: 4px;
+		transform: translateX(-50%);
+		padding: 2px 6px;
+		border-radius: 4px;
+		background: var(--accent);
+		color: var(--surface);
+		font-family: var(--studio-mono);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.guide {
+		z-index: 1;
+		inset-block: 0;
+		border-inline-start: 1px dashed var(--accent);
+	}
+
 	/* Lanes */
 
 	.lane {
-		--track-colour: #a7d8bc;
+		--track-colour: var(--accent);
 		--slot: 34px;
 		min-block-size: calc(var(--levels) * var(--slot));
 	}
@@ -1953,6 +2285,11 @@
 		color: #fff;
 	}
 
+	.current .label-button {
+		color: var(--track-colour);
+		background: color-mix(in srgb, var(--track-colour) 12%, transparent);
+	}
+
 	.lane-add,
 	.disclosure {
 		justify-content: center;
@@ -1964,7 +2301,7 @@
 	}
 
 	.lane-add {
-		opacity: 0;
+		opacity: 0.65;
 		transition:
 			opacity 120ms ease,
 			background-color 120ms ease;
@@ -2003,21 +2340,37 @@
 	}
 
 	.lane-body {
+		isolation: isolate;
 		margin-block: 2px;
-		border-radius: var(--radius);
 		transition: background-color 120ms ease;
 	}
 
+	.lane-body,
+	.group-body {
+		background-image: repeating-linear-gradient(
+			to right,
+			var(--soft-line) 0 1px,
+			transparent 1px var(--grid-step)
+		);
+		background-size: calc(100% - 12px) 100%;
+		background-repeat: no-repeat;
+	}
+
 	.lane:hover .lane-body {
-		background: rgb(255 255 255 / 0.025);
+		background-color: rgb(255 255 255 / 0.025);
 	}
 
 	.current .lane-body {
-		background: rgb(255 255 255 / 0.045);
+		background-color: color-mix(in srgb, var(--track-colour) 7%, transparent);
 	}
 
 	.group {
-		margin-block-start: 8px;
+		border-block-start: 1px solid var(--studio-border);
+		background: var(--studio-panel);
+	}
+
+	.group-label {
+		background: var(--studio-panel);
 	}
 
 	.group-name {
@@ -2045,6 +2398,13 @@
 
 	/* Clips, keys and markers */
 
+	.key-span {
+		position: absolute;
+		inset-block-start: 50%;
+		block-size: 2px;
+		background: color-mix(in srgb, var(--track-colour) 28%, transparent);
+	}
+
 	.item {
 		position: absolute;
 		z-index: 1;
@@ -2057,6 +2417,8 @@
 		block-size: calc(var(--slot) - 10px);
 		transform: translateX(-50%);
 		touch-action: pan-y;
+		-webkit-user-select: none;
+		user-select: none;
 		cursor: grab;
 		color: var(--track-colour);
 		border-radius: 8px;
@@ -2152,6 +2514,20 @@
 
 	.marker:not(.wait) {
 		color: #b5b5b5;
+	}
+
+	.marker {
+		overflow: visible;
+	}
+
+	.marker-name {
+		position: absolute;
+		inset-inline-start: 100%;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		text-align: start;
+		font-weight: 550;
 	}
 
 	.clock-hint {
@@ -2261,14 +2637,25 @@
 			column-gap: 8px;
 		}
 		.tools {
-			margin-inline-start: 0;
+			flex: 1 0 100%;
+			justify-content: flex-end;
 		}
-		input.scrub,
-		.zoom input[type='range'] {
-			inline-size: 56px;
+		.snap {
+			margin-inline-end: auto;
+		}
+		.snap span {
+			display: none;
 		}
 		.nested .label-button {
 			padding-inline-start: 12px;
+		}
+	}
+	@media (max-width: 380px) {
+		.duration {
+			display: none;
+		}
+		.tools {
+			gap: 2px;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

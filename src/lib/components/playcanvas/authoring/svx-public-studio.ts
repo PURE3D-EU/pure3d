@@ -1,4 +1,5 @@
 import { parseEditionScene } from '$lib/components/voyager/edition-scene';
+import { buildSvxImportReport, type SvxImportReport } from '../sequence/import-report/report';
 import { createSequenceInstance, type SequenceInstance } from '../sequence/sequence-model';
 import { bindSvxAssetCatalogue, selectSvxDerivative } from '../sequence/svx-assets/choices';
 import type { StageAsset } from '../sequence/stage-types';
@@ -9,7 +10,8 @@ import {
 } from './svx-import-content';
 import { svxPlacement } from './svx-placement';
 import { projectSvxStudio } from './svx-studio';
-import { inspectStudioFile, LOCAL_FILE_LIMIT, LOCAL_FILE_TOTAL } from './studio-assets';
+import { LOCAL_FILE_LIMIT, LOCAL_FILE_TOTAL } from './studio-assets';
+import { studioViewingFile } from './studio-viewing-copy';
 
 const MIME = new Map([
 	['mp3', 'audio/mpeg'], ['wav', 'audio/wav'], ['ogg', 'audio/ogg'], ['m4a', 'audio/mp4'],
@@ -94,9 +96,13 @@ export async function publishedSvxStudio(value: string, lifetime: AbortSignal) {
 		}
 	}, signal);
 	signal.throwIfAborted();
+	let report: SvxImportReport | undefined;
 	const project = () => {
 		const result = projectSvxStudio(source, title || 'Published Voyager scene', instances, attachments, assetCatalogue);
-		return { archive: { ...result.archive, publishedSvx: url.href }, warnings: [...notes, ...attachments.warnings, ...result.warnings] };
+		const archive = { ...result.archive, publishedSvx: url.href };
+		const warnings = [...notes, ...attachments.warnings, ...result.warnings];
+		report ??= buildSvxImportReport(source, archive, assetCatalogue, warnings);
+		return { archive, warnings, report };
 	};
 	const objectUrls = new Set<string>();
 	lifetime.addEventListener('abort', () => objectUrls.forEach((value) => URL.revokeObjectURL(value)), { once: true });
@@ -110,12 +116,12 @@ export async function publishedSvxStudio(value: string, lifetime: AbortSignal) {
 			const limit = Math.min(LOCAL_FILE_LIMIT, LOCAL_FILE_TOTAL - bytes);
 			if (limit <= 0) throw new Error('Published models exceed the Studio session budget.');
 			const blob = await readSvxBlob(publishedSvxTransportUrl(entry.url.href), active, limit);
-			const metadata = await inspectStudioFile(new File([blob], entry.filename), active);
+			const { file, kind, size, preview } = await studioViewingFile(new File([blob], entry.filename), active, limit);
 			active.throwIfAborted();
-			bytes += blob.size;
-			const objectUrl = URL.createObjectURL(blob);
+			bytes += size;
+			const objectUrl = URL.createObjectURL(file);
 			objectUrls.add(objectUrl);
-			return { kind: metadata.kind, url: objectUrl, filename: entry.filename, name: entry.name };
+			return { kind, url: objectUrl, filename: entry.filename, name: entry.name, preview };
 		});
 		pending = next.then(() => undefined, () => undefined);
 		return next;
@@ -134,5 +140,11 @@ export async function publishedSvxStudio(value: string, lifetime: AbortSignal) {
 		const blob = await readSvxBlob(publishedSvxTransportUrl(target.href), active, 16 * 1024 * 1024);
 		return materialiseSvxOverlay(blob, filename(target), objectUrls, active);
 	};
-	return { project, assetCatalogue, resolveAsset, resolveOverlay, resolveSourceMedia, source: url.href };
+	return {
+		project, assetCatalogue, resolveAsset, resolveOverlay, resolveSourceMedia, source: url.href,
+		// Reconnecting a draft needs the current source report, never a count of the edited draft.
+		get report() {
+			return report ?? project().report;
+		}
+	};
 }

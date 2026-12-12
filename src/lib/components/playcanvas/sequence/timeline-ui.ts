@@ -3,6 +3,13 @@ export function timecode(seconds: number) {
 	return `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
 }
 
+export function parseTimecode(text: string) {
+	const parts = /^(?:(\d+):([0-5]?\d)|(\d+))(?:\.(\d{1,3}))?$/.exec(text.trim());
+	if (!parts) return;
+	const seconds = Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? parts[3]);
+	if (Number.isFinite(seconds)) return rounded(seconds + Number(`0.${parts[4] ?? '0'}`));
+}
+
 export function rulerStep(pixelsPerSecond: number) {
 	const raw = 72 / pixelsPerSecond;
 	const power = 10 ** Math.floor(Math.log10(raw));

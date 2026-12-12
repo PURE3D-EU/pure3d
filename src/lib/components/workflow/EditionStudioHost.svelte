@@ -1,15 +1,17 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { pb } from '$lib/database/client';
-	import { GlobalRole } from '$lib/types/roles';
-	import { EditionStudioAccessError } from '$lib/workflow/edition-studio-access';
+	import {
+		EditionStudioAccessError,
+		EditionStudioSourceError
+	} from '$lib/workflow/edition-studio-access';
 	import type { EditionStudioContext } from '$lib/components/playcanvas/edition-studio';
 	import type Studio from '$lib/components/playcanvas/sequence/SceneSequenceStudio.svelte';
 
-	let { editionId, userId, allowed, onclose, onmodels }: {
+	let { editionId, userId, onclose, onmodels }: {
 		editionId: string;
 		userId: string;
-		allowed: boolean;
 		onclose: () => void;
 		onmodels: () => void;
 	} = $props();
@@ -18,45 +20,36 @@
 	let Workspace = $state<typeof Studio>();
 	let context = $state.raw<EditionStudioContext>();
 	let error = $state('');
+	let denied = $state(false);
 
 	function focusReturn() {
 		void tick().then(() =>
-			dialog?.querySelector<HTMLButtonElement>('[data-studio-return]')?.focus()
+			dialog?.querySelector<HTMLElement>('[data-studio-return]')?.focus()
 		);
 	}
 
 	onMount(() => {
 		dialog.showModal();
-		if (!allowed) {
-			error = new EditionStudioAccessError().message;
-			return () => dialog.close();
-		}
 		const lifetime = new AbortController();
-		let session: ReturnType<typeof import('$lib/components/playcanvas/edition-studio').editionStudioSession> | undefined;
 		const deny = () => {
 			if (lifetime.signal.aborted) return;
 			context = undefined;
+			denied = true;
 			error = new EditionStudioAccessError().message;
 			lifetime.abort();
 			focusReturn();
 		};
-		const verify = async () => {
-			try {
-				if (!session) throw new EditionStudioAccessError();
-				return await session.authorise();
-			} catch (reason) {
-				if (reason instanceof EditionStudioAccessError) deny();
-				throw reason;
-			}
-		};
 		const unsubscribe = pb.authStore.onChange(() => {
 			if (lifetime.signal.aborted) return;
-			if (!pb.authStore.isValid || pb.authStore.record?.collectionName !== 'users' ||
-				pb.authStore.record.id !== userId || pb.authStore.record.role !== GlobalRole.Admin)
+			if (
+				!pb.authStore.isValid ||
+				pb.authStore.record?.collectionName !== 'users' ||
+				pb.authStore.record.id !== userId
+			)
 				deny();
 		});
 		const recheck = () => {
-			if (!document.hidden && context) void verify().catch(() => {});
+			if (!document.hidden) void context?.authorise().catch(() => {});
 		};
 		const timer = setInterval(recheck, 30_000);
 		window.addEventListener('focus', recheck);
@@ -65,30 +58,23 @@
 			try {
 				const { editionStudioSession } = await import('$lib/components/playcanvas/edition-studio');
 				lifetime.signal.throwIfAborted();
-				session = editionStudioSession(editionId, userId, lifetime.signal);
+				const session = editionStudioSession(editionId, userId, lifetime.signal, deny);
 				const sessionContext = await session.load();
-				const { default: component } = await import('$lib/components/playcanvas/sequence/SceneSequenceStudio.svelte');
-				await verify();
+				const { default: component } = await import(
+					'$lib/components/playcanvas/sequence/SceneSequenceStudio.svelte'
+				);
+				await session.authorise();
 				lifetime.signal.throwIfAborted();
 				Workspace = component;
-				context = {
-					...sessionContext,
-					authorise: verify,
-					resolveAsset: async (id, signal) => {
-						try {
-							return await sessionContext.resolveAsset(id, signal);
-						} catch (reason) {
-							if (reason instanceof EditionStudioAccessError) deny();
-							throw reason;
-						}
-					}
-				};
+				context = sessionContext;
 				focusReturn();
 			} catch (reason) {
 				if (lifetime.signal.aborted) return;
-				error = reason instanceof EditionStudioAccessError
-					? reason.message
-					: 'Studio could not open this edition. Close Studio and try again from the workflow.';
+				error =
+					reason instanceof EditionStudioAccessError || reason instanceof EditionStudioSourceError
+						? reason.message
+						: 'Studio could not open this edition. Close Studio and try again from the workflow.';
+				focusReturn();
 			}
 		})();
 		return () => {
@@ -113,13 +99,19 @@
 	}}
 >
 	{#if Workspace && context}
-		<Workspace editionContext={context} {onclose} {onmodels} />
+		<Workspace editionContext={context} {onclose} onmodels={context.isPublished ? onclose : onmodels} />
 	{:else}
 		<div class="studio-opening">
 			<h1 class="text-xl font-semibold">PURE3D Studio (experimental)</h1>
 			{#if error}<p role="alert">{error}</p>
 			{:else}<p role="status">Verifying access and preparing this edition…</p>{/if}
-			<button type="button" class="btn btn-outline" data-studio-return onclick={onclose}>Return to edition workflow</button>
+			{#if denied}
+				<a class="btn btn-outline" data-studio-return href={resolve('/editions')}>Browse editions</a>
+			{:else}
+				<button type="button" class="btn btn-outline" data-studio-return onclick={onclose}>
+					Return to edition workflow
+				</button>
+			{/if}
 		</div>
 	{/if}
 </dialog>

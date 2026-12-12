@@ -15,17 +15,21 @@ interface ResolveArgs {
 	userProfileId: string | null;
 	collectionId?: string | null;
 	editionId?: string | null;
+	signal?: AbortSignal;
+	strict?: boolean;
 }
 
 export async function resolvePageContext({
 	globalRole,
 	userProfileId,
 	collectionId,
-	editionId
+	editionId,
+	signal,
+	strict = false
 }: ResolveArgs): Promise<UserRoleContext> {
 	const ctx: UserRoleContext = { globalRole };
 
-	if (!userProfileId) return ctx;
+	if (!userProfileId || globalRole === GlobalRole.Admin) return ctx;
 
 	const tasks: Promise<void>[] = [];
 
@@ -33,15 +37,23 @@ export async function resolvePageContext({
 		tasks.push(
 			pb
 				.collection('collectionUsers')
-				.getList(1, 1, {
-					filter: `collection = "${collectionId}" && userId = "${userProfileId}"`
+				.getFullList({
+					filter: pb.filter('collection = {:collectionId} && userId = {:userProfileId}', {
+						collectionId,
+						userProfileId
+					}),
+					fields: 'role',
+					cache: 'no-store',
+					signal
 				})
-				.then((res) => {
-					const role = res.items[0]?.role as CollectionRole | undefined;
+				.then((rows) => {
+					const role = [CollectionRole.Owner, CollectionRole.Editor, CollectionRole.Viewer].find(
+						(role) => rows.some((row) => row.role === role)
+					);
 					if (role) ctx.collectionRole = role;
 				})
-				.catch(() => {
-					/* ignore */
+				.catch((reason) => {
+					if (strict) throw reason;
 				})
 		);
 	}
@@ -50,15 +62,23 @@ export async function resolvePageContext({
 		tasks.push(
 			pb
 				.collection('editionUsers')
-				.getList(1, 1, {
-					filter: `editionId = "${editionId}" && userId = "${userProfileId}"`
+				.getFullList({
+					filter: pb.filter('editionId = {:editionId} && userId = {:userProfileId}', {
+						editionId,
+						userProfileId
+					}),
+					fields: 'role',
+					cache: 'no-store',
+					signal
 				})
-				.then((res) => {
-					const role = res.items[0]?.role as EditionRole | undefined;
+				.then((rows) => {
+					const role = [EditionRole.Author, EditionRole.Collaborator, EditionRole.Reviewer].find(
+						(role) => rows.some((row) => row.role === role)
+					);
 					if (role) ctx.editionRole = role;
 				})
-				.catch(() => {
-					/* ignore */
+				.catch((reason) => {
+					if (strict) throw reason;
 				})
 		);
 	}

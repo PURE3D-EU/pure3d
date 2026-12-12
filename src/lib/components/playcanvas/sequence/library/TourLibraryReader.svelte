@@ -194,6 +194,11 @@
 	}
 
 	$effect(() => {
+		void contentKey;
+		if (detail) detail.scrollTop = 0;
+	});
+
+	$effect(() => {
 		void reset;
 		void frame.activeStopId;
 		untrack(() => {
@@ -221,7 +226,6 @@
 				dialog.scrollTop = 0;
 				dialog.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
 			} else {
-				if (detail) detail.scrollTop = 0;
 				detailHeading?.focus({ preventScroll: true });
 			}
 		});
@@ -506,17 +510,17 @@
 					{#if !expanded}
 						<div class="preview-copy">
 							{@render prose(false)}
+							{#if cue && leadArticle}
+								<button
+									type="button"
+									class="related"
+									onclick={(event) => {
+										if (leadArticle)
+											select({ kind: 'article', id: leadArticle.id }, event.currentTarget);
+									}}><BookOpen aria-hidden="true" /> {leadArticle.title}</button
+								>
+							{/if}
 						</div>
-					{/if}
-					{#if cue && leadArticle && !expanded}
-						<button
-							type="button"
-							class="related"
-							onclick={(event) => {
-								if (leadArticle)
-									select({ kind: 'article', id: leadArticle.id }, event.currentTarget);
-							}}><BookOpen aria-hidden="true" /> {leadArticle.title}</button
-						>
 					{/if}
 				</div>
 			{/if}
@@ -850,9 +854,11 @@
 	}
 
 	.reading-card:not(.centre, .anchored, .left, .right) .card-content {
+		/* Fit the label and two lines of heading in the stage's reserved shelf. */
+		--heading-limit: calc(var(--reading-shelf) * 0.22);
 		grid-template-columns: minmax(0, 31%) minmax(0, 1fr) auto;
 		align-items: start;
-		padding-block: 0.75rem;
+		padding-block: clamp(0.375rem, 1cqh, 0.75rem);
 		padding-inline: var(--safe-left) var(--safe-right);
 	}
 
@@ -862,14 +868,13 @@
 
 	.reading-card:not(.centre, .anchored, .left, .right) .reading-actions {
 		grid-area: 1 / 3;
+		position: sticky;
+		inset-block-start: 0.375rem;
 	}
 
 	.reading-card:not(.centre, .anchored, .left, .right) .preview-copy {
 		grid-area: 1 / 2;
-	}
-
-	.reading-card:not(.centre, .anchored, .left, .right) .card-content > .related {
-		grid-column: 2;
+		gap: 0.375rem;
 	}
 
 	.reading-card.centre {
@@ -934,14 +939,15 @@
 	}
 
 	#tour-library-reader .reading-title h3 {
-		font-size: clamp(1.125rem, 2.5cqw, 1.75rem);
+		font-size: clamp(1.125rem, min(2.5cqw, var(--heading-limit, 1.75rem)), 1.75rem);
 		line-height: 1.15;
 		letter-spacing: -0.035em;
 		color: var(--ink);
 	}
 
 	.reading-kind {
-		margin-block-end: 0.25rem;
+		margin-block-end: 0.125rem;
+		line-height: 1.25;
 		color: var(--signal);
 		font-size: 0.75rem;
 		font-weight: 650;
@@ -951,6 +957,7 @@
 
 	.reading-actions {
 		display: flex;
+		flex: none;
 		gap: 0.25rem;
 	}
 
@@ -976,6 +983,11 @@
 	#tour-library-reader :global(#studio-content-reader) {
 		padding: 0;
 		max-inline-size: 65ch;
+	}
+
+	#tour-library-reader .preview-copy :global(#studio-content-reader) {
+		font-size: inherit;
+		line-height: inherit;
 	}
 
 	#tour-library-reader :global(#studio-content-reader > :first-child) {
@@ -1015,6 +1027,12 @@
 		z-index: 1;
 		background: var(--paper);
 		border-block-end: 1px solid var(--rule);
+		padding-block: clamp(0.75rem, 3dvh, 2rem);
+	}
+
+	.reading-room .reading-title {
+		max-block-size: 30dvh;
+		overflow: auto;
 	}
 
 	.room-body img {
@@ -1050,8 +1068,7 @@
 			inset-inline-end: auto;
 		}
 
-		.preview-copy,
-		.card-content > .related {
+		.preview-copy {
 			display: none;
 		}
 
@@ -1064,10 +1081,15 @@
 
 		.reading-card .reading-head {
 			grid-column: 1 / -1;
+			display: contents;
 		}
 
+		.reading-card .reading-actions,
 		.reading-card:not(.centre, .anchored) .reading-actions {
 			grid-area: 1 / 2;
+			position: sticky;
+			inset-block-start: 0.375rem;
+			align-self: start;
 		}
 	}
 

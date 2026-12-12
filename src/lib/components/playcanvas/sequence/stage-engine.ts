@@ -234,8 +234,11 @@ export async function createStage(
 		startX: number;
 		startY: number;
 		moved: boolean;
+		touch: boolean;
+		second?: { id: number; x: number; y: number };
 	} | null = null;
-	let picking = false;
+	let picking: { revision: number; focus: boolean } | undefined;
+	let canFocus = false;
 	let pickRevision = 0;
 	let first: { id: string; pose: string; world: Vec3; source: Vec3 } | null = null;
 	const measurementNumber = new Intl.NumberFormat('en-GB', { maximumSignificantDigits: 4 });
@@ -366,6 +369,43 @@ export async function createStage(
 		applyCamera({ position: tuple(position), target: tuple(bounds.center), fov: optics.fov });
 	}
 
+	/** Keep the view basis, including roll, when fitting the projected bounds. */
+	function fitToCamera(bounds: BoundingBox, opening: boolean) {
+		const half = bounds.halfExtents;
+		const extent = ({ x, y, z }: Vec3) =>
+			Math.abs(x) * half.x + Math.abs(y) * half.y + Math.abs(z) * half.z;
+		const aspect = props?.presentation
+			? PRESENTATION_ASPECT
+			: canvas.clientWidth / Math.max(1, canvas.clientHeight);
+		const span = Math.max(extent(camera.right) / Math.max(0.01, aspect), extent(camera.up));
+		const orthographic = optics.projection === pc.PROJECTION_ORTHOGRAPHIC;
+		const depth = extent(camera.forward);
+		// Preserve the imported fit-on-load composition. Manual fits leave room for handles
+		// and include the nearest face, even when the object is deep or very narrow.
+		const fit = span / Math.tan((optics.fov * Math.PI) / 360);
+		const distance = orthographic
+			? Math.max(camera.getPosition().distance(target), opening ? 0 : depth * 1.15)
+			: opening
+				? fit + depth / 2
+				: Math.max(0.00001, fit * 1.15 + depth * 1.01);
+		if (orthographic) optics.orthoHeight = Math.max(0.000001, span * 1.1);
+		const position = bounds.center.clone().add(camera.forward.clone().mulScalar(-distance));
+		applyCamera({ ...captureCamera(), position: tuple(position), target: tuple(bounds.center) });
+	}
+
+	function focusView(id?: string | null) {
+		if (gizmoDrag) return;
+		const editor = !props?.presentation && !props?.readonly;
+		if (editor && id && !slots.get(id)?.entity.enabled) return;
+		initialFit = false;
+		pauseAutoOrbit = true;
+		if (!editor) return frameView(id);
+		const bounds = worldBounds(id);
+		if (!bounds) return;
+		autoFrame = false;
+		fitToCamera(bounds, false);
+	}
+
 	function restoreCamera() {
 		pauseAutoOrbit = false;
 		if (lastLens !== undefined) optics.orthoHeight = lastLens;
@@ -381,11 +421,11 @@ export async function createStage(
 		}
 	}
 
-	function orbit(yaw: number, pitch: number, zoom = 1, passive = false) {
+	function orbit(yaw: number, pitch: number, zoom = 1, mode: 'drag' | 'idle' | 'view' = 'drag') {
 		const navigation = props?.frame.visual?.orbit;
 		if (navigation?.enabled === false) return;
 		autoFrame = false;
-		if (!passive) {
+		if (mode !== 'idle') {
 			initialFit = false;
 			pauseAutoOrbit = true;
 		}
@@ -402,14 +442,14 @@ export async function createStage(
 		const distance = ortho ? len : zoomed;
 		if (ortho && zoom !== 1)
 			optics.orthoHeight = clamp(optics.orthoHeight * zoom, 0.000001, Math.max(1, radius * 1e4));
-		let theta = Math.atan2(offset.x, offset.z) + yaw;
+		let theta = mode === 'view' ? yaw : Math.atan2(offset.x, offset.z) + yaw;
 		if (navigation?.minYaw !== undefined || navigation?.maxYaw !== undefined) {
 			const midpoint = (((navigation.minYaw ?? -180) + (navigation.maxYaw ?? 180)) * rad) / 2;
 			theta += Math.round((midpoint - theta) / (2 * Math.PI)) * 2 * Math.PI;
 			theta = clamp(theta, (navigation.minYaw ?? -360) * rad, (navigation.maxYaw ?? 360) * rad);
 		}
 		const phi = clamp(
-			Math.acos(clamp(offset.y / len, -1, 1)) + pitch,
+			mode === 'view' ? pitch : Math.acos(clamp(offset.y / len, -1, 1)) + pitch,
 			Math.max(0.00001, (90 + (navigation?.minPitch ?? -89.5)) * rad),
 			Math.min(Math.PI - 0.00001, (90 + (navigation?.maxPitch ?? 89.5)) * rad)
 		);
@@ -418,12 +458,18 @@ export async function createStage(
 			distance * Math.cos(phi),
 			distance * Math.sin(phi) * Math.cos(theta)
 		).add(target);
-		const up = oriented
+		const up = oriented && mode !== 'view'
 			? new pc.Quat()
 					.setFromDirections(camera.forward, target.clone().sub(p).normalize())
 					.transformVector(camera.up)
 			: undefined;
 		applyCamera({ position: tuple(p), target: tuple(target), fov: optics.fov, up: up && tuple(up) });
+	}
+
+	function lookTowards(bearing: number, pitch: number) {
+		if (!props || props.readonly || props.presentation || gizmoDrag) return;
+		const rad = Math.PI / 180;
+		orbit((props.frame.environment.north - bearing) * rad, (90 + pitch) * rad, 1, 'view');
 	}
 
 	function pan(dx: number, dy: number) {
@@ -827,20 +873,7 @@ export async function createStage(
 		) {
 			// Only the scene opening uses load-time extents; a captured step always keeps its pose.
 			initialFit = false;
-			const half = bounds.halfExtents;
-			const extent = ({ x, y, z }: Vec3) =>
-				Math.abs(x) * half.x + Math.abs(y) * half.y + Math.abs(z) * half.z;
-			const aspect = props.presentation
-				? PRESENTATION_ASPECT
-				: canvas.clientWidth / Math.max(1, canvas.clientHeight);
-			const span = Math.max(extent(camera.right) / Math.max(0.01, aspect), extent(camera.up));
-			const orthographic = optics.projection === pc.PROJECTION_ORTHOGRAPHIC;
-			const distance = orthographic
-				? camera.getPosition().distance(target)
-				: span / Math.tan((optics.fov * Math.PI) / 360) + extent(camera.forward) / 2;
-			if (orthographic) optics.orthoHeight = Math.max(0.000001, span * 1.1);
-			const position = bounds.center.clone().add(camera.forward.clone().mulScalar(-distance));
-			applyCamera({ ...captureCamera(), position: tuple(position), target: tuple(bounds.center) });
+			fitToCamera(bounds, true);
 		}
 		if (autoFrame && !loading.size && !props?.frame.camera) frameView(null, !!props?.presentation);
 		const selected = props?.selectedId ? slots.get(props.selectedId) : undefined;
@@ -863,6 +896,7 @@ export async function createStage(
 	function sync(next: StageProps) {
 		if (disposed) return;
 		if (next.presentation !== props?.presentation) {
+			cameraDrag = null;
 			optics.aspectRatioMode = next.presentation ? pc.ASPECT_MANUAL : pc.ASPECT_AUTO;
 			if (next.presentation) optics.aspectRatio = PRESENTATION_ASPECT;
 		}
@@ -903,6 +937,7 @@ export async function createStage(
 				? JSON.stringify([next.surfacePick.id, next.surfacePick.instanceId])
 				: '';
 		if (lastTool !== tool || lastSelection !== selection || lastPickRequest !== pickRequest) {
+			if (cameraDrag?.second) cameraDrag = null;
 			cancelDrag();
 			for (const gizmo of Object.values(gizmos)) gizmo.detach();
 			attached = undefined;
@@ -1046,7 +1081,7 @@ export async function createStage(
 		});
 	}
 
-	async function pick(event: PointerEvent) {
+	async function pick(event: MouseEvent, focus = false) {
 		if (!props || props.readonly || picking) return;
 		const request = props.surfacePick;
 		if (!request && lastTool === 'navigate') return;
@@ -1078,7 +1113,8 @@ export async function createStage(
 		);
 		const revision = pickRevision;
 		const time = props.frame.time;
-		picking = true;
+		const pending = { revision, focus };
+		picking = pending;
 		try {
 			picker.resize(app.graphicsDevice.width, app.graphicsDevice.height);
 			// Blended display materials normally do not write depth. The picking pass must
@@ -1131,6 +1167,7 @@ export async function createStage(
 			}
 			if (!calibration) {
 				props.onselect?.(owner ?? null);
+				if (pending.focus && owner) focusView(owner);
 				return;
 			}
 			if (!id || pose !== currentPose(id)) {
@@ -1172,15 +1209,33 @@ export async function createStage(
 			if (!disposed && revision === pickRevision)
 				showHint('Surface picking is unavailable. Use the object controls.');
 		} finally {
-			picking = false;
+			picking = undefined;
 		}
 	}
 
 	canvas.addEventListener(
 		'pointerdown',
 		(event) => {
-			if (event.defaultPrevented || cameraDrag || (event.button !== 0 && event.button !== 2))
+			canFocus = false;
+			if (event.defaultPrevented || (event.button !== 0 && event.button !== 2)) return;
+			const touch = event.pointerType === 'touch';
+			if (cameraDrag) {
+				if (
+					touch &&
+					cameraDrag.touch &&
+					!cameraDrag.second &&
+					!props?.presentation &&
+					!props?.readonly &&
+					!lastPickRequest &&
+					(lastTool === 'select' || lastTool === 'navigate') &&
+					props?.frame.visual?.orbit?.enabled !== false
+				) {
+					canvas.setPointerCapture(event.pointerId);
+					cameraDrag.moved = true;
+					cameraDrag.second = { id: event.pointerId, x: event.clientX, y: event.clientY };
+				}
 				return;
+			}
 			pauseAutoOrbit = true;
 			canvas.focus({ preventScroll: true });
 			canvas.setPointerCapture(event.pointerId);
@@ -1190,7 +1245,8 @@ export async function createStage(
 				y: event.clientY,
 				startX: event.clientX,
 				startY: event.clientY,
-				moved: false
+				moved: false,
+				touch
 			};
 		},
 		listeners
@@ -1198,11 +1254,27 @@ export async function createStage(
 	canvas.addEventListener(
 		'pointermove',
 		(event) => {
+			if (cameraDrag?.second) {
+				const second = cameraDrag.second;
+				if (event.pointerId !== cameraDrag.id && event.pointerId !== second.id) return;
+				const point = event.pointerId === second.id ? second : cameraDrag;
+				const other = point === second ? cameraDrag : second;
+				const before = Math.hypot(point.x - other.x, point.y - other.y);
+				// Moving one contact shifts the gesture centre by half its displacement.
+				pan((event.clientX - point.x) / 2, (event.clientY - point.y) / 2);
+				point.x = event.clientX;
+				point.y = event.clientY;
+				const after = Math.hypot(point.x - other.x, point.y - other.y);
+				if (before > 4 && after > 4 && before !== after) orbit(0, 0, before / after);
+				return;
+			}
 			if (cameraDrag?.id !== event.pointerId) return;
 			const dx = event.clientX - cameraDrag.x;
 			const dy = event.clientY - cameraDrag.y;
 			cameraDrag.moved ||=
 				Math.hypot(event.clientX - cameraDrag.startX, event.clientY - cameraDrag.startY) >= 5;
+			// A slightly unsteady click should select the object without nudging the camera.
+			if (!cameraDrag.moved && !props?.presentation && !props?.readonly) return;
 			if (event.shiftKey || event.buttons === 2) pan(dx, dy);
 			else if (lastTool !== 'calibrate' && (!lastPickRequest || cameraDrag.moved))
 				orbit(-dx * 0.006, -dy * 0.006);
@@ -1214,6 +1286,10 @@ export async function createStage(
 	canvas.addEventListener(
 		'pointerup',
 		(event) => {
+			if (cameraDrag?.second?.id === event.pointerId) {
+				cameraDrag = null;
+				return;
+			}
 			if (cameraDrag?.id !== event.pointerId) return;
 			const drag = cameraDrag;
 			cameraDrag = null;
@@ -1221,8 +1297,34 @@ export async function createStage(
 				event.button === 0 &&
 				!drag.moved &&
 				Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5
-			)
+			) {
+				canFocus = lastTool === 'select' && !lastPickRequest;
 				void pick(event);
+			}
+		},
+		listeners
+	);
+	canvas.addEventListener(
+		'dblclick',
+		(event) => {
+			if (
+				!canFocus ||
+				!props ||
+				props.presentation ||
+				props.readonly ||
+				props.surfacePick ||
+				lastTool !== 'select' ||
+				props.frame.visual?.orbit?.enabled === false ||
+				event.button !== 0 ||
+				event.shiftKey ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.altKey
+			)
+				return;
+			// The second pointer-up may still be reading back the GPU selection.
+			if (picking?.revision === pickRevision) picking.focus = true;
+			else void pick(event, true);
 		},
 		listeners
 	);
@@ -1319,7 +1421,7 @@ export async function createStage(
 			!props.surfacePick &&
 			(props.tool === 'select' || props.tool === 'navigate')
 		)
-			orbit(((10 * Math.PI) / 180) * Math.min(delta, 0.05), 0, 1, true);
+			orbit(((10 * Math.PI) / 180) * Math.min(delta, 0.05), 0, 1, 'idle');
 		if (gizmoDrag && (visual?.section?.enabled || visual?.floor?.autoSize || props.showSunGuides))
 			refreshView();
 		const distance = camera.getPosition().distance(target);
@@ -1500,16 +1602,9 @@ export async function createStage(
 	return {
 		sync,
 		destroy,
-		frameSelection: () => {
-			initialFit = false;
-			pauseAutoOrbit = true;
-			frameView(props?.selectedId);
-		},
-		frameScene: () => {
-			initialFit = false;
-			pauseAutoOrbit = true;
-			frameView();
-		},
+		frameSelection: () => focusView(props?.selectedId),
+		frameScene: () => focusView(),
+		lookTowards,
 		captureCamera,
 		sunExposureGeometry,
 		modelPoint(instanceId: string, localPoint: SequencePoint) {

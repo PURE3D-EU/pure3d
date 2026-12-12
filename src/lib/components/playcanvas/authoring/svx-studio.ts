@@ -37,6 +37,7 @@ export function projectSvxStudio(
 ): { archive: StudioArchive; warnings: string[] } {
 	const placement = svxPlacement(source);
 	const { sceneIndex, setup } = placement;
+	const setupPath = `scenes/${sceneIndex}/setup/`;
 	const included = new Set(instances.map(({ id }) => id));
 	const nodes = placement.modelNodes.filter(({ instanceId }) => included.has(instanceId));
 	const base = { source, setup, sceneIndex, nodes, state: new Map<string, unknown>() };
@@ -163,6 +164,12 @@ export function projectSvxStudio(
 					warnings.add('At least one snapshot had invalid duration, curve or threshold and opens without a transition.');
 				}
 				const camera = state.size ? placement.camera(state) : undefined;
+				// A snapshot can explicitly return to the opening view. It must remain editable
+				// independently of the scene, unlike a stop with no navigation state.
+				const hasView =
+					state.has(`${setupPath}navigation/orbit`) ||
+					state.has(`${setupPath}navigation/offset`) ||
+					(array(source.cameras).length === 1 && state.has('camera/0/fov'));
 				const objects = Object.fromEntries(nodes.flatMap((node) => {
 					if (!node.path.some((id) => [...state.keys()].some((key) => key.startsWith(`node/${id}/`))) &&
 						![...state.keys()].some((key) => key.startsWith(`model/${node.modelIndex}/`))) return [];
@@ -172,29 +179,64 @@ export function projectSvxStudio(
 						warnings.add('A snapshot transform cannot be represented by a flat Studio model instance.');
 						return [];
 					}
-					const overrides = Object.fromEntries(Object.entries(current).filter(([field, value]) =>
-						JSON.stringify(value) !== JSON.stringify(original[field as keyof typeof original])
-					));
+					const model = `model/${node.modelIndex}/`;
+					const material = object(array(source.models)[node.modelIndex]).material;
+					const enabled = state.get(`${model}override`) ?? (material !== undefined);
+					const overrides = Object.fromEntries(Object.entries(current).filter(([field, value]) => {
+						if (JSON.stringify(value) !== JSON.stringify(original[field as keyof typeof original]))
+							return true;
+						// Retain explicit assignments (including false/zero) but not inactive material inputs.
+						if (field === 'visible') return state.get(`${model}visible`) === value;
+						if (field === 'opacity') return enabled === true && state.get(`${model}opacity`) === value;
+						return (field !== 'scale' && state.has(`${model}${field}`)) ||
+							node.path.some((id) => state.has(`node/${id}/${field}`));
+					}));
 					return Object.keys(overrides).length ? [[node.instanceId, overrides]] : [];
 				}));
 				const appearance = state.size ? visual(state) : undefined;
+				const visualPatch = diffSequenceVisual(beginning.visual, appearance?.visual) ?? {};
+				const frame = appearance?.visual;
+				if (frame) {
+					if (frame.section && state.has(`${setupPath}slicer/enabled`))
+						visualPatch.section = frame.section;
+					if (frame.tape && state.has(`${setupPath}tape/visible`)) visualPatch.tape = frame.tape;
+					if (frame.gridOpacity !== undefined && state.has(`${setupPath}grid/opacity`))
+						visualPatch.gridOpacity = frame.gridOpacity;
+					if (frame.floor && state.has(`${setupPath}floor/opacity`)) visualPatch.floor = frame.floor;
+					if (frame.shader && state.has(`${setupPath}viewer/shader`)) visualPatch.shader = frame.shader;
+					if (frame.toneMapping !== undefined && state.has(`${setupPath}viewer/toneMapping`))
+						visualPatch.toneMapping = frame.toneMapping;
+					if (frame.backdrop?.edge && state.has(`${setupPath}background/color1`))
+						visualPatch.backdrop = frame.backdrop;
+					if (frame.lights?.some(({ id }) => {
+						const light = object(array(source.nodes)[id]).light;
+						return ['enabled', 'intensity', 'color'].some((key) => state.has(`light/${light}/${key}`));
+					})) visualPatch.lights = frame.lights;
+				}
 				const choices = state.size ? assetSelections(state) : undefined;
 				const modelTagOverrides = Object.fromEntries(nodes.flatMap((node) => {
 					const override = state.get(`model/${node.modelIndex}/override`);
 					return typeof override === 'boolean' ? [[node.instanceId, override]] : [];
 				}));
-				const environment = Object.fromEntries(Object.entries(appearance?.environment ?? {}).filter(
-					([key, value]) => value !== baseVisual.environment[key as keyof typeof baseVisual.environment]
-				));
+				const environment = { ...appearance?.environment };
+				for (const [field, path] of [
+					['grid', 'grid/visible'], ['ground', 'floor/visible'],
+					['background', 'background/color0'], ['exposure', 'viewer/exposure']
+				] as const) {
+					if (environment[field] === baseVisual.environment[field] && !state.has(setupPath + path))
+						delete environment[field];
+				}
+				if (environment.ambient === baseVisual.environment.ambient) delete environment.ambient;
 				sequence.stops.push({
 					id,
 					label: enumText(entry.label(locale), 200, `Step ${index + 1}`),
 					time: null,
 					mode: 'wait',
 					transition,
-					...(camera && JSON.stringify(camera) !== JSON.stringify(beginning.camera) ? { camera } : {}),
+					...(camera && (hasView || JSON.stringify(camera) !== JSON.stringify(beginning.camera))
+						? { camera } : {}),
 					...(Object.keys(objects).length ? { objects } : {}),
-					visual: appearance && diffSequenceVisual(beginning.visual, appearance.visual),
+					visual: Object.keys(visualPatch).length ? visualPatch : undefined,
 					assetSelections: changed(beginning.assetSelections, choices),
 					modelTagOverrides: Object.keys(modelTagOverrides).length ? modelTagOverrides : undefined,
 					...(Object.keys(environment).length ? { environment } : {})
