@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.15.1 - 2026-12-11
+
+### Maintenance
+
+- :sparkles: feat(proposals): improve draft workflow and audience filters (8901dfaa)
+- :sparkles: feat(studio): add interactive Sun study and timeline (371882e5)
+
 ## v2.15.0 - 2026-12-09
 
 ### Features
