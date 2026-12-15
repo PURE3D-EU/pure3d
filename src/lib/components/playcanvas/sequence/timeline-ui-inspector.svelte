@@ -17,6 +17,7 @@
 	import Waveform from '~icons/ph/waveform';
 	import Sun from '~icons/ph/sun';
 	import StudioContentField from '$lib/components/playcanvas/content/StudioContentField.svelte';
+	import { publicUrl } from '../authoring/tour-model';
 	import { sequenceEase } from './sequence-evaluate';
 	import { sunTimeInstant, sunTimeParts } from './sun-time';
 	import {
@@ -34,9 +35,11 @@
 	import { numeric, rounded, timecode } from './timeline-ui';
 	import { scaleScrubRate, scrubDraft, studioFields } from './studio-fields.svelte';
 	import type { ItemId, TimelineItem, TimelineKey, TimelineTrack } from './timeline-ui-tracks';
+	import { checkLocalText } from './workspace/local-project';
 
 	let {
 		doc,
+		standalone = false,
 		cursor,
 		mainTime,
 		selection,
@@ -66,6 +69,7 @@
 		onerror
 	}: {
 		doc: SequenceDocument;
+		standalone?: boolean;
 		cursor: number;
 		mainTime: number;
 		selection: { track: TimelineTrack; id?: ItemId };
@@ -145,8 +149,20 @@
 	let modelIndex = $derived(doc.instances.findIndex(({ id }) => id === selectedModel?.id));
 	let manualStops = $derived(doc.stops.filter(({ time }) => time === null));
 
-	$effect(() => {
-		if (!pending) return;
+	let body: HTMLDivElement;
+
+	export function pendingEdit(): string | undefined {
+		if (pending?.track.kind === 'story') return title ? 'Story cue' : undefined;
+		if (pending?.track.kind === 'animation') return clipName ? 'Animation' : undefined;
+		if (url || transcript || credit || audioMode !== 'narration')
+			return pending ? 'Audio clip' : 'Soundtrack key';
+	}
+
+	export function reviewPending(): void {
+		body?.querySelector<HTMLElement>('[data-draft]')?.focus();
+	}
+
+	export function clearDraft() {
 		title = '';
 		url = '';
 		transcript = '';
@@ -154,7 +170,22 @@
 		audioMode = 'narration';
 		audioModel = undefined;
 		clipName = '';
-	});
+	}
+
+	function validAudioUrl(value: string) {
+		if (!publicUrl(value) || !/^https:\/\/[^/]/i.test(value)) {
+			onerror('Enter a public HTTPS audio URL without credentials.');
+			return false;
+		}
+		if (!standalone) return true;
+		try {
+			checkLocalText(value);
+			return true;
+		} catch (error) {
+			onerror(error instanceof Error ? error.message : 'Use a public HTTPS audio URL.');
+			return false;
+		}
+	}
 
 	function startRange(length = 3) {
 		const start = Math.max(0, Math.min(pending?.at ?? cursor, limit - 0.001));
@@ -163,13 +194,7 @@
 
 	function source(): SequenceAudioSource | undefined {
 		const sourceUrl = url.trim();
-		try {
-			const parsed = new URL(sourceUrl);
-			if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new Error();
-		} catch {
-			onerror('Enter a public HTTPS audio URL without credentials.');
-			return;
-		}
+		if (!validAudioUrl(sourceUrl)) return;
 		if (!transcript.trim()) {
 			onerror('Enter a transcript for this audio.');
 			return;
@@ -390,12 +415,8 @@
 
 {#snippet audioFields()}
 	<label
-		><span class="studio-glyph-label"><Link aria-hidden="true" /> Public audio URL</span> <input
-			type="url"
-			bind:value={url}
-			maxlength="2048"
-			placeholder="https://"
-		/></label
+		><span class="studio-glyph-label"><Link aria-hidden="true" /> Public audio URL</span>
+		<input data-draft type="url" bind:value={url} maxlength="2048" placeholder="https://" /></label
 	>
 	<label>
 		<span class="studio-glyph-label"><Transcript aria-hidden="true" /> Transcript</span>
@@ -461,7 +482,7 @@
 			</div>
 		{/if}
 	</header>
-	<div class="body">
+	<div class="body" bind:this={body}>
 		{#if stop}
 			<label
 				>Marker label
@@ -564,7 +585,7 @@
 					{/if}
 					<button class="primary" onclick={addAudio}>Place audio clip</button>
 				{:else if pending.track.kind === 'story'}
-					<label>Story title <input maxlength="200" bind:value={title} /></label>
+					<label>Story title <input data-draft maxlength="200" bind:value={title} /></label>
 					<button
 						class="primary"
 						onclick={() => {
@@ -579,22 +600,26 @@
 								title: title.trim(),
 								text: ''
 							});
-							title = '';
 						}}>Place story cue</button
 					>
 				{:else if pending.track.kind === 'animation'}
 					{#if animationChoices.length}
 						<label
 							>Embedded clip
-							<select bind:value={clipName}>
+							<select data-draft bind:value={clipName}>
 								<option value="">Use the first clip</option>
+								{#if clipName && !animationChoices.some(({ name }) => name === clipName)}
+									<option value={clipName}>{clipName}</option>
+								{/if}
 								{#each animationChoices as choice (choice.name)}<option value={choice.name}
 										>{choice.name}</option
 									>{/each}
 							</select>
 						</label>
 					{:else}
-						<label>Embedded clip name <input bind:value={clipName} maxlength="300" /></label>
+						<label
+							>Embedded clip name <input data-draft bind:value={clipName} maxlength="300" /></label
+						>
 					{/if}
 					<button class="primary" onclick={addAnimation}>Place animation</button>
 					<p class="hint">
@@ -713,7 +738,11 @@
 							type="url"
 							value={audio.url}
 							maxlength="2048"
-							onchange={(event) => oncue({ ...audio, url: event.currentTarget.value.trim() })}
+							onchange={(event) => {
+								const url = event.currentTarget.value.trim();
+								if (validAudioUrl(url)) oncue({ ...audio, url });
+								else event.currentTarget.value = audio.url;
+							}}
 						/></label
 					>
 					<label
@@ -924,7 +953,11 @@
 							>Audio URL <input
 								type="url"
 								value={value.url}
-								onchange={(event) => setValue({ ...value, url: event.currentTarget.value.trim() })}
+								onchange={(event) => {
+									const url = event.currentTarget.value.trim();
+									if (validAudioUrl(url)) setValue({ ...value, url });
+									else event.currentTarget.value = value.url;
+								}}
 							/></label
 						>
 						<label
@@ -985,8 +1018,8 @@
 		{/if}
 
 		<div class="actions">
-			{#if pending}
-				<button onclick={oncancel}>Cancel placement</button>
+			{#if pending || pendingEdit()}
+				<button onclick={oncancel}>{pendingEdit() ? 'Discard changes' : 'Cancel placement'}</button>
 			{:else if !(manualId && (kind === 'stops' || kind === 'sun-time'))}
 				<button class="primary" onclick={onadd}
 					>{kind === 'camera'

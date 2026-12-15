@@ -43,6 +43,8 @@
 	type SelectEvent = FieldEvent<HTMLSelectElement>;
 	type InputEvent = FieldEvent<HTMLInputElement>;
 	let {
+		session,
+		onpending,
 		library,
 		stopId,
 		instances,
@@ -54,6 +56,8 @@
 		onpreview,
 		onpick
 	}: {
+		session: { draft?: ReturnType<typeof captureDraft> };
+		onpending: (view: Tab | undefined) => void;
 		library?: TourLibrary;
 		stopId?: string | null;
 		instances: readonly { id: string; label: string }[];
@@ -76,6 +80,7 @@
 	let tagDraft = $state('');
 	let positioned = $state(false);
 	let libraryHeading: HTMLHeadingElement;
+	let draftField = $state<HTMLInputElement | HTMLTextAreaElement>();
 	let preview: HTMLDialogElement;
 	let previewOpen = $state(false);
 	let discard: HTMLDialogElement;
@@ -131,6 +136,83 @@
 		)
 	);
 	const useSceneTags = $derived(!!items.sceneTags || modelTags.length > 0);
+	let defaultsDisclosure: HTMLDetailsElement;
+	let tagsDisclosure = $state<HTMLDetailsElement>();
+	let tourDisclosure = $state<HTMLDetailsElement>();
+	const savedDefaults = $derived({
+		active: items.sceneTags?.activeTags.join(', ') ?? '',
+		order: items.sceneTags?.sortedTags.join(', ') ?? '',
+		radio: items.sceneTags?.radioTags ?? false
+	});
+	const savedIntro = $derived({
+		lead: items.provenance?.lead ?? '',
+		tags: items.provenance?.tags?.join(', ') ?? ''
+	});
+	let defaultsDraft = $state.raw<typeof savedDefaults>();
+	let introDraft = $state.raw<typeof savedIntro>();
+	// The parent key survives a component hot swap, but not project, list or history changes.
+	function captureDraft() {
+		return {
+			tab,
+			article,
+			articleTags,
+			media,
+			mediaTarget,
+			annotation,
+			tagDraft,
+			positioned,
+			previewing,
+			defaultsDraft,
+			introDraft,
+			initial
+		};
+	}
+	if (import.meta.hot) {
+		untrack(() => {
+			const saved = session.draft;
+			if (!saved) return;
+			({
+				tab,
+				article,
+				articleTags,
+				media,
+				mediaTarget,
+				annotation,
+				tagDraft,
+				positioned,
+				previewing,
+				defaultsDraft,
+				introDraft
+			} = saved);
+			Object.assign(initial, saved.initial);
+			delete session.draft;
+		});
+	}
+	$effect(() => {
+		onpending(pendingEdit());
+	});
+	const tagSettings = $derived(defaultsDraft ?? savedDefaults);
+	const intro = $derived(introDraft ?? savedIntro);
+
+	function editDefaults(patch: Partial<typeof savedDefaults>) {
+		const draft = { ...tagSettings, ...patch };
+		defaultsDraft = JSON.stringify(draft) === JSON.stringify(savedDefaults) ? undefined : draft;
+	}
+
+	function editIntro(patch: Partial<typeof savedIntro>) {
+		const draft = { ...intro, ...patch };
+		introDraft = JSON.stringify(draft) === JSON.stringify(savedIntro) ? undefined : draft;
+	}
+
+	function clearSettings(view: 'Articles' | 'Annotations') {
+		if (view === 'Articles') introDraft = undefined;
+		else defaultsDraft = undefined;
+		if (feedbackAt === 'settings') {
+			error = '';
+			status = '';
+		}
+	}
+
 	$effect(() => {
 		const draft = tab === 'Annotations' && previewing && positioned ? annotation : null;
 		const saved = draft && items.annotations.find(({ id }) => id === draft.id);
@@ -199,7 +281,9 @@
 	}
 
 	export function pendingEdit(): Tab | undefined {
-		return tabs.find(hasEdits);
+		return (
+			tabs.find(hasEdits) ?? (introDraft ? 'Articles' : defaultsDraft ? 'Annotations' : undefined)
+		);
 	}
 
 	function beforeReplace(view: Tab, action: () => void) {
@@ -221,8 +305,21 @@
 	export function openLibrary(view: Tab) {
 		chooseTab(view);
 		void tick().then(() => {
-			libraryHeading?.focus({ preventScroll: true });
-			libraryHeading?.scrollIntoView({ block: 'nearest' });
+			const settings =
+				view === 'Articles' && introDraft
+					? tourDisclosure
+					: view === 'Annotations' && defaultsDraft
+						? tagsDisclosure
+						: undefined;
+			if (settings && !hasEdits(view)) {
+				defaultsDisclosure.open = true;
+				settings.open = true;
+				settings.querySelector<HTMLElement>('textarea, input')?.focus();
+				return;
+			}
+			const target = (hasEdits(view) && draftField) || libraryHeading;
+			target?.focus({ preventScroll: true });
+			target?.scrollIntoView({ block: target === libraryHeading ? 'nearest' : 'center' });
 		});
 	}
 
@@ -328,6 +425,12 @@
 		});
 	}
 
+	function upsertStop(updated: TourLibraryStop) {
+		return items.stops.some((entry) => entry.stopId === updated.stopId)
+			? items.stops.map((entry) => (entry.stopId === updated.stopId ? updated : entry))
+			: [...items.stops, updated];
+	}
+
 	function updateStop(update: Partial<TourLibraryStop>) {
 		if (!stopId) return;
 		const updated = { ...stop, ...update, stopId };
@@ -338,9 +441,7 @@
 				stops: Object.entries(updated).some(
 					([key, value]) => key !== 'stopId' && value !== undefined
 				)
-					? items.stops.some((entry) => entry.stopId === stopId)
-						? items.stops.map((entry) => (entry.stopId === stopId ? updated : entry))
-						: [...items.stops, updated]
+					? upsertStop(updated)
 					: other
 			},
 			'Stop settings applied.'
@@ -405,6 +506,7 @@
 	}
 
 	onDestroy(() => {
+		if (import.meta.hot && pendingEdit()) session.draft = captureDraft();
 		destroyed = true;
 		cancelPick();
 		onpreview?.();
@@ -457,50 +559,74 @@
 			The reader chooses when to play the introduction. It is not a spatial sound or a timed cue.
 		</p>
 	{/if}
-	{#if useSceneTags || tagOptions.length}
-		<details class="studio-group">
+	{#if useSceneTags || tagOptions.length || defaultsDraft}
+		<details class="studio-group" bind:this={tagsDisclosure}>
 			<summary>Scene tag defaults</summary>
 			<form
 				class="studio-group"
 				aria-label="Scene tag defaults"
 				onsubmit={(event) => {
 					event.preventDefault();
-					const data = new FormData(event.currentTarget);
-					change(
+					const applied = change(
 						{
 							...items,
 							sceneTags: {
-								activeTags: parseTags(String(data.get('active-tags') ?? '')),
-								sortedTags: parseTags(String(data.get('tag-order') ?? '')),
-								radioTags: data.has('radio-tags')
+								activeTags: parseTags(tagSettings.active),
+								sortedTags: parseTags(tagSettings.order),
+								radioTags: tagSettings.radio
 							}
 						},
 						'Scene tag defaults applied to this reading list.'
 					);
+					if (applied) defaultsDraft = undefined;
 				}}
 			>
 				<label class="studio-field">
 					<span>Initially selected tags, separated by commas</span>
-					<input name="active-tags" value={items.sceneTags?.activeTags.join(', ') ?? ''} />
+					<input
+						name="active-tags"
+						value={tagSettings.active}
+						oninput={(event) => editDefaults({ active: event.currentTarget.value })}
+					/>
 				</label>
 				<label class="studio-field">
 					<span>Ordered tag labels, separated by commas</span>
-					<input name="tag-order" value={items.sceneTags?.sortedTags.join(', ') ?? ''} />
+					<input
+						name="tag-order"
+						value={tagSettings.order}
+						oninput={(event) => editDefaults({ order: event.currentTarget.value })}
+					/>
 				</label>
 				<p class="studio-hint">
 					Unlisted tags appear first in scene order, followed by listed tags in this order.
 				</p>
 				<label class="flex items-center gap-2">
-					<input name="radio-tags" type="checkbox" checked={items.sceneTags?.radioTags ?? false} />
+					<input
+						name="radio-tags"
+						type="checkbox"
+						checked={tagSettings.radio}
+						onchange={(event) => editDefaults({ radio: event.currentTarget.checked })}
+					/>
 					A new choice replaces the reader’s tag selection
 				</label>
-				<button type="submit" class="studio-button">Apply tag defaults</button>
+				<div class="studio-actions">
+					<button type="submit" class="studio-button btn-primary">Apply tag defaults</button>
+					{#if defaultsDraft}
+						<button
+							type="button"
+							class="studio-button"
+							onclick={() => clearSettings('Annotations')}
+						>
+							Discard changes
+						</button>
+					{/if}
+				</div>
 			</form>
 		</details>
 	{/if}
 	{#if items.provenance}
 		{@const origin = items.provenance}
-		<details class="studio-group" open={!!origin.lead}>
+		<details class="studio-group" bind:this={tourDisclosure} open={!!origin.lead}>
 			<summary>
 				{origin.kind === 'tour' ? 'Authored Voyager tour' : 'Generated reading list'} · {origin.language}
 			</summary>
@@ -510,31 +636,49 @@
 				{/if}
 				<form
 					class="studio-group"
+					aria-label="Tour introduction"
 					onsubmit={(event) => {
 						event.preventDefault();
-						const data = new FormData(event.currentTarget);
-						change(
+						const applied = change(
 							{
 								...items,
 								provenance: {
 									...origin,
-									lead: String(data.get('lead') ?? ''),
-									tags: parseTags(String(data.get('tags') ?? ''))
+									lead: intro.lead,
+									tags: parseTags(intro.tags)
 								}
 							},
 							'Tour introduction applied to the draft.'
 						);
+						if (applied) introDraft = undefined;
 					}}
 				>
 					<label class="studio-field">
 						<span>Tour introduction</span>
-						<textarea name="lead" rows="2" value={origin.lead ?? ''} maxlength="2000"></textarea>
+						<textarea
+							name="lead"
+							rows="2"
+							value={intro.lead}
+							oninput={(event) => editIntro({ lead: event.currentTarget.value })}
+							maxlength="2000"
+						></textarea>
 					</label>
 					<label class="studio-field">
 						<span>Tour tags, separated by commas</span>
-						<input name="tags" value={origin.tags?.join(', ') ?? ''} />
+						<input
+							name="tags"
+							value={intro.tags}
+							oninput={(event) => editIntro({ tags: event.currentTarget.value })}
+						/>
 					</label>
-					<button type="submit" class="studio-button">Apply tour introduction</button>
+					<div class="studio-actions">
+						<button type="submit" class="studio-button btn-primary">Apply tour introduction</button>
+						{#if introDraft}
+							<button type="button" class="studio-button" onclick={() => clearSettings('Articles')}>
+								Discard changes
+							</button>
+						{/if}
+					</div>
 				</form>
 			{/if}
 		</details>
@@ -573,7 +717,7 @@
 		{#if feedbackAt === location && error}
 			<p class="studio-error" role="alert">{error}</p>
 		{:else if location === tab && hasEdits(tab)}
-			<p class="studio-hint">Apply changes here before saving the draft.</p>
+			<p class="studio-hint">Apply changes here before saving.</p>
 		{:else if feedbackAt === location && status}
 			<p class="studio-hint" role="status">{status}</p>
 		{/if}
@@ -624,10 +768,15 @@
 						e.preventDefault();
 						if (!article) return;
 						const next = { ...article, tags: parseTags(articleTags) };
+						const link =
+							e.submitter?.getAttribute('value') === 'link' && !stop?.articleId && stopId;
+						const stops = link
+							? upsertStop({ ...stop, stopId: link, articleId: next.id, articleEnabled: true })
+							: items.stops;
 						if (
 							change(
-								{ ...items, articles: upsert(items.articles, next) },
-								'Article applied to the draft.',
+								{ ...items, articles: upsert(items.articles, next), stops },
+								link ? 'Article applied. It opens at this step.' : 'Article applied to the draft.',
 								'Articles'
 							)
 						)
@@ -644,6 +793,7 @@
 					{/if}
 					<label class="studio-field"
 						><span>Title (required)</span><input
+							bind:this={draftField}
 							bind:value={article.title}
 							maxlength="160"
 							required
@@ -722,6 +872,11 @@
 					{/each}
 					<div class="studio-actions">
 						<button type="submit" class="studio-button btn-primary">Apply article</button>
+						{#if stopId && !stop?.articleId}
+							<button type="submit" value="link" class="studio-button">
+								<BookOpen aria-hidden="true" /> Apply and open at this step
+							</button>
+						{/if}
 						<button type="button" class="studio-button" onclick={cancelEdit}>Cancel</button>
 					</div>
 					{@render feedback('Articles')}
@@ -849,7 +1004,11 @@
 						>
 					{/if}
 					<label class="studio-field"
-						><span>Caption</span><textarea bind:value={media.caption} maxlength="1000" rows="2"
+						><span>Caption</span><textarea
+							bind:this={draftField}
+							bind:value={media.caption}
+							maxlength="1000"
+							rows="2"
 						></textarea></label
 					>
 					<label class="studio-field"
@@ -969,7 +1128,7 @@
 						if (
 							change(
 								{ ...items, annotations: upsert(items.annotations, { ...annotation, tags }) },
-								'Annotation applied to the draft.',
+								'Annotation applied.',
 								'Annotations'
 							)
 						) {
@@ -986,6 +1145,7 @@
 					{@render placement()}
 					<label class="studio-field"
 						><span>Title (required)</span><input
+							bind:this={draftField}
 							bind:value={annotation.title}
 							oninput={() => (previewing = true)}
 							maxlength="160"
@@ -1444,7 +1604,7 @@
 			{/if}
 		</details>
 	{/if}
-	<details class="studio-group">
+	<details class="studio-group" bind:this={defaultsDisclosure}>
 		<summary class="studio-glyph-summary"
 			><Sliders aria-hidden="true" /><span>Library defaults and source</span></summary
 		>

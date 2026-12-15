@@ -1675,9 +1675,6 @@
 									Changes to this draft save automatically.
 								{/if}
 								Saved drafts are not public. The editorial team and people with access to the edition can view them.
-								<a class="link link-hover" href={resolve('/documentation/authoring-drafts')}>
-									Authoring guide</a
-								>
 							</p>
 							<label class="form-control">
 								<span class="label-text mb-1 font-semibold">Title</span>

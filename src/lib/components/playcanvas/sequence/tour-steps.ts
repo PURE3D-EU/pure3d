@@ -145,6 +145,7 @@ export function pruneTourReferences(document: SequenceDocument): SequenceDocumen
 		sourceActions: document.sourceActions?.filter(({ instanceId }) => instanceIds.has(instanceId)),
 		stops: document.stops.map((step) => ({
 			...step,
+			map: step.map && instanceIds.has(step.map.instanceId) ? step.map : undefined,
 			objects: step.objects && keepObjects(step.objects),
 			modelTagOverrides: step.modelTagOverrides && keepObjects(step.modelTagOverrides),
 			visual: keepVisual(step.visual),

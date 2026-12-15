@@ -1,4 +1,4 @@
-import { getVoyagerResourceRoot } from '$lib/utils/asset-urls';
+import { base } from '$app/paths';
 import type { Application, Asset, Texture } from 'playcanvas';
 import type { SequenceIbl } from './svx-visual';
 
@@ -49,7 +49,7 @@ export function createStageIbl(
 				index = settings.index;
 				onerror(false);
 				const filename = files[index];
-				const source = load(`${getVoyagerResourceRoot('0.67.0')}images/${filename}`, filename);
+				const source = load(`${base}/voyager/0.67.0/images/${filename}`, filename);
 				entry = source;
 				void source.result
 					.then(({ resource }) => {

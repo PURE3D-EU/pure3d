@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { pb } from '$lib/database/client';
 	import { safeContentImageUrl } from '$lib/utils/content-components';
 	let {
 		src = $bindable(''),
@@ -45,6 +44,8 @@
 		if (!showLibrary) return;
 		error = '';
 		try {
+			const { pb } = await import('$lib/database/client');
+			if (!active) return;
 			const assets = await pb.collection('content_assets').getFullList({ sort: '-created' });
 			if (active)
 				library = assets

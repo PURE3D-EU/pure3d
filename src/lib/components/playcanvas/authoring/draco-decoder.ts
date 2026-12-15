@@ -1,10 +1,6 @@
-import { DEFAULT_VOYAGER_VERSION, getVoyagerResourceRoot } from '$lib/utils/asset-urls';
+import jsUrl from 'three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js?url';
+import wasmUrl from 'three/examples/jsm/libs/draco/gltf/draco_decoder.wasm?url';
 
 export function configureAuthoringDraco(pc: typeof import('playcanvas')) {
-	const root = `${getVoyagerResourceRoot(DEFAULT_VOYAGER_VERSION)}js/draco/`;
-	pc.dracoInitialize({
-		jsUrl: `${root}draco_wasm_wrapper.js`,
-		wasmUrl: `${root}draco_decoder.wasm`,
-		lazyInit: true
-	});
+	pc.dracoInitialize({ jsUrl, wasmUrl, lazyInit: true });
 }

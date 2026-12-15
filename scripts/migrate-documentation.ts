@@ -11,6 +11,7 @@
 
 import PocketBase from 'pocketbase';
 import { setupCms } from './cms-schema';
+import { authoringDrafts } from './guide-pages';
 const PB_URL = process.env.POCKETBASE_URL || 'http://pocketbase:8090';
 const ADMIN_EMAIL =
 	process.env.POCKETBASE_ADMIN_EMAIL || process.env.PB_ADMIN_EMAIL || 'admin@admin.local';
@@ -298,7 +299,8 @@ const SEED_PAGES = [
 <li><strong>Complete paradata</strong> — Transparent documentation of modelling decisions</li>
 </ul>
 <p>We encourage prospective authors to review existing editions before starting their own submissions. For submission guidelines, see the <a href="/documentation/submission">Submission Guidelines</a>.</p>`
-	}
+	},
+	{ ...authoringDrafts, content: authoringDrafts.body }
 ];
 
 async function seedDocumentationPages() {
@@ -314,17 +316,12 @@ async function seedDocumentationPages() {
 	}
 
 	for (const page of SEED_PAGES) {
-		// Check if page with this slug already exists
-		try {
-			const existing = await apiRequest(
-				`/api/collections/content/records?filter=${encodeURIComponent(`layout = "guide" && slug = "${page.slug}"`)}&fields=id,slug`
-			);
-			if (existing.items && existing.items.length > 0) {
-				console.log(`  "${page.title}" (${page.slug}) already exists, skipping`);
-				continue;
-			}
-		} catch {
-			// Collection might be empty, continue
+		const existing = await apiRequest(
+			`/api/collections/content/records?filter=${encodeURIComponent(`layout = "guide" && slug = "${page.slug}"`)}&fields=id,slug`
+		);
+		if (existing.items.length > 0) {
+			console.log(`  "${page.title}" (${page.slug}) already exists, skipping`);
+			continue;
 		}
 
 		const { content, ...fields } = page;

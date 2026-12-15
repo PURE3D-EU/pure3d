@@ -1,4 +1,3 @@
-import { getEditionRoot } from '$lib/utils/asset-urls';
 import {
 	loadKompakktScene,
 	resolveKompakktResource
@@ -30,6 +29,7 @@ export const demoAssets: DemoAsset[] = [
 			'Alice Bordignon and Davide Domenici · University of Bologna · https://pure3d.eu/editions/6uo0xp24uoruesr. Public metadata: CC BY, attribution required (version not specified). Original model and authored SVX content remain remote; not redistributed.',
 		edition: codexEdition,
 		async resolve() {
+			const { getEditionRoot } = await import('$lib/utils/asset-urls');
 			const signal = AbortSignal.timeout(30_000);
 			const scene = await loadKompakktScene(
 				getEditionRoot(codexEdition.collection, codexEdition.edition),
@@ -123,11 +123,47 @@ export const demoAssets: DemoAsset[] = [
 		credit:
 			'Nina Steuermann and Lena Reichel · public PURE3D edition 13/1. Streamed from the original publication; not redistributed.',
 		async resolve() {
+			const { getEditionRoot } = await import('$lib/utils/asset-urls');
 			const signal = AbortSignal.timeout(30_000);
 			const scene = await loadKompakktScene(getEditionRoot(13, 1), 'scene.svx.json', {}, signal);
 			const model = scene.models[0];
 			const url = await resolveKompakktResource(model, scene.directory, {}, signal);
 			return { url, filename: decodeURIComponent(new URL(url).pathname.split('/').pop() || '') };
+		}
+	},
+	{
+		id: 'supersplat-623a62c9',
+		kind: 'splat',
+		name: 'Ancient Pillar',
+		credit:
+			'Kirill Mitsurov (don_siamese) · https://superspl.at/scene/623a62c9 · CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Original capture streamed from SuperSplat with an upright display transform and a new camera path.',
+		async resolve() {
+			return {
+				url: 'https://d28zzqy0iyovbz.cloudfront.net/623a62c9/v1/meta.json',
+				filename: 'meta.json'
+			};
+		}
+	},
+	{
+		id: 'northumberland-road',
+		kind: 'mesh',
+		name: 'The Battle at 25 Northumberland Road',
+		credit:
+			'Susan Schreibman, Kelly Gillikin Schoueri, John Kaulakis, Luca Moine and Sandra Martinez Bohme · https://pure3d.eu/editions/9jg8xfo1rdqesyz · All rights reserved.',
+		async resolve() {
+			const { getEditionAssetUrl } = await import('$lib/utils/asset-urls');
+			return { url: getEditionAssetUrl(1, 1, '25north_map.glb'), filename: '25north_map.glb' };
+		}
+	},
+	{
+		id: 'studio-orrery',
+		kind: 'mesh',
+		name: 'Clockwork orrery',
+		credit:
+			'PURE3D Studio · Original animated demonstration. Orbital periods and proportions are illustrative.',
+		async resolve() {
+			const { base } = await import('$app/paths');
+			return { url: base + '/studio-media/orrery.glb', filename: 'orrery.glb' };
 		}
 	},
 	{

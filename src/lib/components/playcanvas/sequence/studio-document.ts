@@ -32,7 +32,12 @@ export function catalogueAsset(id: string) {
 }
 export const isLocalAssetId = (id: string) => /^local-(glb|ply)-[0-9a-f]{64}$/.test(id);
 export const sourceOrientation = (id: string): [number, number, number] | undefined =>
-	['supersplat-4a6133a8', 'knock-community-hall', 'supersplat-f6906885'].includes(id)
+	[
+		'supersplat-623a62c9',
+		'supersplat-4a6133a8',
+		'knock-community-hall',
+		'supersplat-f6906885'
+	].includes(id)
 		? [0, 0, 180]
 		: undefined;
 
@@ -235,7 +240,12 @@ export function exportStudioArchive(archive: StudioArchive, scope?: EditionDraft
 	);
 	const link = document.createElement('a');
 	link.href = url;
-	link.download = 'pure3d-scene-sequence.json';
+	const name = archive.sequence.title
+		.normalize('NFC')
+		.replace(/[^\p{L}\p{M}\p{N} _-]+/gu, ' ')
+		.trim()
+		.replace(/\s+/g, ' ');
+	link.download = `${name || 'pure3d-scene-sequence'}.json`;
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

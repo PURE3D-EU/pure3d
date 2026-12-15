@@ -2,7 +2,8 @@
 	import { contentText } from '$lib/utils/content-html';
 	import SafeLink from '$lib/components/ui/SafeLink.svelte';
 	import { ClientResponseError } from 'pocketbase';
-	import { onMount } from 'svelte';
+	import { getContext, onMount, tick } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { pb } from '$lib/database/client';
 	import FloatingSelect from '$lib/components/ui/FloatingSelect.svelte';
@@ -84,6 +85,8 @@
 	let isLoadingRecipients = $state(true);
 	let isSavingRecipient = $state(false);
 	let deletingRecipientId = $state<string | null>(null);
+	const savingStatus = new SvelteSet<string>();
+	const refreshOpenFeedbackCount = getContext<() => Promise<void>>('admin-open-feedback-count');
 	const perPage = 500;
 
 	let hasActiveFilters = $derived(
@@ -263,14 +266,29 @@
 		statusFilter = status;
 	}
 
-	async function updateStatus(item: FeedbackEntry, status: string) {
+	async function updateStatus(item: FeedbackEntry, status: string, trigger?: HTMLButtonElement) {
+		if (savingStatus.has(item.id)) return;
+		savingStatus.add(item.id);
 		try {
-			const updated = await pb.collection('feedback').update(item.id, { status });
+			const updated = await pb
+				.collection('feedback')
+				.update(item.id, { status }, { expand: 'edition' });
+			const restoreFocus = trigger && document.activeElement === trigger;
 			feedback = feedback.map((entry) => (entry.id === item.id ? mapFeedback(updated) : entry));
+			void refreshOpenFeedbackCount();
 			toast.success(`Marked ${statusLabels[status].toLowerCase()}`);
+			if (restoreFocus) {
+				await tick();
+				if (document.activeElement === document.body) {
+					(document.getElementById(`feedback-toggle-${item.id}`) ??
+						document.getElementById('feedback-status-filter'))?.focus();
+				}
+			}
 		} catch (error) {
 			console.error('Failed to update feedback status:', error);
 			toast.error('Failed to update feedback status');
+		} finally {
+			savingStatus.delete(item.id);
 		}
 	}
 
@@ -341,7 +359,14 @@
 				Review submitted feedback from participants and visitors.
 			</p>
 		</div>
-		<button class="btn btn-outline btn-sm" onclick={loadFeedback} disabled={isLoading}>
+		<button
+			class="btn btn-outline btn-sm"
+			onclick={() => {
+				void loadFeedback();
+				void refreshOpenFeedbackCount();
+			}}
+			disabled={isLoading}
+		>
 			{#if isLoading}<span class="loading loading-xs loading-spinner"></span>{/if}
 			Refresh
 		</button>
@@ -498,40 +523,62 @@
 		<div class="space-y-3">
 			{#each visibleFeedback as item (item.id)}
 				<article class="rounded-box border border-base-300 bg-base-100 shadow-sm">
-					<button
-						type="button"
-						class="flex w-full flex-wrap items-center gap-3 p-4 text-left"
-						onclick={() => toggleFeedback(item)}
-					>
-						<div class="min-w-0 flex-1">
-							<div class="flex flex-wrap items-center gap-2">
-								<h2 class="font-semibold">{item.participantName}</h2>
-								<span class="badge badge-outline"
-									>{categoryLabels[item.category] || item.category}</span
-								>
-								<span class="badge badge-outline"
-									>{severityLabels[item.severity] || item.severity}</span
-								>
-								<span class={`badge ${statusBadgeClass(item.status)}`}>
-									{statusLabels[item.status] || item.status}
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
+						<h2 class="min-w-0 flex-auto basis-48">
+							<button
+								id={`feedback-toggle-${item.id}`}
+								type="button"
+								class="w-full cursor-pointer text-left"
+								aria-expanded={expandedId === item.id}
+								aria-controls={expandedId === item.id ? `feedback-details-${item.id}` : undefined}
+								onclick={() => toggleFeedback(item)}
+							>
+								<span class="flex flex-wrap items-center gap-2">
+									<span class="font-semibold break-words">{item.participantName}</span>
+									<span class="badge badge-outline">
+										{categoryLabels[item.category] || item.category}
+									</span>
+									<span class="badge badge-outline">
+										{severityLabels[item.severity] || item.severity}
+									</span>
+									<span class={`badge ${statusBadgeClass(item.status)}`}>
+										{statusLabels[item.status] || item.status}
+									</span>
 								</span>
+								<span class="mt-1 block truncate text-sm text-base-content/60">
+									{item.editionTitle || item.editionUrl || 'No edition linked'}
+								</span>
+							</button>
+						</h2>
+						<div class="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+							<div class="text-sm text-base-content/50">
+								{#if item.created}
+									<time datetime={item.created}>{formatDate(item.created)}</time>
+								{:else}
+									Date unavailable
+								{/if}
 							</div>
-							<p class="mt-1 truncate text-sm text-base-content/60">
-								{item.editionTitle || item.editionUrl || 'No edition linked'}
-							</p>
-						</div>
-						<div class="text-sm text-base-content/50">
-							{#if item.created}
-								<time datetime={item.created}>{formatDate(item.created)}</time>
-							{:else}
-								Date unavailable
+							{#if item.status === 'submitted' || item.status === 'reviewed'}
+								<button
+									type="button"
+									class="btn btn-outline btn-sm aria-disabled:opacity-50"
+									aria-disabled={savingStatus.has(item.id)}
+									onclick={(event) => updateStatus(item, 'resolved', event.currentTarget)}
+								>
+									{savingStatus.has(item.id) ? 'Resolving…' : 'Resolve'}
+									<span class="sr-only">
+										feedback from {item.participantName}{item.created
+											? `, ${formatDate(item.created)}`
+											: ''}
+									</span>
+								</button>
 							{/if}
 						</div>
-					</button>
+					</div>
 
 					{#if expandedId === item.id}
 						{@const replyHref = feedbackReplyHref(item.participantEmail)}
-						<div class="border-t border-base-300 p-4">
+						<div id={`feedback-details-${item.id}`} class="border-t border-base-300 p-4">
 							<div class="mb-4 flex flex-wrap gap-2">
 								{#if item.editionId}
 									<a
@@ -547,6 +594,7 @@
 								{#if item.status !== 'reviewed'}
 									<button
 										class="btn btn-xs btn-info"
+										disabled={savingStatus.has(item.id)}
 										onclick={() => updateStatus(item, 'reviewed')}
 									>
 										Mark reviewed
@@ -555,6 +603,7 @@
 								{#if item.status !== 'resolved'}
 									<button
 										class="btn btn-xs btn-success"
+										disabled={savingStatus.has(item.id)}
 										onclick={() => updateStatus(item, 'resolved')}
 									>
 										Mark resolved
@@ -563,6 +612,7 @@
 								{#if item.status !== 'submitted'}
 									<button
 										class="btn btn-ghost btn-xs"
+										disabled={savingStatus.has(item.id)}
 										onclick={() => updateStatus(item, 'submitted')}
 									>
 										Reopen

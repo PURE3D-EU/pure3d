@@ -1,18 +1,13 @@
 <script lang="ts">
 	import Camera from '~icons/ph/camera';
 	import Cube from '~icons/ph/cube';
-	import Palette from '~icons/ph/palette';
+	import ShadingPicker from '../ShadingPicker.svelte';
 	import Ruler from '~icons/ph/ruler';
 	import Scissors from '~icons/ph/scissors';
 	import Sliders from '~icons/ph/sliders-horizontal';
 	import type { SequenceCamera } from '../sequence-model';
 	import { studioFields } from '../studio-fields.svelte';
-	import type {
-		InspectionClip,
-		InspectionMaterial,
-		ObjectInspection,
-		StepInspection
-	} from './inspection';
+	import type { InspectionClip, ObjectInspection, StepInspection } from './inspection';
 	type ControlEvent<T extends HTMLElement> = Event & { currentTarget: T };
 
 	let {
@@ -122,24 +117,10 @@
 						: 'Choose a resolved mesh to edit materials, slicing or a surface tape.'}
 				</p>
 			{:else}
-				<label class="studio-field text-sm">
-					<span class="studio-glyph-label"><Palette aria-hidden="true" /> Material</span>
-					<select
-						value={effect?.material ?? 'original'}
-						onchange={(event: ControlEvent<HTMLSelectElement>) => {
-							const material = event.currentTarget.value;
-							updateObject({
-								material: material === 'original' ? undefined : (material as InspectionMaterial)
-							});
-						}}
-					>
-						<option value="original">Original</option>
-						<option value="clay">Clay</option>
-						<option value="xray">X-ray</option>
-						<option value="wireframe">Wireframe</option>
-						<option value="normals">Surface normals</option>
-					</select>
-				</label>
+				<ShadingPicker
+					value={effect?.material ?? 'default'}
+					onchange={(mode) => updateObject({ material: mode === 'default' ? undefined : mode })}
+				/>
 				{#if effect?.material === 'wireframe'}
 					<p class="text-sm">
 						Wireframe picks land on visible edges. Switch to Original or Clay to pick anywhere on

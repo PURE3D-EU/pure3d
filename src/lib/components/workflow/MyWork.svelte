@@ -343,12 +343,7 @@
 	class:sandbox-active={activeTab === 'sandboxes'}
 >
 	<div class="mb-6 flex flex-wrap items-start justify-between gap-4">
-		<div>
-			<h2 class="text-2xl font-bold">My Work</h2>
-			<a href={resolve('/documentation/authoring-drafts')} class="link text-sm">
-				Authoring guide
-			</a>
-		</div>
+		<h2 class="text-2xl font-bold">My Work</h2>
 		<div class="flex flex-wrap gap-2">
 			<button
 				type="button"
@@ -363,7 +358,7 @@
 				{/if}
 				{isCreatingSandbox ? 'Creating sandbox…' : 'New private sandbox'}
 			</button>
-			<a href={resolve('/editions/new/workflow')} class="btn btn-primary">Start a new proposal</a>
+			<a href={resolve('/editions/new/workflow')} class="btn btn-accent">Start a new proposal</a>
 		</div>
 	</div>
 

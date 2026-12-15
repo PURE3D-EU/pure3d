@@ -204,8 +204,7 @@
 		if (!stage || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
 		switch (event.key) {
 			case 'Escape':
-				if (readonly) return;
-				stage.cancel();
+				if (!stage.cancel()) return;
 				break;
 			case 'ArrowLeft':
 			case 'ArrowRight':
@@ -254,8 +253,8 @@
 						class="sun-guide"
 						class:disc={guide.id === 'sun-disc'}
 						style:--guide-x={`${guide.x}px`}
-						style:--guide-y={`${guide.y}px`}
-					>{guide.id === 'sun-disc' ? '' : guide.label}</span>
+						style:--guide-y={`${guide.y}px`}>{guide.id === 'sun-disc' ? '' : guide.label}</span
+					>
 				{/each}
 			</div>
 		{/if}
@@ -264,7 +263,9 @@
 				camera={liveCamera}
 				north={frame.environment.north}
 				right={!!overlay || setup}
-				onview={setup && navigation && !picking && !status.loading && stage ? chooseView : undefined}
+				onview={setup && navigation && !picking && !status.loading && stage
+					? chooseView
+					: undefined}
 			/>
 		{/if}
 		<p
@@ -364,11 +365,15 @@
 	}
 
 	#scene-stage.presentation {
-		--reading-shelf: clamp(5.5rem, 23cqh, 8rem);
+		--reading-shelf: 0px;
 		display: grid;
 		place-items: center;
 		container-type: size;
-		background: #181818;
+		background: var(--studio-inset, #181818);
+	}
+
+	#scene-stage.presentation:has(:global(.reading-card)) {
+		--reading-shelf: clamp(5.5rem, 23cqh, 8rem);
 	}
 
 	.aperture {
@@ -433,7 +438,9 @@
 		block-size: 1.1rem;
 		border: 1px solid #fff3bf;
 		background: #ffd378;
-		box-shadow: 0 0 0 0.28rem #ffc05c3b, 0 0 1.1rem 0.25rem #ffb13b8a;
+		box-shadow:
+			0 0 0 0.28rem #ffc05c3b,
+			0 0 1.1rem 0.25rem #ffb13b8a;
 	}
 	canvas.surface-picking {
 		cursor: crosshair;
@@ -522,5 +529,7 @@
 		justify-items: end;
 		z-index: 4;
 	}
-	.presentation .stage-status.beside-compass { inset-inline-end: 4.875rem; }
+	.presentation .stage-status.beside-compass {
+		inset-inline-end: 4.875rem;
+	}
 </style>

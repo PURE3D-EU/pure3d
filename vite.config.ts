@@ -1,5 +1,5 @@
 import { execSync } from 'child_process';
-import { readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import devtoolsJson from 'vite-plugin-devtools-json';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { sveltekit } from '@sveltejs/kit/vite';
@@ -65,6 +65,40 @@ export default defineConfig(({ command, isPreview }) => ({
 						server.config.logger.info(`  ➜  Local:   ${process.env.DEV_PUBLIC_URL}`);
 					};
 				}
+			}
+		},
+		{
+			// A deliberately provisioned, untracked rehearsal copy. Never a production endpoint.
+			name: 'studio-local-preview',
+			apply: 'serve',
+			configResolved(config) {
+				// Exclude raw file paths from Vite's normal file server.
+				config.server.fs.deny.push('**/data/studio-rehearsal/**');
+			},
+			configureServer(server) {
+				const file = 'data/studio-rehearsal/dublin.glb';
+				server.middlewares.use((request, response, next) => {
+					if (request.url !== '/studio-preview/dublin.glb') return next();
+					if (
+						!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(
+							request.socket.remoteAddress ?? ''
+						) ||
+						!/^127\.0\.0\.1(?::\d+)?$/.test(request.headers.host ?? '') ||
+						request.headers['sec-fetch-site'] !== 'same-origin' ||
+						!['GET', 'HEAD'].includes(request.method ?? '') ||
+						!existsSync(file)
+					) {
+						response.writeHead(404).end();
+						return;
+					}
+					response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+					response.setHeader('Cache-Control', 'private, no-store');
+					response.setHeader('Content-Type', 'model/gltf-binary');
+					if (request.method === 'HEAD') return response.end();
+					createReadStream(file)
+						.on('error', () => response.destroy())
+						.pipe(response);
+				});
 			}
 		},
 		sveltekit(),

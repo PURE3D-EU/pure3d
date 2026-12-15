@@ -15,6 +15,28 @@
 
 	let sidebarOpen = $state(false);
 	let submissionCount = $state(0);
+	let openFeedbackCount = $state(0);
+	const adminId = $derived(authStore.globalRole === GlobalRole.Admin ? authStore.appUserId : null);
+	let feedbackCountRequest = 0;
+
+	async function refreshOpenFeedbackCount() {
+		const userId = adminId;
+		if (!userId) return;
+		const request = ++feedbackCountRequest;
+		try {
+			const { totalItems } = await pb.collection('feedback').getList(1, 1, {
+				filter: 'status = "submitted" || status = "reviewed"',
+				fields: 'id'
+			});
+			if (request === feedbackCountRequest && adminId === userId) openFeedbackCount = totalItems;
+		} catch (error) {
+			if (request === feedbackCountRequest)
+				console.error('Could not load open feedback count', error);
+		}
+	}
+
+	setContext('admin-open-feedback-count', refreshOpenFeedbackCount);
+
 	async function refreshSubmissionCount() {
 		if (!authStore.isAuthenticated || authStore.globalRole !== GlobalRole.Admin) return;
 		try {
@@ -31,6 +53,29 @@
 	}
 	afterNavigate(() => {
 		void refreshSubmissionCount();
+		void refreshOpenFeedbackCount();
+	});
+	$effect(() => {
+		openFeedbackCount = 0;
+		if (!adminId) return;
+		let disposed = false;
+		let unsubscribe: (() => Promise<void>) | undefined;
+		void pb
+			.collection('feedback')
+			.subscribe('*', refreshOpenFeedbackCount, { fields: 'id' })
+			.then((cleanup) => {
+				if (disposed) void cleanup();
+				else {
+					unsubscribe = cleanup;
+					void refreshOpenFeedbackCount();
+				}
+			})
+			.catch((error) => console.error('Could not subscribe to open feedback updates', error));
+		return () => {
+			disposed = true;
+			feedbackCountRequest++;
+			void unsubscribe?.();
+		};
 	});
 	onMount(() => {
 		if (!authStore.isAuthenticated || authStore.globalRole !== GlobalRole.Admin) return;
@@ -198,6 +243,13 @@
 										class="ml-auto badge badge-sm badge-neutral"
 										aria-label={`${submissionCount} pending submissions`}>{submissionCount}</span
 									>
+								{:else if item.href === '/admin/feedback' && openFeedbackCount > 0}
+									<span class="ml-auto badge badge-sm badge-neutral" aria-hidden="true">
+										{openFeedbackCount}
+									</span>
+									<span class="sr-only">
+										{openFeedbackCount} open {openFeedbackCount === 1 ? 'submission' : 'submissions'}
+									</span>
 								{/if}
 							</a>
 						</li>

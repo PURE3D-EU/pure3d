@@ -21,12 +21,12 @@
 }
 
 #scene-sequence-studio {
-	--studio-inset: #181818;
-	--studio-panel: #202020;
-	--studio-raised: #272727;
-	--studio-border: #393939;
-	--studio-muted: #bebdbb;
-	--studio-accent: #a7d8bc;
+	--studio-inset: #111518;
+	--studio-panel: #1b2024;
+	--studio-raised: #242b30;
+	--studio-border: #353e44;
+	--studio-muted: #b6c1c6;
+	--studio-accent: #9ce5c5;
 	--studio-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 	--studio-error: #ffc0ad;
 	--studio-split-size: 8px;
@@ -36,8 +36,13 @@
 	grid-template-rows: auto auto minmax(17rem, 1fr) auto;
 	overflow: auto;
 	background: var(--studio-inset);
+	color: #edf2f2;
+	font-family: system-ui, sans-serif;
 	font-size: 0.875rem;
 	line-height: 1.4;
+	accent-color: var(--studio-accent);
+	scrollbar-color: #536169 transparent;
+	scrollbar-width: thin;
 }
 
 #scene-sequence-studio:not([hidden]) {
@@ -111,6 +116,9 @@
 		border-bottom: 1px solid var(--studio-border);
 		background: var(--studio-panel);
 	}
+	.studio-top.standalone-viewer {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
 	.studio-switch,
 	.studio-brand,
 	.studio-actions {
@@ -139,9 +147,18 @@
 	.studio-brand h1 {
 		font-size: 1.125rem;
 		line-height: 1.25;
+		white-space: nowrap;
 	}
 	.studio-brand h1 span {
 		color: var(--studio-accent);
+	}
+	.studio-brand .command-launcher {
+		flex: none;
+		padding-inline: 0.5rem;
+	}
+	.studio-brand .command-launcher svg {
+		width: 1.125rem;
+		height: 1.125rem;
 	}
 	.studio-switch {
 		gap: 0.25rem;
@@ -181,7 +198,8 @@
 		flex-shrink: 0;
 	}
 	.studio-button:hover:not(:disabled) {
-		background: #353535;
+		background: #343e45;
+		border-color: #52616a;
 	}
 	.studio-button[aria-pressed='true'] {
 		background: #294337;
@@ -189,8 +207,8 @@
 		color: #d3efde;
 	}
 	.studio-button.btn-primary {
-		background: #315b45;
-		border-color: #527a63;
+		background: #246048;
+		border-color: #46856a;
 		color: #eef9f3;
 		font-weight: 600;
 	}
@@ -209,8 +227,8 @@
 	}
 	:is(.studio-switch, .tour-panels, .outline-list) .studio-button[aria-pressed='true'] {
 		color: #e4f8ed;
-		background: #294337;
-		border-color: #426650;
+		background: #214437;
+		border-color: #40765f;
 	}
 	:is(.studio-switch, .tour-panels, .outline-list) [aria-pressed='true'] svg {
 		color: var(--studio-accent);
@@ -467,8 +485,44 @@
 		gap: 0.5rem;
 		min-block-size: 2rem;
 	}
-	.studio-check input {
-		accent-color: var(--studio-accent);
+	/* Tailwind Forms draws its own blue tick and focus ring, bypassing accent-color. */
+	input[type='checkbox'] {
+		appearance: auto;
+		box-shadow: none;
+		cursor: pointer;
+		&:disabled {
+			opacity: 0.48;
+			cursor: not-allowed;
+		}
+		@media (forced-colors: none) {
+			appearance: none;
+			display: inline-grid;
+			place-content: center;
+			flex: none;
+			inline-size: 1rem;
+			block-size: 1rem;
+			border: 1px solid #72848c;
+			border-radius: 0.25rem;
+			background: var(--studio-inset);
+			color: var(--sun-accent, var(--studio-accent));
+			&:enabled:hover {
+				border-color: currentColor;
+			}
+			&:is(:checked, :indeterminate) {
+				background: currentColor;
+				border-color: currentColor;
+			}
+			&:is(:checked, :indeterminate)::before {
+				content: '';
+				width: 0.625rem;
+				border-bottom: 2px solid var(--studio-inset);
+			}
+			&:checked:not(:indeterminate)::before {
+				height: 0.375rem;
+				border-left: 2px solid var(--studio-inset);
+				transform: translateY(-1px) rotate(-45deg);
+			}
+		}
 	}
 	.studio-hint {
 		color: var(--studio-muted);
@@ -672,6 +726,30 @@
 	.stage-empty button {
 		pointer-events: auto;
 	}
+	.local-start,
+	.drop-target {
+		background: radial-gradient(ellipse at center, #10171b 5%, #10171be0 33%, transparent 76%);
+		gap: 0.75rem;
+	}
+	.local-start h2,
+	.drop-target h2 {
+		font-size: clamp(1.125rem, 3cqi, 1.625rem);
+		letter-spacing: -0.035em;
+	}
+	.local-start .studio-button {
+		padding: 0.625rem 1.25rem;
+	}
+	.drop-target {
+		z-index: 3;
+		outline: 2px dashed var(--studio-accent);
+		outline-offset: -0.75rem;
+		background: #11291fed;
+	}
+	@container (width < 24rem) {
+		.local-start {
+			gap: 0.375rem;
+		}
+	}
 	.stage-empty > svg {
 		width: 2rem;
 		height: 2rem;
@@ -839,6 +917,24 @@
 		.studio-brand h1 {
 			font-size: 1rem;
 		}
+		.studio-top:has(#standalone-files) .studio-brand > div {
+			flex: 1;
+		}
+		#standalone-files {
+			display: grid;
+			grid-template-columns: auto auto;
+			grid-template-areas: 'open download' 'draft draft';
+			gap: 0 0.375rem;
+		}
+		#standalone-files .draft-marker {
+			justify-self: center;
+			font-size: 0.6875rem;
+			white-space: nowrap;
+		}
+		#standalone-files .studio-button:not(dialog *) {
+			min-inline-size: 2.5rem;
+			min-block-size: 2.5rem;
+		}
 		.studio-menu {
 			position: fixed;
 			inset: 3.5rem 0.5rem auto auto;
@@ -931,8 +1027,7 @@
 			padding-inline: 0.375rem;
 		}
 		.studio-switch button {
-			flex-direction: column;
-			gap: 0.125rem;
+			gap: 0.25rem;
 		}
 		.studio-status [data-studio-tip-caption] {
 			display: none;
@@ -963,5 +1058,151 @@
 @media (any-pointer: coarse) {
 	#scene-sequence-studio {
 		--studio-split-size: 12px;
+	}
+}
+
+/* Preserve the running stage and each panel's editor state while removing them from tab order. */
+#scene-sequence-studio.stage-focused {
+	grid-template-rows: auto minmax(0, 1fr);
+	scroll-padding-top: 0;
+	.studio-top,
+	.studio-jumps,
+	.studio-outline,
+	.studio-inspector,
+	.studio-workspace > .studio-splitter,
+	.studio-timeline,
+	.studio-status {
+		display: none;
+	}
+	.studio-banner {
+		grid-row: 1;
+	}
+	.studio-workspace {
+		grid-row: 2;
+		grid-template: 'stage' minmax(0, 1fr) / minmax(0, 1fr);
+	}
+	.studio-viewport {
+		block-size: auto;
+	}
+	.stage-head,
+	.stage-foot {
+		padding-block: 0.375rem;
+	}
+	.stage-foot {
+		padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+	}
+	.stage-focus-toggle {
+		white-space: nowrap;
+	}
+	@container (width < 26rem) {
+		.stage-head .overline {
+			display: none;
+		}
+	}
+	/* On a short landscape screen, share one row rather than shrinking the 16:9 view twice. */
+	@media (min-width: 44rem) and (max-height: 30rem) {
+		.studio-viewport:has(#scene-stage.presentation) {
+			grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) fit-content(50%);
+			.stage-foot {
+				grid-area: 1 / 2;
+				border-top: 0;
+			}
+			.stage-space {
+				grid-column: 1 / -1;
+			}
+			.stage-head [data-studio-tip-caption] {
+				display: none;
+			}
+		}
+	}
+}
+
+/* Keep the inspector compact without shrinking the presentation transport or touch targets. */
+#scene-sequence-studio .studio-inspector {
+	container-type: inline-size;
+	#tour-step-editor {
+		padding-top: 0;
+		border: 0;
+		gap: 7px;
+		.segment .studio-button {
+			padding: 4px 1px;
+			gap: 4px;
+			white-space: nowrap;
+			font-size: 12px;
+		}
+		.step-actions .studio-button {
+			padding: 4px;
+		}
+		.pair .studio-button {
+			padding: 4px;
+		}
+		.studio-group > summary {
+			min-block-size: 26px;
+		}
+	}
+	#scene-visual-inspector {
+		padding: 0;
+		gap: 6px;
+	}
+	#scene-visual-inspector .studio-group {
+		padding-top: 6px;
+	}
+	#scene-visual-inspector .studio-glyph-summary {
+		min-block-size: 26px;
+	}
+	#scene-environment-inspector .stage-row .studio-button {
+		padding: 4px;
+	}
+	.capture-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 4px;
+		font-size: 12px;
+		p {
+			grid-column: 1/-1;
+		}
+		.studio-check {
+			gap: 6px;
+			overflow-wrap: anywhere;
+		}
+	}
+	:is(#tour-step-editor, #scene-environment-inspector) {
+		.studio-field {
+			gap: 4px;
+		}
+		.studio-group {
+			gap: 7px;
+			padding-top: 8px;
+		}
+		.studio-glyph-summary {
+			font-size: 13px;
+		}
+		.studio-check {
+			font-size: 12px;
+		}
+	}
+}
+@media (pointer: fine) {
+	#scene-sequence-studio .studio-inspector {
+		.studio-panel {
+			padding: 12px;
+			gap: 10px;
+		}
+		:is(#tour-step-editor, #scene-environment-inspector) {
+			:where(.studio-button, .studio-check, .studio-field input, .studio-field select) {
+				min-block-size: 29px;
+			}
+			.studio-field :is(input, select) {
+				padding: 4px 7px;
+				border-radius: 5px;
+			}
+			.studio-button {
+				font-size: 12px;
+			}
+			#inspector-tools button,
+			#shading-picker button {
+				font-size: 11px;
+			}
+		}
 	}
 }

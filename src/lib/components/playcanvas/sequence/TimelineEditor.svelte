@@ -65,6 +65,7 @@
 
 	let {
 		layoutPanes,
+		standalone = false,
 		doc,
 		committed,
 		time,
@@ -85,6 +86,7 @@
 		onopenpanel,
 		onmanualseek
 	}: {
+		standalone?: boolean;
 		layoutPanes: {
 			height: StudioPane;
 			inspectorWidth: StudioPane;
@@ -196,7 +198,8 @@
 	);
 	let reorderId = $state<string | null>(null);
 	let overId = $state<string | null>(null);
-	let pending = $state<{ track: TimelineTrack; at: number } | null>(null);
+	let inspector = $state<ReturnType<typeof TimelineInspector>>();
+	let pending = $state<{ track: TimelineTrack; at: number; clock: string | null } | null>(null);
 	let notice = $state('');
 	let editMessage = $state('');
 	let removeDialog: HTMLDialogElement;
@@ -208,12 +211,14 @@
 	} | null>(null);
 
 	const manualStops = $derived(doc.stops.filter(({ time }) => time === null));
-	let showSteps = $state(untrack(() => manualStops.length > 0));
-	const snapshotView = $derived(showSteps && manualStops.length > 0);
+	// A new scene acquires its first manual stop after this editor has mounted.
+	let showSteps = $state(true);
+	const snapshotView = $derived(showSteps && manualStops.length > 0 && !pendingEdit());
 	const manualStop = $derived(
 		manualStops.find(({ id }) => id === (onmanualseek ? manualStopId : localManualId))
 	);
-	const manualId = $derived(manualStop?.id ?? null);
+	// Playback can change the active stop outside this pane. Never retarget a draft to its clock.
+	const manualId = $derived(pendingEdit() ? (pending?.clock ?? null) : (manualStop?.id ?? null));
 	let cursor = $derived(manualId ? (onmanualseek ? manualTime : localManualTime) : time);
 	// Keep the scale fixed while the last clip on a local clock is being trimmed.
 	let clockDoc = $derived(drag || nudge ? committed : doc);
@@ -345,13 +350,33 @@
 		}
 	}
 
-	function select(track: TimelineTrack, id?: ItemId) {
-		previewKeyId = undefined;
-		selection = { track, id };
+	export function pendingEdit(): string | undefined {
+		return inspector?.pendingEdit();
+	}
+
+	export function reviewPending(): void {
+		if (!pendingEdit()) return;
+		notice = 'Apply or discard your changes before switching timeline items.';
+		void tick().then(() => inspector?.reviewPending());
+	}
+
+	function discardPlacement() {
+		inspector?.clearDraft();
 		pending = null;
 		notice = '';
+	}
+
+	function select(track: TimelineTrack, id?: ItemId, applied = false) {
+		if (!applied && pendingEdit()) {
+			reviewPending();
+			return false;
+		}
+		discardPlacement();
+		previewKeyId = undefined;
+		selection = { track, id };
 		const instance = instanceFor(doc, track);
 		if (instance && instance.id !== selectedInstanceId) onselectinstance(instance.id);
+		return true;
 	}
 
 	function useClock(id: string | null, at = 0) {
@@ -387,8 +412,7 @@
 	}
 
 	function visit(item: TimelineItem) {
-		select(selection.track, item.id);
-		scrub(item.start);
+		if (select(selection.track, item.id)) scrub(item.start);
 	}
 
 	function commitTime(input: HTMLInputElement) {
@@ -444,14 +468,14 @@
 
 	function add(track: TimelineTrack, at = insertion) {
 		if (manualId && track.kind !== 'story' && track.kind !== 'audio') return;
-		select(track);
+		if (!select(track)) return;
 		if (track.kind === 'camera') {
 			oncapturecamera(at);
 			selection = { track, id: at };
 			return;
 		}
 		if (track.kind === 'audio' || track.kind === 'story' || track.kind === 'animation') {
-			pending = { track, at };
+			pending = { track, at, clock: manualId };
 			return;
 		}
 		if (track.kind === 'stops') {
@@ -498,6 +522,7 @@
 	}
 
 	function addManualStop() {
+		if (pendingEdit()) return reviewPending();
 		const stop: SequenceStop = {
 			id: crypto.randomUUID(),
 			label: `Stop ${doc.stops.length + 1}`,
@@ -563,6 +588,10 @@
 	}
 
 	function writeCue(cue: SequenceAudioClip | SequenceStoryClip, input?: HTMLInputElement) {
+		if (pending?.clock && !manualStops.some(({ id }) => id === pending?.clock)) {
+			notice = 'The original stop clock is no longer available.';
+			return;
+		}
 		const success =
 			'title' in cue
 				? commit(
@@ -583,7 +612,7 @@
 						},
 						input
 					);
-		if (success && !input) select({ kind: 'title' in cue ? 'story' : 'audio' }, cue.id);
+		if (success && !input) select({ kind: 'title' in cue ? 'story' : 'audio' }, cue.id, true);
 	}
 
 	function writeKey(track: TimelineTrack, id: ItemId, next: TimelineKey, input?: HTMLInputElement) {
@@ -603,7 +632,7 @@
 			) &&
 			!input
 		)
-			select(track, next.time);
+			select(track, next.time, true);
 	}
 
 	function setAnimation(
@@ -615,6 +644,10 @@
 		input?: HTMLInputElement
 	) {
 		if (track.kind !== 'animation') return;
+		if (!instanceFor(doc, track)) {
+			notice = 'The model for this animation is no longer available.';
+			return;
+		}
 		if (item?.start === start && item.end === end) {
 			// A clip property edit is not a range edit. Keep its separator and neighbouring keys.
 			commit(
@@ -643,7 +676,7 @@
 			return;
 		}
 		if (tryEdit(() => writeAnimation(doc, track, item, { start, end, value })))
-			select(track, start);
+			select(track, start, true);
 	}
 
 	function previewRetime(
@@ -652,6 +685,7 @@
 		input: HTMLElement,
 		keepLength = false
 	) {
+		if (pendingEdit()) return reviewPending();
 		const { track, id } = selection;
 		const base = committed;
 		const original = committedItem;
@@ -738,12 +772,12 @@
 
 	function startDrag(event: PointerEvent, track: TimelineTrack, item: TimelineItem) {
 		if (event.button !== 0 || !event.isPrimary) return;
+		if (!select(track, item.id)) return;
 		const target = event.currentTarget as HTMLButtonElement;
 		const handle = (event.target as HTMLElement).dataset.edge;
 		hoverTime = undefined;
 		target.focus({ preventScroll: true });
 		target.setPointerCapture(event.pointerId);
-		select(track, item.id);
 		drag = {
 			owner: target,
 			pointer: event.pointerId,
@@ -797,8 +831,7 @@
 	function itemKey(event: KeyboardEvent, track: TimelineTrack, item: TimelineItem) {
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			select(track, item.id);
-			scrub(item.start);
+			if (select(track, item.id)) scrub(item.start);
 		} else if (event.key === 'Delete' || event.key === 'Backspace') {
 			event.preventDefault();
 			requestRemoval(track, item);
@@ -806,7 +839,7 @@
 			event.preventDefault();
 			const owner = event.currentTarget as HTMLButtonElement;
 			if (nudge?.owner !== owner) {
-				select(track, item.id);
+				if (!select(track, item.id)) return;
 				nudge = { owner, track, item, mode: 'move', range: item };
 			}
 			const direction = event.key === 'ArrowLeft' ? -1 : 1;
@@ -824,6 +857,7 @@
 	}
 
 	function requestRemoval(track: TimelineTrack, item: TimelineItem) {
+		if (pendingEdit()) return reviewPending();
 		const linked =
 			track.kind === 'stops'
 				? [...doc.story, ...doc.audio].filter(({ stopId }) => stopId === item.id).length
@@ -1000,8 +1034,7 @@
 				}}
 				onpointerleave={() => (hoverTime = undefined)}
 				onclick={(event) => {
-					scrub(pointerTime(event));
-					select(track);
+					if (select(track)) scrub(pointerTime(event));
 				}}
 				ondblclick={(event) => add(track, pointerTime(event))}
 			></button>
@@ -1069,6 +1102,7 @@
 {/snippet}
 
 {#snippet viewMenu()}
+	{@const view = snapshotView ? 'steps' : manualId ? `local:${manualId}` : 'main'}
 	<div class="clock">
 		<label for={`${uiId}-clock`}>
 			<span class="visually-hidden">Timeline view</span>
@@ -1076,8 +1110,14 @@
 				id={`${uiId}-clock`}
 				data-studio-tip="Show tour steps, the main sequence or a step’s local clips"
 				class:local={snapshotView || !!manualId}
-				value={snapshotView ? 'steps' : manualId ? `local:${manualId}` : 'main'}
-				onchange={(event) => chooseView(event.currentTarget.value)}
+				value={view}
+				onchange={(event) => {
+					if (pendingEdit()) {
+						event.currentTarget.value = view;
+						return reviewPending();
+					}
+					chooseView(event.currentTarget.value);
+				}}
 			>
 				<option value="steps">Tour steps</option>
 				<option value="main">Main sequence</option>
@@ -1511,6 +1551,8 @@
 		</div>
 		{@render tracksSplitter()}
 		<TimelineInspector
+			bind:this={inspector}
+			{standalone}
 			{doc}
 			{cursor}
 			mainTime={time}
@@ -1526,7 +1568,7 @@
 			label={activeLabel(selection.track)}
 			animationChoices={selectedModel ? (animationClips[selectedModel.id] ?? []) : []}
 			onadd={() => add(selection.track)}
-			oncancel={() => (pending = null)}
+			oncancel={discardPlacement}
 			onvisit={visit}
 			onmanual={() => selectedStop && useClock(selectedStop.id)}
 			onmanualorder={(order) => selectedStop && reorderManualStop(selectedStop.id, order)}

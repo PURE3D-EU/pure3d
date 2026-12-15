@@ -47,9 +47,15 @@ function dollAt(at: SequencePoint, scale: number, yaw: number): SequencePoint {
 	];
 }
 
-export function partnerShowcase() {
+export function partnerShowcase(street = false, start = 'opening') {
 	const doc = createSequence(PARTNER_SHOWCASE_TITLE);
-	doc.duration = 49;
+	// One second per solar hour in Dublin. Hold the street before cutting to the instrument.
+	const night = 71;
+	const clockwork = night + 1;
+	const chimes = clockwork + 1;
+	const closing = chimes + 8;
+	const lastLook = closing + 2;
+	doc.duration = lastLook + 2;
 	const opening = shot([0.38, 3.36, 2.85], [0.08, 0, 0], 38);
 	const close = shot([-0.8, 1.42, 0.88], [-1.12, 0, 0], 37);
 	const doll = shot([0.29, 2.95, 1.62], [0, 0.47, 0.02], 42);
@@ -57,6 +63,23 @@ export function partnerShowcase() {
 	// Keep the low strip above the reading card while retaining all three silhouettes.
 	const table = shot([0.08, 3.45, 5.6], [0, -0.5, 0], 41);
 	const quiet = shot([0.89, 4.44, 3.62], [0.08, -0.57, 0], 41);
+	const pillarView = shot([-6.3, 3.45, -6.2], [2.19, 2.55, 0.33], 43);
+	const dublinLocation = { latitude: 53.337, longitude: -6.237 };
+	const sunlight = {
+		enabled: true,
+		date: '1916-04-26',
+		minutesUTC: 480,
+		castShadows: true,
+		showPath: true,
+		showInReader: true
+	};
+	const dublinView = street
+		? shot([-55, 34, -65], [0, 2, 0], 46)
+		: shot([23, 17, 25], [0, 5, 0], 43);
+	const dublinClose = street
+		? shot([-23, 13, -30], [0, 5, 0], 45)
+		: shot([13, 9, 16], [0, 6, 0], 42);
+	const motion = shot([0.38, 1.96, 3.65], [0, 0.62, 0], 39);
 	doc.camera = opening;
 	doc.cameraKeys = [
 		key(0, opening),
@@ -71,7 +94,18 @@ export function partnerShowcase() {
 		key(30, camera),
 		key(40, table),
 		key(42, table),
-		key(48, quiet)
+		key(47.8, quiet),
+		key(48, pillarView, 'cut'),
+		key(49, pillarView),
+		key(54, shot([-4.15, 3.67, -8.84], [2.19, 2.91, 0.33], 43)),
+		key(55, dublinView, 'cut'),
+		key(56, dublinView),
+		key(67.5, dublinClose, 'ease-in-out'),
+		key(clockwork, motion, 'cut'),
+		key(chimes, motion),
+		key(closing - 0.01, shot([-1.83, 2.66, 2.82], [0, 0.66, 0], 40), 'ease-in-out'),
+		key(closing, quiet, 'cut'),
+		key(lastLook, opening)
 	];
 	Object.assign(doc.environment, {
 		background: '#34271f',
@@ -94,7 +128,19 @@ export function partnerShowcase() {
 			key(30, '#153640'),
 			key(39, '#4a4237'),
 			key(42, '#4a4237'),
-			key(47.5, '#251f20')
+			key(47.5, '#251f20'),
+			key(48, '#24251a', 'cut'),
+			key(55, '#dac4ad', 'cut'),
+			key(56, '#dac4ad'),
+			key(60.5, '#adc9db', 'linear'),
+			key(64, '#aac2d0', 'linear'),
+			key(66.5, '#ebbb92', 'linear'),
+			key(67.5, '#d98567', 'linear'),
+			key(68.5, '#665471', 'linear'),
+			key(69.5, '#263754', 'linear'),
+			key(night, '#172640', 'ease-out'),
+			key(clockwork, '#102f39', 'cut'),
+			key(closing, '#34271f', 'cut')
 		],
 		keyAzimuth: [key(0, -30), key(7, 68), key(17, -34), key(28, -63), key(40, 50), key(48, -22)],
 		keyElevation: [key(0, 60), key(7, 27), key(17, 58), key(28, 42), key(40, 66), key(48, 48)],
@@ -104,8 +150,24 @@ export function partnerShowcase() {
 			key(17, 0.78),
 			key(28, 0.82),
 			key(40, 0.72),
-			key(48, 0.55)
-		]
+			key(48, 0.55),
+			key(55, 0.82, 'cut'),
+			key(65, 0.82),
+			key(67.5, 0.73, 'linear'),
+			key(69, 0.63, 'linear'),
+			key(night, 0.55, 'ease-out'),
+			key(clockwork, 0.9, 'cut'),
+			key(closing, 0.62, 'cut')
+		],
+		exposure: [
+			key(0, 1),
+			key(55, 1.35, 'cut'),
+			key(66, 1.35),
+			key(night, 1.15, 'ease-in-out'),
+			key(clockwork, 1, 'cut')
+		],
+		location: [key(0, null), key(55, dublinLocation), key(clockwork, null)],
+		sun: [key(0, null), key(55, sunlight), key(clockwork, null)]
 	};
 
 	const codex = createSequenceInstance(
@@ -200,14 +262,104 @@ export function partnerShowcase() {
 			key(40, point(0.225, 0.225, 0.225))
 		]
 	};
-	doc.instances = [codex, baby, guest];
+	// Separate scenes share one ruler. Hard cuts keep unrelated coordinate systems apart.
+	doc.sunTimeKeys = [
+		key(56, Date.UTC(1916, 3, 26, 8)),
+		key(night, Date.UTC(1916, 3, 26, 23), 'linear')
+	];
+	codex.tracks.visible?.push(key(48, false), key(closing, true));
+	const chapter = (id: string, asset: string, name: string, start: number, end: number) => {
+		const item = createSequenceInstance(id, { kind: 'catalogue', id: asset }, name);
+		item.baseline.visible = false;
+		item.tracks.visible = [key(0, false), key(start, true), key(end, false)];
+		return item;
+	};
+	const pillar = chapter('pillar', 'supersplat-623a62c9', 'Ancient Pillar', 48, 55);
+	const road = chapter(
+		'street',
+		street ? 'studio-local-street' : 'northumberland-road',
+		street ? 'Clanwilliam House and surroundings' : '25 Northumberland Road',
+		55,
+		clockwork
+	);
+	const orrery = chapter('instrument', 'studio-orrery', 'Clockwork orrery', clockwork, closing);
+	orrery.tracks.animation = [
+		key(clockwork, { clip: 'Clockwork', speed: 1, offset: 0, loop: true })
+	];
+	doc.instances = [codex, baby, guest, pillar, road, orrery];
+	// The older house defaults to metallic surfaces, which read black without its Voyager reflections.
+	if (!street) doc.visual = { materials: { street: { metalness: 0 } } };
+	// Open the direct Dublin demo with the same study ready to edit in Scene setup.
+	// Every affected timeline track has an explicit initial key, so playback stays identical.
+	if (start === 'dublin') {
+		codex.baseline.visible = false;
+		road.baseline.visible = true;
+		doc.camera = dublinView;
+		Object.assign(doc.environment, {
+			location: dublinLocation,
+			sun: sunlight,
+			background: '#dac4ad',
+			ambient: 0.82,
+			exposure: 1.35
+		});
+	}
+	doc.audio = [
+		{
+			id: 'chimes',
+			stopId: 'motion',
+			start: chimes,
+			end: closing,
+			mode: 'spatial',
+			instanceId: 'instrument',
+			position: [-1.22, 0.52, 0],
+			radius: 3,
+			url: 'https://pure3d.eu/studio-media/bell.wav',
+			volume: 0.75,
+			loop: false,
+			credit: 'Original synthesised sound for PURE3D Studio',
+			transcript: 'Three low chimes from one side of the base.'
+		},
+		{
+			id: 'keys',
+			stopId: 'motion',
+			start: chimes,
+			end: closing,
+			mode: 'spatial',
+			instanceId: 'instrument',
+			position: [1.22, 0.52, 0],
+			radius: 3,
+			url: 'https://pure3d.eu/studio-media/keys.wav',
+			volume: 0.58,
+			loop: false,
+			credit: 'Original synthesised sound for PURE3D Studio',
+			transcript: 'Higher notes answer from the opposite side.'
+		}
+	];
 	doc.stops = [
 		{ id: 'opening', label: 'Let your eye settle', time: 0, mode: 'continue' },
 		{ id: 'fold', label: 'Look closer', time: 7, mode: 'wait' },
 		{ id: 'doll', label: 'Turn the object', time: 17, mode: 'wait' },
 		{ id: 'lens', label: 'Behind the lens', time: 28, mode: 'wait' },
 		{ id: 'comparison', label: 'A table of evidence', time: 40, mode: 'wait' },
-		{ id: 'quiet', label: 'Leave room for another look', time: 48, mode: 'wait' }
+		{ id: 'pillar', label: 'Ancient Pillar', time: 49, mode: 'wait' },
+		{
+			id: 'map',
+			label: 'Place in Maastricht',
+			time: 54,
+			mode: 'wait',
+			map: {
+				instanceId: 'pillar',
+				place: 'Maastricht',
+				latitude: 50.8497,
+				longitude: 5.6909,
+				heading: 34,
+				scale: 3
+			}
+		},
+		{ id: 'dublin', label: 'Dublin in sunlight', time: 56, mode: 'wait' },
+		{ id: 'night', label: 'Dublin after dark', time: night, mode: 'wait' },
+		{ id: 'motion', label: 'Clockwork and sound', time: chimes, mode: 'wait' },
+		{ id: 'quiet', label: 'Leave room for another look', time: lastLook, mode: 'wait' }
 	];
 	const storyBeats = [
 		[
@@ -251,14 +403,81 @@ export function partnerShowcase() {
 			'Pull back. <strong>Compare attention, not scale.</strong> The guest camera changes to clay to emphasise its form. These objects share a frame, not a collection, common scale or history.'
 		],
 		[
+			'pillar',
+			48,
+			53.99,
+			'A pillar made of light',
+			'Orbit the pillar. A million overlapping Gaussian splats hold the colour and light of the original photographs.',
+			'Orbit the stone. Over a million Gaussian splats hold the colour and light of the original photographs.'
+		],
+		[
+			'map',
+			54,
+			55,
+			'A change of place',
+			'Open the 3D map to try this pillar in Maastricht. Its position and size are illustrative.',
+			'Try <strong>North up / top</strong> and <strong>Pitch map</strong>. Maastricht is an illustrative setting for this capture.'
+		],
+		[
+			'dublin',
+			55,
+			night,
+			'The Battle at 25 Northumberland Road',
+			street
+				? 'Select Next to watch the shadows move across Clanwilliam House and the surrounding streets from morning to night.'
+				: 'Select Next to watch the shadows move across the Dublin house from morning to night.',
+			'<strong>Next</strong> runs the sun study from 08:00 to 23:00 UTC on 26 April 1916, then pauses. Location and north are approximate.'
+		],
+		[
+			'night',
+			night,
+			clockwork,
+			'Dublin after dark',
+			'Explore the street at 23:00 UTC. The night lighting is illustrative. Select Next for Clockwork and sound.',
+			'Explore the street at <strong>23:00 UTC</strong>. The night lighting is illustrative. Select <strong>Next</strong> for Clockwork and sound.'
+		],
+		[
+			'motion',
+			clockwork,
+			closing,
+			'A mechanism you can hear',
+			'Enable audio, then select Next. Listen on headphones as the low and high notes answer each other.',
+			'<strong>Enable audio</strong>, then select <strong>Next</strong>. Orbit the moving orrery to hear chimes from opposite sides of its base.'
+		],
+		[
 			'quiet',
-			46.5,
-			49,
+			closing,
+			doc.duration,
 			'Where would you look next?',
 			'The stage settles on the manuscript. Open Tour, select the last camera key in the timeline and make your own closing view.',
-			'The stage settles on the manuscript. In <strong>Tour</strong>, select the last camera key in the timeline and make your own closing view. Save a local draft; nothing is published.'
+			'In <strong>Tour</strong>, change the last camera key. What would you show if the reader could hear an archival voice at each location?'
 		]
 	] as const;
+	const pillarSource = {
+		source: 'https://superspl.at/scene/623a62c9',
+		citation:
+			'Ancient Pillar by Kirill Mitsurov (don_siamese). CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/ · New viewpoint and placement.'
+	};
+	const dublinSource = {
+		source: 'https://pure3d.eu/editions/9jg8xfo1rdqesyz',
+		citation: street
+			? 'Private Clanwilliam House study with reduced textures. Related public edition linked separately. All rights reserved.'
+			: 'Susan Schreibman, Kelly Gillikin Schoueri, John Kaulakis, Luca Moine and Sandra Martinez Bohme. All rights reserved.'
+	};
+	const sources: Record<string, { source?: string; citation?: string }> = {
+		opening: { source: codexSource, citation: codexCredit },
+		fold: { source: codexSource, citation: codexCredit },
+		doll: { source: dollSource, citation: dollCredit },
+		lens: { source: cameraSource, citation: cameraCredit },
+		pillar: pillarSource,
+		map: pillarSource,
+		dublin: dublinSource,
+		night: dublinSource,
+		motion: {
+			citation:
+				'Original PURE3D Studio animation and synthesised chimes. Illustrative proportions and motion.'
+		}
+	};
 	doc.story = storyBeats.map(([id, start, end, title, text, html]) => ({
 		id: `${id}-story`,
 		stopId: id,
@@ -267,22 +486,7 @@ export function partnerShowcase() {
 		title,
 		text,
 		html: `<p>${html}</p>`,
-		source:
-			id === 'doll'
-				? dollSource
-				: id === 'lens'
-					? cameraSource
-					: id === 'comparison'
-						? undefined
-						: codexSource,
-		citation:
-			id === 'doll'
-				? dollCredit
-				: id === 'lens'
-					? cameraCredit
-					: id === 'comparison'
-						? undefined
-						: codexCredit
+		...sources[id]
 	}));
 	doc.inspection = {
 		byStop: { comparison: { objects: { 'guest-camera': { material: 'clay' } } } }
@@ -316,10 +520,10 @@ export function partnerShowcase() {
 			},
 			{
 				id: 'studio-notes',
-				title: 'Make another ending',
-				lead: 'The sequence is editable, not a recording.',
-				text: 'Open Tour and select 48 seconds on the timeline. Frame a different ending and capture a camera key. In the step list, try a new story or move the last pause. The same document drives the stage and reader. All draft saves are local.',
-				html: `<p>Open <strong>Tour</strong> and go to 48 seconds on the timeline. Frame a different ending and record a new camera key. Use the step list beside it to link your own article or change when the tour pauses.</p><p>Look back at the <a href="${codexSource}">Codex Cospi</a>, <a href="${dollSource}">Baby Doll</a> and <a href="${cameraSource}">guest camera</a> sources. The display scale, light and spacing in this tour are editorial choices.</p>`,
+				title: 'What could the next edition do?',
+				lead: 'Try another ending or sketch a new research question.',
+				text: 'Open Tour and select the last step. Frame a different ending and capture a camera key. In the step list, try a new story or move the last pause. Future studies could compare two reconstructions at surveyed coordinates or link oral histories to locations. Draft saves stay local.',
+				html: `<p>Open <strong>Tour</strong> and select the last step. Frame a different ending and record a new camera key. Use the step list beside it to link your own article or change when the tour pauses.</p><p><strong>Future studies</strong> could compare two reconstructions at surveyed coordinates or bring oral histories back to the places where they were recorded.</p><p>Look back at the <a href="${codexSource}">Codex Cospi</a>, <a href="${dollSource}">Baby Doll</a> and <a href="${cameraSource}">guest camera</a> sources. The display scale, light and spacing in this tour are editorial choices.</p>`,
 				mediaIds: []
 			}
 		],
@@ -373,6 +577,10 @@ export function partnerShowcase() {
 			{ stopId: 'doll', visibleTags: ['Doll'] },
 			{ stopId: 'lens', visibleTags: ['Camera'] },
 			{ stopId: 'comparison', visibleTags: ['Doll', 'Camera', 'Table'] },
+			...['pillar', 'map', 'dublin', 'night', 'motion'].map((stopId) => ({
+				stopId,
+				visibleTags: []
+			})),
 			{ stopId: 'quiet', articleId: 'studio-notes', placement: 'side', visibleTags: [] }
 		]
 	};

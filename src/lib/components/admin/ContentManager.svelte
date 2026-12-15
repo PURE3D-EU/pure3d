@@ -446,9 +446,10 @@
 					}}>← Content library</button
 				>
 				<div class="flex gap-3">
-					{#if selected}<a class="btn btn-outline" href={`${base}${contentPath(selected)}`}
-							>Preview</a
-						>{/if}<button class="btn btn-primary" disabled={saving || !dirty} onclick={save}
+					{#if selected.layout !== 'guide' || selected.isPublished}
+						<a class="btn btn-outline" href={`${base}${contentPath(selected)}`}>Preview</a>
+					{/if}
+					<button class="btn btn-primary" disabled={saving || !dirty} onclick={save}
 						>{saving ? 'Saving…' : 'Save changes'}</button
 					>
 				</div>
@@ -509,6 +510,14 @@
 					>
 					<div>
 						<h2 class="mb-3 text-sm font-medium">Page content</h2>
+						{#if selected.layout === 'guide' && selected.slug === 'documentation'}
+							<p class="mb-3 text-sm">
+								The first information callout is the banner. Its opening H3 labels the guide
+								tab. In the first Action links block, the primary link is for visitors and the
+								secondary link is for signed-in readers. Further actions appear for everyone.
+								The first two-column block holds the introduction and checklist.
+							</p>
+						{/if}
 						{#key selected?.id || 'new'}<RichTextEditor
 								content={body}
 								minHeight="450px"

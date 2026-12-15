@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ShadingPicker from '../ShadingPicker.svelte';
 	import Aperture from '~icons/ph/aperture';
 	import Camera from '~icons/ph/camera';
 	import Cube from '~icons/ph/cube';
@@ -21,11 +22,13 @@
 	import type { SequenceLight } from './lights';
 
 	let {
+		allowIbl = true,
 		visual,
 		instances = [],
 		onchange,
 		onlivechange
 	}: {
+		allowIbl?: boolean;
 		visual?: SequenceVisual;
 		instances?: readonly {
 			id: string;
@@ -41,8 +44,7 @@
 		visual?.ibl ?? { index: 0, enabled: false, intensity: 1, rotation: [0, 0, 0] }
 	);
 	const axes = ['X', 'Y', 'Z'] as const;
-	const shaderModes = ['default', 'clay', 'xray', 'normals', 'wireframe'] as const;
-	const shaderNames = ['Textured', 'Clay', 'X ray', 'Normals', 'Wireframe'];
+	const groups = $props.id();
 	const pitchBounds = [
 		['minPitch', 'Minimum pitch'],
 		['maxPitch', 'Maximum pitch'],
@@ -105,14 +107,12 @@
 </script>
 
 <section id="scene-visual-inspector" class="studio-panel">
-	<h3 class="studio-glyph-title"><Cube aria-hidden="true" /> Scene rendering</h3>
-	<p class="studio-hint">
-		These settings affect the native stage. Camera framing, background colour, floor and grid
-		visibility remain in the main scene controls.
-	</p>
+	<div class="studio-glyph-label"><Cube aria-hidden="true" /> Mesh shading</div>
+	<ShadingPicker value={visual?.shader ?? 'default'} onchange={(mode) => edit('shader', mode)} />
 	{#if error}<p class="studio-error" role="status">{error}</p>{/if}
-	<details class="studio-group">
-		<summary class="studio-glyph-summary"><Image aria-hidden="true" /><span>Backdrop and shading</span></summary>
+	<details class="studio-group" name={groups}>
+		<summary class="studio-glyph-summary"><Image aria-hidden="true" /><span>Backdrop</span></summary
+		>
 		<label class="studio-field">
 			<span class="studio-glyph-label"><Image aria-hidden="true" /> Backdrop style</span>
 			<select
@@ -149,19 +149,6 @@
 			/>
 			<span class="studio-glyph-label"><Aperture aria-hidden="true" /> Filmic tone mapping</span>
 		</label>
-		<label class="studio-field">
-			<span class="studio-glyph-label"><Cube aria-hidden="true" /> Mesh shading</span>
-			<select
-				value={visual?.shader ?? 'default'}
-				onchange={(event) =>
-					edit(
-						'shader',
-						shaderModes.find((mode) => mode === event.currentTarget.value)
-					)}
-			>
-				{#each shaderModes as mode, i}<option value={mode}>{shaderNames[i]}</option>{/each}
-			</select>
-		</label>
 		{#if visual?.gridColour}
 			<label class="studio-field">
 				<span class="studio-glyph-label"><Grid aria-hidden="true" /> Grid colour</span>
@@ -181,8 +168,11 @@
 			)}
 		{/if}
 	</details>
-		<details class="studio-group">
-			<summary class="studio-glyph-summary"><Globe aria-hidden="true" /><span>Environment lights (HDR)</span></summary>
+	{#if allowIbl}
+		<details class="studio-group" name={groups}>
+			<summary class="studio-glyph-summary"
+				><Globe aria-hidden="true" /><span>Environment lights (HDR)</span></summary
+			>
 			<p class="studio-hint">
 				The selected map lights and reflects in meshes. It does not replace the backdrop or relight
 				splats.
@@ -230,7 +220,7 @@
 					0.02,
 					Lightbulb
 				)}
-				{#each axes as axis, i}
+				{#each axes as axis, i (axis)}
 					{@render numeric(
 						`Environment rotation ${axis} (°)`,
 						() => ibl.rotation[i],
@@ -247,9 +237,12 @@
 				{/each}
 			{/if}
 		</details>
+	{/if}
 	{#if visual?.floor}
-		<details class="studio-group">
-			<summary class="studio-glyph-summary"><Stack aria-hidden="true" /><span>Floor surface</span></summary>
+		<details class="studio-group" name={groups}>
+			<summary class="studio-glyph-summary"
+				><Stack aria-hidden="true" /><span>Floor surface</span></summary
+			>
 			<label class="studio-check">
 				<input
 					type="checkbox"
@@ -269,7 +262,7 @@
 					1e9,
 					0.01
 				)}
-				{#each axes as axis, i}
+				{#each axes as axis, i (axis)}
 					{@render numeric(
 						`Floor ${axis} (m)`,
 						() => visual!.floor!.position[i],
@@ -315,8 +308,10 @@
 			{/if}
 		</details>
 	{/if}
-	<details class="studio-group">
-		<summary class="studio-glyph-summary"><Camera aria-hidden="true" /><span>Camera optics and navigation</span></summary>
+	<details class="studio-group" name={groups}>
+		<summary class="studio-glyph-summary"
+			><Camera aria-hidden="true" /><span>Camera optics and navigation</span></summary
+		>
 		<label class="studio-check">
 			<input
 				type="checkbox"
@@ -403,7 +398,7 @@
 				motion.
 			</p>
 		{/if}
-		{#each pitchBounds as [key, label]}
+		{#each pitchBounds as [key, label] (key)}
 			{#if visual?.orbit?.[key] !== undefined}
 				{@render numeric(
 					`${label} ${key.endsWith('Distance') ? '(m)' : '(°)'}`,
@@ -417,8 +412,10 @@
 		{/each}
 	</details>
 	{#if visual?.lights?.length}
-		<details class="studio-group">
-			<summary class="studio-glyph-summary"><Sun aria-hidden="true" /><span>Scene lights</span></summary>
+		<details class="studio-group" name={groups}>
+			<summary class="studio-glyph-summary"
+				><Sun aria-hidden="true" /><span>Scene lights</span></summary
+			>
 			<p class="studio-hint">
 				Direct lights change mesh shading. The colour of a splat is baked into the asset. The first
 				two eligible directional or sun lights contribute shadows.
@@ -538,7 +535,7 @@
 						{/if}
 					{/if}
 					{#if light.type === 'directional'}
-						{#each axes as axis, index}
+						{#each axes as axis, index (axis)}
 							{@render numeric(
 								`Direction ${axis}`,
 								() => light.direction[index],
@@ -550,7 +547,7 @@
 							)}
 						{/each}
 					{:else if light.type === 'point'}
-						{#each axes as axis, index}
+						{#each axes as axis, index (axis)}
 							{@render numeric(
 								`Position ${axis} (m)`,
 								() => light.position[index],
@@ -575,8 +572,10 @@
 		</details>
 	{/if}
 	{#if visual?.materials && Object.keys(visual.materials).length}
-		<details class="studio-group">
-			<summary class="studio-glyph-summary"><Palette aria-hidden="true" /><span>Source material overrides</span></summary>
+		<details class="studio-group" name={groups}>
+			<summary class="studio-glyph-summary"
+				><Palette aria-hidden="true" /><span>Source material overrides</span></summary
+			>
 			{#each Object.entries(visual.materials) as [id, settings] (id)}
 				<fieldset class="studio-group">
 					<legend>{modelName(id)}</legend>
@@ -593,7 +592,7 @@
 								/>
 							</label>
 						{/if}
-						{#each ['roughness', 'metalness', 'occlusion'] as key}
+						{#each ['roughness', 'metalness', 'occlusion'] as key (key)}
 							{@const field = key as 'roughness' | 'metalness' | 'occlusion'}
 							{#if settings[field] !== undefined}
 								{@render numeric(
@@ -623,8 +622,10 @@
 		</details>
 	{/if}
 	{#if visual && instances.some((instance) => instance.kind !== 'splat')}
-		<details class="studio-group">
-			<summary class="studio-glyph-summary"><Stack aria-hidden="true" /><span>Mesh draw order</span></summary>
+		<details class="studio-group" name={groups}>
+			<summary class="studio-glyph-summary"
+				><Stack aria-hidden="true" /><span>Mesh draw order</span></summary
+			>
 			<p class="studio-hint">
 				Lower numbers draw first within each opaque or transparent mesh pass. Depth and splat
 				ordering are unchanged.
@@ -641,8 +642,10 @@
 			{/each}
 		</details>
 	{/if}
-	<details class="studio-group">
-		<summary class="studio-glyph-summary"><Scissors aria-hidden="true" /><span>Scene section and tape</span></summary>
+	<details class="studio-group" name={groups}>
+		<summary class="studio-glyph-summary"
+			><Scissors aria-hidden="true" /><span>Scene section and tape</span></summary
+		>
 		<p class="studio-hint">
 			The section cuts visible meshes against scene bounds. It does not cut splats.
 		</p>
@@ -672,7 +675,7 @@
 							axis: event.currentTarget.value as 'x' | 'y' | 'z'
 						})}
 				>
-					{#each axes as axis}<option value={axis.toLowerCase()}>{axis}</option>{/each}
+					{#each axes as axis (axis)}<option value={axis.toLowerCase()}>{axis}</option>{/each}
 				</select>
 			</label>
 			{@render numeric(
@@ -720,10 +723,10 @@
 				<span class="studio-glyph-label"><Ruler aria-hidden="true" /> Show authored scene tape</span>
 			</label>
 			{#if visual.tape.enabled}
-				{#each ['from', 'to'] as key}
+				{#each ['from', 'to'] as key (key)}
 					{@const end = key as 'from' | 'to'}
 					{@const label = end === 'from' ? 'start' : 'end'}
-					{#each axes as axis, index}
+					{#each axes as axis, index (axis)}
 						{@render numeric(
 							`Tape ${label} ${axis} (m)`,
 							() => visual!.tape![end][index],
@@ -739,10 +742,10 @@
 						)}
 					{/each}
 				{/each}
-				{#each ['fromDirection', 'toDirection'] as key}
+				{#each ['fromDirection', 'toDirection'] as key (key)}
 					{@const end = key as 'fromDirection' | 'toDirection'}
 					{#if visual.tape[end]}
-						{#each axes as axis, index}
+						{#each axes as axis, index (axis)}
 							{@render numeric(
 								`Tape ${end === 'fromDirection' ? 'start' : 'end'} direction ${axis}`,
 								() => visual!.tape![end]![index],

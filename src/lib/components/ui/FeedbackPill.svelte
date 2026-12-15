@@ -54,7 +54,6 @@
 
 	function closeFeedback() {
 		modal?.close();
-		isOpen = false;
 	}
 
 	async function submitFeedback() {
@@ -71,9 +70,9 @@
 				feedbackHtml
 			});
 			toast.success('Thank you — feedback submitted');
+			closeFeedback();
 			feedbackHtml = '';
 			relatedUrl = '';
-			closeFeedback();
 		} catch (error) {
 			submissionError = (error as Error).message || 'Could not send feedback. Please try again.';
 		} finally {
@@ -93,7 +92,9 @@
 	bind:this={modal}
 	class="modal"
 	aria-labelledby="feedback-pill-title"
-	onclose={() => (isOpen = false)}
+	onclose={() => {
+		if (!modal?.open) isOpen = false;
+	}}
 >
 	<div class="modal-box max-w-3xl border border-base-300 bg-base-100 p-0 shadow-2xl">
 		<div class="border-b border-base-300 bg-base-200/60 px-5 py-4">
@@ -220,6 +221,19 @@
 </dialog>
 
 <style>
+	/* Hide the panel and backdrop together before the form is unmounted. */
+	#feedback-pill:not([open]) {
+		display: none;
+		transition: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		#feedback-pill,
+		#feedback-pill .modal-box {
+			transition: none;
+		}
+	}
+
 	.feedback-pill {
 		position: fixed;
 		right: max(1rem, env(safe-area-inset-right));

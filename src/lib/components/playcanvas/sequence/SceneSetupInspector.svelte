@@ -94,6 +94,13 @@
 				}}
 			/>
 		</div>
+		<button
+			type="button"
+			class="remove-action"
+			data-studio-tip=""
+			aria-label="Remove instance"
+			onclick={onremove}><Trash aria-hidden="true" /></button
+		>
 	</header>
 
 	<div class="property-section">
@@ -147,10 +154,7 @@
 				</div>
 			</fieldset>
 		{/each}
-		<p class="studio-hint">
-			Drag the axis or value sideways. Hold Shift for finer changes. Timeline keys can override
-			this starting pose.
-		</p>
+		<p class="studio-hint">Drag values to adjust. Hold Shift for fine control.</p>
 	</div>
 
 	<div class="property-section">
@@ -219,8 +223,10 @@
 					: 'Source units are unknown. Shown in scene metres only, not a physical measurement.'}
 			Dimensions exclude the instance’s pose rotation.
 		</p>
-		<details class="property-detail">
-			<summary class="studio-glyph-summary"><Ruler aria-hidden="true" /><span>Units and calibration</span></summary>
+		<details class="property-detail" name="model-settings">
+			<summary class="studio-glyph-summary"
+				><Ruler aria-hidden="true" /><span>Units and calibration</span></summary
+			>
 			<div class="detail-body">
 				<label class="studio-field"
 					><span>Declared source units</span>
@@ -278,17 +284,14 @@
 			</div>
 		</details>
 		{#if credit}
-			<details class="property-detail">
-				<summary class="studio-glyph-summary"><Info aria-hidden="true" /><span>Asset credit and source</span></summary>
+			<details class="property-detail" name="model-settings">
+				<summary class="studio-glyph-summary"
+					><Info aria-hidden="true" /><span>Asset credit and source</span></summary
+				>
 				<div class="detail-body"><p class="studio-hint">{credit}</p></div>
 			</details>
 		{/if}
 	</div>
-	<footer class="property-section">
-		<button type="button" class="remove-action" onclick={onremove}
-			><Trash aria-hidden="true" /> Remove instance</button
-		>
-	</footer>
 </section>
 
 <style>
@@ -301,7 +304,7 @@
 	}
 	.instance-head {
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
+		grid-template-columns: auto minmax(0, 1fr) auto;
 		align-items: center;
 		gap: 0.625rem;
 		background: var(--studio-raised);

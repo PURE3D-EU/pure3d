@@ -1615,9 +1615,11 @@ export async function createStage(
 		orbit,
 		pan,
 		cancel: () => {
+			if (!gizmoDrag && !cameraDrag && !picking && !first && !props?.surfacePick) return false;
 			cancelPointer();
 			clearPick();
 			if (!props?.readonly && props?.surfacePick) props.onsurfacecancel?.();
+			return true;
 		},
 		retry: () => {
 			if (iblError) {

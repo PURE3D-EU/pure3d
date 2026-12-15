@@ -81,7 +81,16 @@ export type SequenceEnvironment = {
 	sun: SunSettings | null;
 	soundtrack: SequenceAudioSource | null;
 };
+export type TourMap = {
+	instanceId: string;
+	place: string;
+	latitude: number;
+	longitude: number;
+	heading: number;
+	scale: number;
+};
 export type SequenceStop = {
+	map?: TourMap;
 	id: string;
 	label: string;
 	/** Null is a manual stop selected by the reader, not a synthetic timestamp. */
@@ -465,6 +474,16 @@ export function validateSequence(value: unknown): SequenceDocument {
 		label: text(200, true),
 		time: nullable(numeric(0, duration)),
 		mode: choices('wait', 'continue'),
+		map: optional((value, path) =>
+			shape<TourMap>(value, path, {
+				instanceId: identifier,
+				place: text(120, true),
+				latitude: numeric(-85.051129, 85.051129),
+				longitude: numeric(-180, 180),
+				heading: numeric(0, 360),
+				scale: numeric(0.0001, 1e5)
+			})
+		),
 		camera: optional(nullable(camera)),
 		cameraEasing: optional(easing),
 		transition: optional((value, path) => {
@@ -615,6 +634,9 @@ export function validateSequence(value: unknown): SequenceDocument {
 	});
 	const stopIds = new Set(stopsById.keys());
 	const instanceIds = new Set(clean.instances.map(({ id }) => id));
+	for (const stop of clean.stops)
+		if (stop.map && !instanceIds.has(stop.map.instanceId))
+			invalid(path, 'Choose an existing scene model for the map');
 	for (const clip of clean.audio)
 		if (clip.instanceId !== undefined && !instanceIds.has(clip.instanceId))
 			invalid(`${path}.audio.${clip.id}.instanceId`, 'model does not exist');

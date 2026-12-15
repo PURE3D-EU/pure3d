@@ -1,7 +1,25 @@
 import { analyseModel } from '$lib/utils/model-optimisation';
+import { dev } from '$app/environment';
 import { demoAssets } from './demo-assets';
 
 export const studioAssets = demoAssets.filter((asset) => !asset.viewOnly);
+if (dev) {
+	studioAssets.push({
+		id: 'studio-local-street',
+		name: 'Dublin · local street study',
+		kind: 'mesh',
+		credit:
+			'Private rehearsal · Clanwilliam House and surroundings. Reduced textures and adjusted metalness for preview lighting. Original rights reserved.',
+		async resolve() {
+			const url = '/studio-preview/dublin.glb';
+			if (!(await fetch(url, { method: 'HEAD' })).ok)
+				throw new Error(
+					'Private rehearsal file missing. Open the public showcase from Studio home.'
+				);
+			return { url, filename: 'dublin.glb' };
+		}
+	});
+}
 export const LOCAL_FILE_LIMIT = 100 * 1024 * 1024;
 export const LOCAL_FILE_TOTAL = 250 * 1024 * 1024;
 export const LOCAL_FILE_ACCEPT = '.glb,.ply';

@@ -3,6 +3,7 @@
 	import ContentEditionGrid from './ContentEditionGrid.svelte';
 	import ContentOpenCalls from './ContentOpenCalls.svelte';
 	import { cleanContent } from '$lib/utils/content-html';
+	import { presentGuide } from '$lib/utils/guide-content';
 	import { parseEditionIds, parseOpenCallIds } from '$lib/utils/content-components';
 
 	interface Props {
@@ -11,6 +12,8 @@
 		imported?: boolean;
 		team?: boolean;
 		renderOpenCalls?: boolean;
+		guide?: 'chapter' | 'landing';
+		signedIn?: boolean;
 	}
 
 	let {
@@ -18,11 +21,15 @@
 		className = 'prose max-w-none',
 		imported = false,
 		team = false,
-		renderOpenCalls = true
+		renderOpenCalls = true,
+		guide,
+		signedIn = false
 	}: Props = $props();
 	let element = $state<HTMLElement>();
 	let prepared = $derived.by(() => {
 		const safeHtml = cleanContent(content);
+		if (guide && typeof window !== 'undefined')
+			return { html: presentGuide(safeHtml, guide === 'landing', signedIn), sections: [] };
 		if (!imported || typeof window === 'undefined') return { html: safeHtml, sections: [] };
 		const document = new DOMParser().parseFromString(`<main>${safeHtml}</main>`, 'text/html');
 		const root = document.querySelector('main')!;

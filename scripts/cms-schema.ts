@@ -2,6 +2,7 @@ import PocketBase, { ClientResponseError } from 'pocketbase';
 import { emptyMenu } from '../src/lib/cms';
 import { ensureOpenCalls, ensureProposalOpenCall } from './open-calls-schema';
 import { ensureNewsletter } from './newsletter-schema';
+import { guideLanding } from './guide-pages';
 
 const admin = '@request.auth.id != "" && @request.auth.role = "admin"';
 export const postCoverField = { name: 'showCoverInPost', type: 'bool' };
@@ -9,8 +10,6 @@ export const learningMaterialFields = [
 	{ name: 'learningMaterial', type: 'bool' },
 	{ name: 'learningMaterialOrder', type: 'number' }
 ];
-export const guideIntroduction =
-	'<h2>Turn your 3D research into a scholarly edition.</h2><p>Bring your model, interpretation and supporting material together in a citable, interactive publication. Pure3D guides your edition from proposal through review to publication.</p><h2>Before you begin</h2><ul><li>A 3D object or dataset that is central to your scholarly argument.</li><li>Context, metadata and interpretive material for the edition.</li><li>Rights or permission to publish the assets you submit.</li></ul><h2>Credit your authors and contributors</h2><p>Preserve the credited names and author order. ORCID iDs are optional for people and do not apply to organisations. If you include an ORCID, ask the person to confirm it rather than inferring it from a name search. Adding a credit does not grant editing access.</p><p><a href="/documentation/submission">Read submission guidelines</a> or <a href="/reviews">go to my work</a>.</p>';
 export async function setupCms(pb: PocketBase) {
 	await ensureNewsletter(pb);
 	await ensureOpenCalls(pb);
@@ -169,16 +168,6 @@ export async function setupCms(pb: PocketBase) {
 				.getFullList({ filter: 'layout = "guide" && slug = "documentation"' })
 		).length
 	)
-		await pb.collection('content').create({
-			title: 'Publish with us',
-			slug: 'documentation',
-			kind: 'page',
-			layout: 'guide',
-			section: 'publish',
-			isPublished: true,
-			order: -1,
-			summary: 'Create and publish a peer-reviewed 3D scholarly edition with Pure3D.',
-			body: guideIntroduction
-		});
+		await pb.collection('content').create(guideLanding);
 	return content;
 }

@@ -1,3 +1,4 @@
+import { base } from '$app/paths';
 import type { EvaluatedSequence, SequenceCamera, SequencePoint } from './sequence-model';
 import { cameraBasis } from './stage-orientation';
 
@@ -118,7 +119,10 @@ export function studioAudio(
 							? 'A spatial recording could not load. The audio host must allow cross-origin playback. Its transcript is still available.'
 							: 'A recording could not load. Its transcript is still available.'
 					);
-				media.src = cue.url;
+				// Resolve only the two first-party showcase recordings against this installation.
+				media.src = /^https:\/\/pure3d\.eu\/studio-media\/(bell|keys)\.wav$/.test(cue.url)
+					? base + new URL(cue.url).pathname
+					: cue.url;
 				if (cue.time > 0) media.currentTime = cue.time;
 				channels.set(cue.id, channel);
 			}

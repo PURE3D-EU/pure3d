@@ -25,6 +25,44 @@ to enable the per-post cover checkbox. With separate production authorisation, a
 backup before changing the schema. Existing posts stay opted out, and their cover images
 remain in the resources library.
 
+## Publishing guide pages
+
+Fresh Compose setup seeds the `documentation` landing page and its unpublished
+`authoring-drafts` child. For an **existing CMS**, use only this data migration:
+
+```sh
+bun --env-file=.env scripts/migrate-guide-pages.ts          # local dry run
+bun --env-file=.env scripts/migrate-guide-pages.ts --apply  # local writes
+```
+
+Local mode targets `127.0.0.1:60021` with `POCKETBASE_ADMIN_EMAIL` and
+`POCKETBASE_ADMIN_PASSWORD`. `make dev-prod` uses live data, not this database.
+The migration requires the standard CMS privacy rules, unique guide slugs and the
+existing content version hook. It upgrades only byte-identical historical landing
+seeds, retaining the root ID, metadata, publication and children. A custom body is
+left intact: review and reconcile it in Admin before rollout. A matching draft is
+never refreshed from the seed. Resolve ID, publication or hierarchy conflicts in
+Admin; do not delete, reset or re-import the library. After interruption, dry-run
+again to see which operation remains.
+
+**Production requires separate authorisation**, including for access. With approval,
+append `--production` to the dry run above. This uses only `PROD_POCKETBASE_URL`
+(approved OVH origin) and `POCKETBASE_PRODUCTION_ADMIN_EMAIL` / `_PASSWORD`.
+Review the root and any conflicts, confirm the version hook is installed and pause
+editorial changes. Release the published-only frontend before inserting the draft:
+the old admin-facing public routes could include drafts. Until migration the new
+frontend displays the existing published body or a chapter index. With explicit
+write approval run with `--production --apply`; it verifies a fresh backup before
+writes and checks each saved record. No new schema or hooks are needed. Confirm
+the landing and unpublished child in Admin → Content → Pages before resuming edits.
+
+The root title names the guide; the opening H3 in its first info callout labels
+the tab. Use a paragraph, H2 and paragraph for the banner, then Action links
+(primary for visitors, secondary when signed in) and a second block for shared
+links. The first two-column block holds a paragraph and H2 beside a bullet list.
+Edit and reorder chapters in Pages. Leave Authoring unpublished until editorial
+approval; publishing it exposes `/documentation/authoring-drafts` automatically.
+
 ## Removed superseded entry points
 
 The repository, Compose files, package scripts and setup documentation were checked

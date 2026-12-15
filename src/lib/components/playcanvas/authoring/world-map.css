@@ -21,7 +21,9 @@
 	pointer-events: none;
 }
 .world-viewport .world-basemap .maplibregl-control-container {
-	position: relative;
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
 	z-index: 3;
 }
 .world-viewport .world-empty {

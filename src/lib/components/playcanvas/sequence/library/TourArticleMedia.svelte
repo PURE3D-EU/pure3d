@@ -158,7 +158,7 @@
 				? `This browser could not display ${title}.`
 				: media.source
 					? `Edition media unavailable: ${title}.`
-					: `Local media unavailable: ${title}. Relink the original file in the Media editor.`}
+					: `Local media unavailable: ${title}. Use Reconnect media in standalone Studio or relink the original file in the Media editor.`}
 		</p>
 	{/if}
 	{#if media.caption || media.credit}

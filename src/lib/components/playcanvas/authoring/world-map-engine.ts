@@ -54,11 +54,11 @@ export async function createWorldEngine(
 		viewer.setCanvasResolution(pc.RESOLUTION_AUTO);
 		viewer.graphicsDevice.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
 		viewer.scene.ambientLight = new pc.Color(0.5, 0.5, 0.5);
-		const light = new pc.Entity('World light');
+		const light = new pc.Entity('World light', viewer);
 		light.addComponent('light', { type: 'directional', intensity: 1.5 });
 		light.setEulerAngles(45, 30, 0);
 		viewer.root.addChild(light);
-		const camera = new pc.Entity('Map camera');
+		const camera = new pc.Entity('Map camera', viewer);
 		camera.addComponent('camera', {
 			clearColor: new pc.Color(0, 0, 0, 0),
 			toneMapping: pc.TONEMAP_ACES
@@ -108,8 +108,9 @@ export async function createWorldEngine(
 		});
 		rejectLoad = undefined;
 		if (disposed) throw new DOMException('Cancelled', 'AbortError');
-		const placement = new pc.Entity('Hand placement');
-		const ground = new pc.Entity('Visual ground offset');
+		// The Studio stage can render concurrently. Its app may be current after the await.
+		const placement = new pc.Entity('Hand placement', viewer);
+		const ground = new pc.Entity('Visual ground offset', viewer);
 		viewer.root.addChild(placement);
 		placement.addChild(ground);
 		let bounds: BoundingBox;
@@ -121,11 +122,12 @@ export async function createWorldEngine(
 			bounds = meshes[0].aabb.clone();
 			for (const mesh of meshes.slice(1)) bounds.add(mesh.aabb);
 		} else {
-			const splat = new pc.Entity('Native world splat');
+			const splat = new pc.Entity('Native world splat', viewer);
 			splat.addComponent('gsplat', { asset });
 			// Match the existing viewer's publication-specific upright transforms, before grounding.
 			const upright =
 				source.filename === 'knock-community-hall.sog' ||
+				source.url === 'https://d28zzqy0iyovbz.cloudfront.net/623a62c9/v1/meta.json' ||
 				source.url === 'https://d28zzqy0iyovbz.cloudfront.net/4a6133a8/v1/lod-meta.json' ||
 				source.url === 'https://d28zzqy0iyovbz.cloudfront.net/f6906885/v4/meta.json';
 			if (upright) splat.setLocalEulerAngles(0, 0, 180);

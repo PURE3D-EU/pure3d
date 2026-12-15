@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import InspectorTools from './InspectorTools.svelte';
+	import Book from '~icons/ph/book-open';
 	import Aperture from '~icons/ph/aperture';
 	import Compass from '~icons/ph/compass';
 	import Grid from '~icons/ph/grid-four';
@@ -20,20 +22,27 @@
 	import { defaultSequenceEnvironment, type SequenceEnvironment } from './sequence-model';
 	import { scrubDraft, studioFields } from './studio-fields.svelte';
 	import SceneSunStudy from './SceneSunStudy.svelte';
+	import { checkLocalText } from './workspace/local-project';
 
 	let {
 		environment,
+		standalone = false,
 		onupdate,
 		onsetnorth,
 		onpreviewlocation,
 		onpreviewsun,
+		renderPanel,
+		readerPanel,
 		exposure: exposurePanel
 	}: {
 		environment: SequenceEnvironment;
-		onupdate: (patch: Partial<SequenceEnvironment>, input?: HTMLInputElement) => void;
+		standalone?: boolean;
+		onupdate: (patch: Partial<SequenceEnvironment>, input?: HTMLInputElement) => boolean | void;
 		onsetnorth?: () => void;
 		onpreviewlocation: (location?: NonNullable<SequenceEnvironment['location']>) => void;
 		onpreviewsun: (sun?: SunSettings) => void;
+		renderPanel: import('svelte').Snippet;
+		readerPanel: import('svelte').Snippet;
 		exposure?: import('svelte').Snippet<[string, NonNullable<SequenceEnvironment['location']>]>;
 	} = $props();
 	const fields = studioFields();
@@ -90,20 +99,78 @@
 	let locationError = $state('');
 	let editingLocation = $state(false);
 	let soundError = $state('');
+	let soundDisclosure: HTMLDivElement;
+	const options = [
+		{ id: 'light', icon: Lightbulb, label: 'Light', tip: 'Lighting and exposure' },
+		{ id: 'sun', icon: Sun, label: 'Sun', tip: 'Location, north and sun study' },
+		{ id: 'sound', icon: Waveform, label: 'Sound', tip: 'Scene soundtrack' },
+		{ id: 'render', icon: Palette, label: 'Render', tip: 'Backdrop, shading and effects' },
+		{ id: 'reader', icon: Book, label: 'Reader', tip: 'Reader controls and appearance' }
+	] as const;
+	let panel = $state<(typeof options)[number]['id']>(
+		untrack(() => (environment.sun?.enabled && environment.location ? 'sun' : 'light'))
+	);
+	const savedSound = $derived({
+		url: environment.soundtrack?.url ?? '',
+		transcript: environment.soundtrack?.transcript ?? '',
+		credit: environment.soundtrack?.credit ?? '',
+		volume: String((environment.soundtrack?.volume ?? 1) * 100),
+		loop: environment.soundtrack?.loop ?? false
+	});
+	let soundDraft = $state.raw<typeof savedSound>();
+	const sound = $derived(soundDraft ?? savedSound);
+
+	export function pendingEdit(): string | undefined {
+		return soundDraft ? 'Scene soundtrack' : undefined;
+	}
+
+	export function reviewPending(): void {
+		if (!soundDraft) return;
+		panel = 'sound';
+		void tick().then(() => soundDisclosure?.querySelector('input')?.focus());
+	}
+
+	function editSound(form: HTMLFormElement) {
+		soundError = '';
+		const data = new FormData(form);
+		const draft = {
+			url: String(data.get('url') ?? ''),
+			transcript: String(data.get('transcript') ?? ''),
+			credit: String(data.get('credit') ?? ''),
+			volume: String(data.get('volume') ?? ''),
+			loop: data.has('loop')
+		};
+		soundDraft = JSON.stringify(draft) === JSON.stringify(savedSound) ? undefined : draft;
+		return draft;
+	}
+
+	function discardSound() {
+		soundDraft = undefined;
+		soundError = '';
+	}
 	let locationEnabled = $state<boolean | undefined>();
 	let locationDraft = $state.raw<NonNullable<SequenceEnvironment['location']>>();
-	let compassOpen = $state(false);
+	const compassOpen = $derived(panel === 'sun');
 	let studyOpen = $state(false);
 	let studyDisclosure: HTMLDetailsElement;
 	const hasLocation = $derived(locationEnabled ?? !!environment.location);
 	const studyLocation = $derived(locationDraft ?? environment.location);
-	const sunDefaults = { enabled: false, date: new Date().toISOString().slice(0, 10), minutesUTC: 720 };
+	const sunDefaults = {
+		enabled: false,
+		date: new Date().toISOString().slice(0, 10),
+		minutesUTC: 720
+	};
 	const sun = $derived(environment.sun ?? sunDefaults);
 	function coordinates(form: HTMLFormElement) {
 		const latitude = form.elements.namedItem('latitude') as HTMLInputElement;
 		const longitude = form.elements.namedItem('longitude') as HTMLInputElement;
-		if (!latitude.validity.valid || !longitude.validity.valid ||
-			!Number.isFinite(latitude.valueAsNumber) || !Number.isFinite(longitude.valueAsNumber)) return;
+		if (
+			!latitude.validity.valid ||
+			!longitude.validity.valid ||
+			!Number.isFinite(latitude.valueAsNumber) ||
+			!Number.isFinite(longitude.valueAsNumber)
+		)
+			return;
 		return { latitude: latitude.valueAsNumber, longitude: longitude.valueAsNumber };
 	}
 	function previewLocation(form: HTMLFormElement) {
@@ -132,20 +199,24 @@
 	}
 	function setAudio(event: SubmitEvent) {
 		event.preventDefault();
-		const fields = new FormData(event.currentTarget as HTMLFormElement);
-		const url = publicUrl(String(fields.get('url') ?? '').trim());
-		const transcript = String(fields.get('transcript') ?? '').trim();
-		const credit = String(fields.get('credit') ?? '').trim();
-		const volume = Number(fields.get('volume')) / 100;
+		const draft = editSound(event.currentTarget as HTMLFormElement);
+		const url = publicUrl(draft.url.trim());
+		const transcript = draft.transcript.trim();
+		const credit = draft.credit.trim();
+		const volume = Number(draft.volume) / 100;
 		if (!url || !transcript || !Number.isFinite(volume) || volume < 0 || volume > 1) {
 			soundError =
 				'Enter a public HTTPS link, a transcript or sound description, and a valid volume.';
 			return;
 		}
-		soundError = '';
-		onupdate({
-			soundtrack: { url, transcript, credit, volume, loop: fields.get('loop') !== null }
-		});
+		try {
+			if (standalone) checkLocalText(url);
+			const soundtrack = { url, transcript, credit, volume, loop: draft.loop };
+			if (onupdate({ soundtrack }) !== false) discardSound();
+			else soundError = 'The soundtrack was not applied. Review your changes and try again.';
+		} catch (error) {
+			soundError = error instanceof Error ? error.message : 'The soundtrack was not applied.';
+		}
 	}
 </script>
 
@@ -154,55 +225,53 @@
 		<span class="overline">Scene baseline</span>
 		<h2 class="studio-glyph-title"><Sliders aria-hidden="true" /> Environment</h2>
 	</header>
-	<p class="studio-hint">
-		Applies to the whole stage. Tour keys and stop overrides take effect only in the tour.
-	</p>
-	<div class="studio-group">
-		<h3 class="studio-glyph-title"><Ground aria-hidden="true" /> Stage</h3>
-		<label class="studio-field">
-			<span class="studio-glyph-label"><Palette aria-hidden="true" /> Background colour</span>
+	<div class="stage-row">
+		<label class="studio-field" data-studio-tip="Background colour">
 			<input
 				type="color"
+				aria-label="Background colour"
 				{@attach fields.string(
 					() => environment.background,
 					(background, input) => onupdate({ background }, input)
 				)}
 			/>
 		</label>
-		<label class="studio-check"
-			><input
-				type="checkbox"
-				checked={environment.grid}
-				onchange={(event) => onupdate({ grid: event.currentTarget.checked })}
-			/> <span class="studio-glyph-label"><Grid aria-hidden="true" /> Show metre grid</span></label
+		<button
+			class="studio-button"
+			aria-pressed={environment.grid}
+			data-studio-tip="Metre grid at ground level"
+			onclick={() => onupdate({ grid: !environment.grid })}><Grid aria-hidden="true" /> Grid</button
 		>
-		<label class="studio-check"
-			><input
-				type="checkbox"
-				checked={environment.ground}
-				onchange={(event) => onupdate({ ground: event.currentTarget.checked })}
-			/> <span class="studio-glyph-label"><Ground aria-hidden="true" /> Show ground plane</span></label
+		<button
+			class="studio-button"
+			aria-pressed={environment.ground}
+			data-studio-tip="Ground plane at Y = 0"
+			onclick={() => onupdate({ ground: !environment.ground })}
+			><Ground aria-hidden="true" /> Ground</button
 		>
-		<p class="studio-hint">
-			Grid and plane mark Y = 0 for layout. They do not change the model mesh.
-		</p>
 	</div>
-	<details class="studio-group" open>
-		<summary class="studio-glyph-summary"><Lightbulb aria-hidden="true" /><span>Lighting and exposure</span></summary>
-		{#each scalars.slice(0, 5) as control (control.key)}
-			{@render scalar(control)}
-		{/each}
-	</details>
-	<details class="studio-group" ontoggle={(event) => (compassOpen = event.currentTarget.open)}>
-		<summary class="studio-glyph-summary"><Compass aria-hidden="true" /><span>Scene compass and sunlight</span></summary>
+	<InspectorTools
+		label="Environment properties"
+		items={options}
+		value={panel}
+		onchange={(id) => (panel = id)}
+	/>
+	{#if panel === 'light'}
+		<div class="light-grid">
+			{#each scalars.slice(0, 5) as control (control.key)}
+				{@render scalar(control)}
+			{/each}
+		</div>
+		<p class="studio-hint">Tour keys override these settings. Lights affect meshes only.</p>
+	{/if}
+	<div class="studio-form" hidden={!compassOpen}>
 		{@render scalar(scalars[5])}
 		{#if onsetnorth}
-			<button class="studio-button" type="button" onclick={onsetnorth}>Use current view as north</button>
+			<button class="studio-button" type="button" onclick={onsetnorth}
+				>Use current view as north</button
+			>
 		{/if}
-		<p class="studio-hint">
-			Scene north is a reference you choose, not a geographic reading. Sunlight uses the
-			coordinates, date and UTC time you supply. No map service is contacted.
-		</p>
+		<p class="studio-hint">Set north for this model. The sun uses your coordinates and UTC time.</p>
 		<label class="studio-check"
 			><input
 				type="checkbox"
@@ -214,7 +283,8 @@
 						onupdate({ location: null });
 					}
 				}}
-			/> <span class="studio-glyph-label"><MapPin aria-hidden="true" /> Use a location for simulated sunlight</span></label
+			/>
+			<span class="studio-glyph-label"><MapPin aria-hidden="true" /> Set location</span></label
 		>
 		{#if hasLocation}
 			<form
@@ -229,7 +299,7 @@
 					}
 					clearLocationPreview();
 				}}
-				class="studio-form"
+				class="studio-form coordinates"
 			>
 				<label class="studio-field"
 					><span>Latitude (°)</span>
@@ -257,13 +327,13 @@
 						{@attach scrubDraft(0.01)}
 					/>
 				</label>
-				<div class="studio-actions">
-					<button class="studio-button" type="submit">Set coordinates</button>
-					{#if editingLocation}
-						<button class="studio-button" type="reset">Cancel</button>
-					{/if}
-				</div>
-				<p class="studio-hint">Valid coordinates preview the sun. Set coordinates to keep them.</p>
+				{#if editingLocation || !environment.location}<div class="studio-actions">
+						<button class="studio-button btn-primary" type="submit">Set coordinates</button>
+						{#if editingLocation}
+							<button class="studio-button" type="reset">Cancel</button>
+						{/if}
+					</div>
+					<p class="studio-hint">Set coordinates to keep the preview.</p>{/if}
 				{#if locationError}<p class="studio-error" role="alert">{locationError}</p>{/if}
 			</form>
 		{/if}
@@ -272,10 +342,18 @@
 				type="checkbox"
 				checked={sun.enabled}
 				onchange={(event) => onupdate({ sun: { ...sun, enabled: event.currentTarget.checked } })}
-			/> <span class="studio-glyph-label"><Sun aria-hidden="true" /> Use saved sunlight on meshes</span></label
+			/>
+			<span class="studio-glyph-label"><Sun aria-hidden="true" /> Apply sunlight to meshes</span
+			></label
 		>
-		<details class="studio-group" bind:this={studyDisclosure} ontoggle={(event) => (studyOpen = event.currentTarget.open)}>
-			<summary class="studio-glyph-summary"><Sun aria-hidden="true" /><span>Sun study</span></summary>
+		<details
+			class="studio-group"
+			bind:this={studyDisclosure}
+			ontoggle={(event) => (studyOpen = event.currentTarget.open)}
+		>
+			<summary class="studio-glyph-summary"
+				><Sun aria-hidden="true" /><span>Sun study</span></summary
+			>
 			{#if compassOpen && studyOpen}
 				{#if studyLocation}
 					{@const location = studyLocation}
@@ -300,37 +378,32 @@
 				{/if}
 			{/if}
 		</details>
-	</details>
-	<details class="studio-group">
-		<summary class="studio-glyph-summary"><Waveform aria-hidden="true" /><span>Scene soundtrack</span></summary>
+	</div>
+	<div class="studio-form" bind:this={soundDisclosure} hidden={panel !== 'sound'}>
 		<p class="studio-hint">
 			A baseline sound bed, separate from timed narration. No recording connects until the reader
 			enables audio.
 		</p>
-		<form onsubmit={setAudio} class="studio-form">
+		<form
+			aria-label="Scene soundtrack"
+			onsubmit={setAudio}
+			oninput={(event) => editSound(event.currentTarget)}
+			class="studio-form"
+		>
 			<label class="studio-field"
 				><span class="studio-glyph-label"><Link aria-hidden="true" /> Audio URL</span>
-				<input
-					type="url"
-					name="url"
-					required
-					maxlength="2048"
-					value={environment.soundtrack?.url ?? ''}
-				/>
+				<input type="url" name="url" required maxlength="2048" value={sound.url} />
 			</label>
 			<label class="studio-field"
-				><span class="studio-glyph-label"><Transcript aria-hidden="true" /> Transcript or sound description</span>
-				<textarea
-					name="transcript"
-					required
-					maxlength="20000"
-					rows="3"
-					value={environment.soundtrack?.transcript ?? ''}
+				><span class="studio-glyph-label"
+					><Transcript aria-hidden="true" /> Transcript or sound description</span
+				>
+				<textarea name="transcript" required maxlength="20000" rows="3" value={sound.transcript}
 				></textarea>
 			</label>
 			<label class="studio-field"
 				><span>Credit</span>
-				<input name="credit" maxlength="4000" value={environment.soundtrack?.credit ?? ''} />
+				<input name="credit" maxlength="4000" value={sound.credit} />
 			</label>
 			<label class="studio-field"
 				><span class="studio-glyph-label"><Speaker aria-hidden="true" /> Volume (%)</span>
@@ -341,16 +414,19 @@
 					min="0"
 					max="100"
 					step="any"
-					value={(environment.soundtrack?.volume ?? 1) * 100}
+					value={sound.volume}
 					{@attach scrubDraft(0.5)}
 				/>
 			</label>
 			<label class="studio-check"
-				><input name="loop" type="checkbox" checked={environment.soundtrack?.loop ?? false} /> Loop</label
+				><input name="loop" type="checkbox" checked={sound.loop} /> Loop</label
 			>
 			<div class="studio-actions">
 				<button class="studio-button btn-primary" type="submit">Set soundtrack</button>
-				{#if environment.soundtrack}<button
+				{#if soundDraft}
+					<button class="studio-button" type="button" onclick={discardSound}>Discard changes</button
+					>
+				{:else if environment.soundtrack}<button
 						class="studio-button"
 						type="button"
 						onclick={() => onupdate({ soundtrack: null })}>Remove</button
@@ -358,10 +434,15 @@
 			</div>
 			{#if soundError}<p class="studio-error" role="alert">{soundError}</p>{/if}
 		</form>
-	</details>
+	</div>
+	{#if panel === 'render'}{@render renderPanel()}{:else if panel === 'reader'}{@render readerPanel()}{/if}
 	<button
 		class="studio-button"
 		onclick={() => {
+			if (soundDraft) {
+				soundError = 'Set or discard the soundtrack before resetting the environment.';
+				return reviewPending();
+			}
 			locationEnabled = undefined;
 			clearLocationPreview();
 			onupdate(defaultSequenceEnvironment());
@@ -370,7 +451,7 @@
 </section>
 
 {#snippet scalar(control: (typeof scalars)[number])}
-	<label class="studio-field">
+	<label class="studio-field" data-studio-tip={control.help}>
 		<span class="studio-glyph-label"><control.icon aria-hidden="true" /> {control.name}</span>
 		<input
 			type="number"
@@ -385,10 +466,39 @@
 			)}
 		/>
 	</label>
-	<p id={`environment-help-${control.key}`} class="studio-hint">{control.help}</p>
+	<p id={`environment-help-${control.key}`} class="sr-only">{control.help}</p>
 {/snippet}
 
 <style>
+	#scene-environment-inspector form.coordinates {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.coordinates > :is(div, p) {
+		grid-column: 1/-1;
+	}
+
+	#scene-environment-inspector [hidden] {
+		display: none;
+	}
+	.stage-row,
+	.light-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 7px;
+	}
+	.stage-row {
+		grid-template-columns: 44px 1fr 1.25fr;
+		align-items: center;
+	}
+	.stage-row input[type='color'] {
+		height: 30px;
+		padding: 1px;
+		cursor: pointer;
+	}
+	.light-grid label:last-of-type {
+		grid-column: 1/-1;
+	}
+
 	.studio-group[open] > :is(label, form) {
 		margin-top: 0.5rem;
 	}
