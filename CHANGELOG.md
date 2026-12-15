@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.15.2 - 2026-12-15
+
+### Maintenance
+
+- chore(release): merge v2.15.1 metadata into main (b6a770fb)
+- ✨ feat(studio): add standalone authoring and IIIF workflows (8878245d)
+- ✨ feat(studio): expand partner workflows and add private platform drafts (44bef66d)
+
 ## v2.15.1 - 2026-12-11
 
 ### Maintenance
