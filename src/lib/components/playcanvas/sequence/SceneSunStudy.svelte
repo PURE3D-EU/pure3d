@@ -6,7 +6,9 @@
 	import Pause from '~icons/ph/pause';
 	import Play from '~icons/ph/play';
 	import Sun from '~icons/ph/sun';
-	import { solarPosition, solarTime, validSolarDate, type SunSettings } from '../authoring/solar';
+	import {
+		DEFAULT_SHADOW_INTENSITY, solarPosition, solarTime, validSolarDate, type SunSettings
+	} from '../authoring/solar';
 
 	let { saved, location, onpreview, onapply, exposure }: {
 		saved: SunSettings | null;
@@ -20,6 +22,7 @@
 	let date = $state(start?.date ?? new Date().toISOString().slice(0, 10));
 	let minute = $state(start?.minutesUTC ?? 720);
 	let castShadows = $state(start?.castShadows ?? !start?.enabled);
+	let shadowIntensity = $state(start?.shadowIntensity ?? DEFAULT_SHADOW_INTENSITY);
 	let showPath = $state(start?.showPath ?? !start?.enabled);
 	let showInReader = $state(start?.showInReader === true);
 	let playing = $state(false);
@@ -33,7 +36,9 @@
 		position?.azimuth == null ? '—' :
 			`${Math.round(position.azimuth) % 360}° ${bearings[Math.round(position.azimuth / 45) % 8]}`
 	);
-	const study = $derived<SunSettings>({ enabled: true, date, minutesUTC: minute, castShadows, showPath, showInReader });
+	const study = $derived<SunSettings>({
+		enabled: true, date, minutesUTC: minute, castShadows, shadowIntensity, showPath, showInReader
+	});
 	const daylight = $derived.by(() => {
 		let light = false;
 		let dark = false;
@@ -152,6 +157,12 @@
 	{#if reduced}<p class="studio-hint">Day playback is off with reduced motion. You can still scrub.</p>{/if}
 	<div class="toggles">
 		<label class="studio-check"><input type="checkbox" bind:checked={castShadows} /> Cast shadows</label>
+		{#if castShadows}
+			<label class="studio-field">
+				Shadow strength · {Math.round(shadowIntensity * 100)}%
+				<input type="range" min="0" max="1" step="0.01" bind:value={shadowIntensity} />
+			</label>
+		{/if}
 		<label class="studio-check"><input type="checkbox" bind:checked={showPath} /> Show sun path</label>
 		<label class="studio-check"><input type="checkbox" bind:checked={showInReader} /> Show guides in the reader</label>
 	</div>

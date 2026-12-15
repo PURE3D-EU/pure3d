@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import type { GeoAsset, Placement } from './geo-map-model';
 	import type { createWorldMap } from './world-map';
+	import type { WorldLighting } from './world-map-engine';
 	import { scaleScrubRate, scrubDraft } from '../sequence/studio-fields.svelte';
 	import './world-map.css';
 
@@ -11,6 +12,12 @@
 		longitude,
 		heading,
 		scale,
+		modelOrigin = false,
+		dublinSurvey = false,
+		satellite = false,
+		opacity = 1,
+		metalness,
+		lighting,
 		readOnly = false,
 		onplace
 	}: {
@@ -19,6 +26,12 @@
 		longitude: number | null;
 		heading: number;
 		scale: number;
+		modelOrigin?: boolean;
+		dublinSurvey?: boolean;
+		satellite?: boolean;
+		opacity?: number;
+		metalness?: number;
+		lighting?: WorldLighting;
 		readOnly?: boolean;
 		onplace?: (value: Placement) => void;
 	} = $props();
@@ -35,6 +48,10 @@
 	let angle = $state<number | undefined>();
 	let factor = $state<number | undefined>();
 	let elevation = $state(0);
+	// Adjacent tour stops can provide a fresh asset object for the same model. Keep the
+	// map and its camera alive unless an actual source property changes.
+	const { kind, url, name, filename, mapBackdrop } = $derived(asset);
+	const nativeOrigin = $derived(modelOrigin);
 	const placement = $derived(
 		latitude !== null &&
 			longitude !== null &&
@@ -97,7 +114,7 @@
 		if (!host || !mapHost || !canvas) return;
 		const container = mapHost;
 		const overlay = canvas;
-		const source = { kind: asset.kind, url: asset.url, name: asset.name, filename: asset.filename };
+		const source = { kind, url, name, filename, mapBackdrop, modelOrigin: nativeOrigin, metalness };
 		void attempt;
 		let cancelled = false;
 		let current: Awaited<ReturnType<typeof createWorldMap>> | undefined;
@@ -112,12 +129,15 @@
 					source,
 					pick,
 					(message) => (status = message),
-					(message) => (error = message)
+					(message) => (error = message),
+					satellite,
+					readOnly,
+					dublinSurvey
 				);
 				if (cancelled) current.destroy();
 				else {
 					instance = current;
-					untrack(() => current?.update(placement, elevation));
+					untrack(() => current?.update(placement, elevation, lighting));
 				}
 			})
 			.catch((reason) => {
@@ -131,7 +151,10 @@
 		};
 	});
 	$effect(() => {
-		instance?.update(placement, elevation);
+		instance?.update(placement, elevation, lighting);
+	});
+	$effect(() => {
+		instance?.setSatellite(satellite);
 	});
 </script>
 
@@ -140,6 +163,7 @@
 		<div class="world-basemap" bind:this={mapHost}></div>
 		<canvas
 			class="world-native"
+			style:opacity
 			bind:this={canvas}
 			aria-label={`Native ${asset.kind === 'splat' ? 'Gaussian splat' : 'mesh'} geographic world: ${asset.name}`}
 		></canvas>
@@ -165,8 +189,16 @@
 				class="btn btn-outline btn-sm"
 				type="button"
 				disabled={!instance || !placement}
-				onclick={() => instance?.frame()}>Frame model</button
+				onclick={() => instance?.frame()}>{modelOrigin ? 'Centre view' : 'Frame model'}</button
 			>
+			{#if modelOrigin}
+				<button
+					class="btn btn-outline btn-sm"
+					type="button"
+					disabled={!instance || !placement}
+					onclick={() => instance?.frame(true)}>Full extent</button
+				>
+			{/if}
 			<button
 				class="btn btn-outline btn-sm"
 				type="button"
@@ -191,7 +223,7 @@
 			Drag to pan. Right drag or Ctrl drag to rotate and pitch; use the compass and zoom buttons, or
 			keyboard arrows and +/−. Shift + arrows rotates or pitches. Click to {readOnly
 				? 'explore'
-				: 'place the model'}. Flat ground only: no elevation service, terrain or building occlusion.
+				: 'place the model'}. The map is flat.
 		</p>
 		<details>
 			<summary>Placement coordinates and scale</summary>
@@ -263,9 +295,9 @@
 			</label>
 		</details>
 		<p class="world-help">
-			Online map loaded by your choice. OpenStreetMap receives the viewed area, your IP address and
-			site origin, not this page's path. Asset data loads directly into this browser and is not sent
-			to the map provider.
+			Online map loaded by your choice. {satellite ? 'EOX' : 'OpenStreetMap'} receives the viewed area,
+			your IP address and site origin, not this page's path. Asset data loads directly into this browser
+			and is not sent to the map provider.
 		</p>
 		{#if error}<div class="world-error" role="status">
 				<p>{error}</p>

@@ -9,6 +9,10 @@ import { MercatorCoordinate, type CustomRenderMethodInput } from 'maplibre-gl';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { GeoAsset, Placement } from './geo-map-model';
 import { configureAuthoringDraco } from './draco-decoder';
+import { createStageKeyLight, type StudyLighting } from '../sequence/stage-key-light';
+
+export type WorldSource = GeoAsset & { modelOrigin?: boolean; metalness?: number };
+export type WorldLighting = StudyLighting;
 
 /**
  * The GPU world is in local metres (east, up, south), never absolute Mercator coordinates.
@@ -17,7 +21,7 @@ import { configureAuthoringDraco } from './draco-decoder';
 export async function createWorldEngine(
 	canvas: HTMLCanvasElement,
 	host: HTMLElement,
-	source: GeoAsset,
+	source: WorldSource,
 	signal: AbortSignal,
 	fail: (message: string) => void
 ) {
@@ -26,6 +30,7 @@ export async function createWorldEngine(
 	configureAuthoringDraco(pc);
 	let app: Application | undefined;
 	let loaded: Asset | undefined;
+	let groundMask: import('playcanvas').StandardMaterial | undefined;
 	let disposed = false;
 	let rejectLoad: (() => void) | undefined;
 	let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -36,6 +41,7 @@ export async function createWorldEngine(
 		clearTimeout(timeout);
 		rejectLoad?.();
 		listeners.abort();
+		groundMask?.destroy();
 		app?.destroy();
 		loaded?.unload();
 	};
@@ -54,10 +60,6 @@ export async function createWorldEngine(
 		viewer.setCanvasResolution(pc.RESOLUTION_AUTO);
 		viewer.graphicsDevice.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
 		viewer.scene.ambientLight = new pc.Color(0.5, 0.5, 0.5);
-		const light = new pc.Entity('World light', viewer);
-		light.addComponent('light', { type: 'directional', intensity: 1.5 });
-		light.setEulerAngles(45, 30, 0);
-		viewer.root.addChild(light);
 		const camera = new pc.Entity('Map camera', viewer);
 		camera.addComponent('camera', {
 			clearColor: new pc.Color(0, 0, 0, 0),
@@ -113,14 +115,63 @@ export async function createWorldEngine(
 		const ground = new pc.Entity('Visual ground offset', viewer);
 		viewer.root.addChild(placement);
 		placement.addChild(ground);
+		const keyLight = createStageKeyLight(pc, viewer, source.modelOrigin ? placement : viewer.root);
+		const shadowBounds = new pc.BoundingBox();
 		let bounds: BoundingBox;
 		if (source.kind === 'mesh') {
-			const model = (asset.resource as ContainerResource).instantiateRenderEntity();
+			const model = (asset.resource as ContainerResource).instantiateRenderEntity({
+				castShadows: true,
+				receiveShadows: true
+			});
 			ground.addChild(model);
 			const meshes = model.findComponents('render').flatMap((render) => render.meshInstances);
 			if (!meshes.length) throw new Error('The GLB contains no renderable mesh.');
+			if (source.metalness !== undefined) {
+				for (const material of new Set(meshes.map((mesh) => mesh.material))) {
+					if (!(material instanceof pc.StandardMaterial)) continue;
+					material.useMetalness = true;
+					material.metalness = source.metalness;
+					material.update();
+				}
+			}
 			bounds = meshes[0].aabb.clone();
 			for (const mesh of meshes.slice(1)) bounds.add(mesh.aabb);
+			// MapLibre and PlayCanvas use separate depth buffers. Keep the original ground
+			// as an invisible occluder, otherwise foundations show through the modern map.
+			const backing =
+				source.modelOrigin && source.mapBackdrop ? model.findByName(source.mapBackdrop) : undefined;
+			if (backing instanceof pc.Entity) {
+				const layers = viewer.scene.layers;
+				const depth = new pc.Layer({ name: 'Historic ground' });
+				layers.insertOpaque(depth, layers.getOpaqueIndex(layers.getLayerById(pc.LAYERID_WORLD)!));
+				camera.camera!.layers = [depth.id, ...camera.camera!.layers];
+				const mask = new pc.StandardMaterial();
+				groundMask = mask;
+				mask.useLighting = false;
+				mask.redWrite = mask.greenWrite = mask.blueWrite = mask.alphaWrite = false;
+				mask.depthWrite = true;
+				mask.cull = pc.CULLFACE_NONE;
+				mask.update();
+				for (const render of backing.findComponents('render')) {
+					render.castShadows = false;
+					render.layers = [depth.id];
+					for (const mesh of render.meshInstances) mesh.material = mask;
+				}
+				if (source.mapBackdrop === 'GlobalGround') {
+					// The cut edge of the basin exposes railway piers down to -15.125.
+					// Stop just below the lowest water surface (-5.621 model units).
+					const bed = new pc.Entity('Basin floor', viewer);
+					ground.addChild(bed);
+					bed.addComponent('render', {
+						type: 'plane',
+						material: mask,
+						layers: [depth.id],
+						castShadows: false
+					});
+					bed.setLocalPosition(bounds.center.x, -5.65, bounds.center.z);
+					bed.setLocalScale(bounds.halfExtents.x * 2, 1, bounds.halfExtents.z * 2);
+				}
+			}
 		} else {
 			const splat = new pc.Entity('Native world splat', viewer);
 			splat.addComponent('gsplat', { asset });
@@ -141,11 +192,13 @@ export async function createWorldEngine(
 			radius <= 0
 		)
 			throw new Error('The native asset has invalid framing bounds.');
-		ground.setLocalPosition(
-			-bounds.center.x,
-			-bounds.center.y + bounds.halfExtents.y,
-			-bounds.center.z
-		);
+		if (!source.modelOrigin) {
+			ground.setLocalPosition(
+				-bounds.center.x,
+				-bounds.center.y + bounds.halfExtents.y,
+				-bounds.center.z
+			);
+		}
 		let width = 0;
 		let height = 0;
 		const localToMercator = new Matrix4();
@@ -159,9 +212,14 @@ export async function createWorldEngine(
 		const pcRotation = new pc.Quat();
 		viewer.start();
 		return {
-			radius,
+			radius: source.modelOrigin ? radius + bounds.center.length() : radius,
 			height: bounds.halfExtents.y * 2,
-			render(options: CustomRenderMethodInput, value: Placement, altitude: number) {
+			render(
+				options: CustomRenderMethodInput,
+				value: Placement,
+				altitude: number,
+				lighting?: WorldLighting
+			) {
 				if (disposed) return;
 				if (width !== host.clientWidth || height !== host.clientHeight) {
 					width = Math.max(host.clientWidth, 1);
@@ -199,6 +257,16 @@ export async function createWorldEngine(
 				placement.setLocalPosition(0, altitude, 0);
 				placement.setLocalEulerAngles(0, -value.heading, 0);
 				placement.setLocalScale(value.scale, value.scale, value.scale);
+				if (lighting && source.modelOrigin) {
+					const { environment: env } = lighting;
+					viewer.scene.ambientLight.set(env.ambient, env.ambient, env.ambient);
+					viewer.scene.exposure = env.exposure;
+					keyLight.sync(lighting);
+					if (keyLight.castShadows) {
+						shadowBounds.setFromTransformedAabb(bounds, placement.getWorldTransform());
+						keyLight.fit(shadowBounds);
+					}
+				}
 				// Camera entity and overrides agree: native splat sorting and LoD use this same pose.
 				viewer.render();
 			},

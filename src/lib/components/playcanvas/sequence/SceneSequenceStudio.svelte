@@ -9,6 +9,7 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import Cube from '~icons/ph/cube';
+	import SidebarSimple from '~icons/ph/sidebar-simple';
 	import ArrowLeft from '~icons/ph/arrow-left';
 	import Article from '~icons/ph/article';
 	import CaretDown from '~icons/ph/caret-down';
@@ -84,6 +85,9 @@
 	import { evaluateInspection, type StepInspection } from './inspection/inspection';
 	import { codexTutorial } from './codex-tour';
 	import TourMapStage from './TourMapStage.svelte';
+	import DublinFlyIn from './DublinFlyIn.svelte';
+	import TourSunClock from './TourSunClock.svelte';
+	import { flightOpacity } from './dublin-flight';
 	import { partnerShowcase } from './partner-showcase';
 	import {
 		captureTourStep,
@@ -97,7 +101,7 @@
 	import { StudioPane } from './studio-pane.svelte';
 	import { provideStudioFields } from './studio-fields.svelte';
 	import { studioTooltips } from './studio-tooltip';
-	import { activeSequenceStop, evaluateSequence } from './sequence-evaluate';
+	import { activeSequenceStop, evaluateSequence, previewSunTime } from './sequence-evaluate';
 	import {
 		MAX_SEQUENCE_BYTES,
 		LEGACY_SNAPSHOT_FEATURES,
@@ -177,6 +181,7 @@
 		untrack(() => (editionContext || standalone === 'editor' ? 'setup' : 'reader'))
 	);
 	const compact = new MediaQuery('(max-width: 48rem)');
+	const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
 	const outlineWidth = new StudioPane('outline-width');
 	const outlineHeight = new StudioPane('outline-height');
 	const stageHeight = new StudioPane('stage-height');
@@ -300,6 +305,14 @@
 	let future = $state.raw<StudioArchive[]>([]);
 	let stage = $state.raw<ReturnType<typeof SceneStage>>();
 	let stageFocused = $state(false);
+	let outlineOpen = $state(true);
+	let inspectorOpen = $state({ setup: true, timeline: true, reader: true });
+	let timelineOpen = $state(true);
+	const stagePlayback = $derived(
+		stageFocused ||
+			(mode === 'timeline' && !timelineOpen) ||
+			(mode === 'reader' && !inspectorOpen.reader)
+	);
 	let focusButton = $state<HTMLButtonElement>();
 	const focusLabel = $derived(stageFocused ? 'Exit focus' : 'Focus stage');
 	let stageRevision = $state(0);
@@ -524,7 +537,26 @@
 					activeTags: anchorTools ? undefined : activeTags
 				})
 	);
-	const stageFrame = $derived.by(() => {
+	const flight = $derived.by(() => {
+		const map = readStop?.map;
+		const start = readStop?.time;
+		if (!presentation || !map?.modelOrigin || !map.flyIn || start == null || anchorTools || glide)
+			return;
+		const progress = (time - start) / map.flyIn.duration;
+		if (
+			progress < 0 ||
+			progress >= 1 ||
+			!frame.instances.some((item) => item.id === map.instanceId && item.visible)
+		)
+			return;
+		return { map, start, progress, opacity: flightOpacity(progress) };
+	});
+	let lightMinute = $state<number>();
+	function scrubLight(minute: number) {
+		playing = false;
+		lightMinute = minute;
+	}
+	const viewFrame = $derived.by(() => {
 		if (mode === 'setup' && sunPreview && frame.environment.location) {
 			const environment = { ...frame.environment, sun: sunPreview };
 			const { latitude, longitude } = frame.environment.location;
@@ -538,6 +570,10 @@
 			};
 		}
 		let camera = frame.camera;
+		if (flight && reducedMotion.current) {
+			const key = flight.progress < 0.7 ? flight.start : flight.start + flight.map.flyIn!.duration;
+			camera = evaluateSequence(doc, key).camera;
+		}
 		if (annotationView) {
 			const { camera: to, from, transition, start } = annotationView;
 			const factor =
@@ -583,6 +619,11 @@
 			)
 		};
 	});
+	const stageFrame = $derived(
+		lightMinute === undefined || !presentation || playing || manualStopId || anchorTools
+			? viewFrame
+			: previewSunTime(doc, viewFrame, lightMinute)
+	);
 	const visualInstances = $derived(
 		doc.instances.map(({ id, label, asset }) => ({
 			id,
@@ -643,10 +684,33 @@
 				: []
 	);
 	let mapConsent = $state(false);
-	let mapHidden = $state(false);
-	const tourMap = $derived(
-		mode !== 'setup' && !playing && !glide && !pickingTape ? readStop?.map : undefined
+	const tourMap = $derived.by(() => {
+		const map = readStop?.map;
+		if (!map || !presentation || glide || pickingTape || anchorTools || (flight && playing)) return;
+		if (!map.modelOrigin) return playing ? undefined : map;
+		// Keep the same map camera through the solar animation, until its model leaves the stage.
+		return frame.instances.some((item) => item.id === map.instanceId && item.visible)
+			? map
+			: undefined;
+	});
+	const mapModel = $derived(tourMap?.instanceId);
+	const nativeMap = $derived(tourMap?.modelOrigin);
+	const mapAsset = $derived(mapModel && assets[mapModel]);
+	// No network or second GPU scene before the first open. Thereafter keep the camera
+	// and opacity through toggles and adjacent stops using the same model.
+	let mapPanel = $derived<'closed' | 'open' | 'hidden'>(mapModel && !nativeMap ? 'open' : 'closed');
+	const mapVisible = $derived(!!mapAsset && mapPanel === 'open' && mapConsent);
+	const showSunClock = $derived(
+		presentation &&
+			!manualStopId &&
+			!glide &&
+			(mapVisible || time >= (doc.sunTimeKeys?.[0]?.time ?? Infinity))
 	);
+	let mapButton = $state<HTMLButtonElement>();
+	function toggleMap() {
+		mapPanel = mapPanel === 'open' ? (mapConsent ? 'hidden' : 'closed') : 'open';
+		mapButton?.focus({ preventScroll: true });
+	}
 	let audioEnabled = $state(false);
 	let manualPlayer = $state<HTMLAudioElement>();
 	const manualSoundtrack = $derived(
@@ -925,7 +989,6 @@
 				time = wait?.time ?? next;
 				if (wait || time >= sequence.duration) {
 					waitId = wait?.id ?? null;
-					if (wait) mapHidden = false;
 					playing = false;
 				}
 			}
@@ -960,9 +1023,13 @@
 		const view = libraryEditor?.pendingEdit();
 		if (!environment && !timeline && !view) return false;
 		stageFocused = false;
-		if (environment) environmentEditor?.reviewPending();
-		else if (timeline) timelineEditor?.reviewPending();
-		else if (view) {
+		if (environment) {
+			inspectorOpen.setup = true;
+			environmentEditor?.reviewPending();
+		} else if (timeline) {
+			timelineOpen = true;
+			timelineEditor?.reviewPending();
+		} else if (view) {
 			playing = false;
 			openPanel('story');
 			void tick().then(() => libraryEditor?.openLibrary(view));
@@ -1015,6 +1082,7 @@
 		activateReading(next);
 	}
 	function activateReading(next = archive, target?: Mode) {
+		lightMinute = undefined;
 		stageFocused = false;
 		const stopId =
 			target &&
@@ -1630,6 +1698,7 @@
 		else apply();
 	}
 	function seek(seconds: number) {
+		lightMinute = undefined;
 		manualPlayer?.pause();
 		glide = undefined;
 		annotationView = undefined;
@@ -1655,6 +1724,7 @@
 		);
 	}
 	function seekManual(id: string | null, seconds = 0, resetReading = true) {
+		lightMinute = undefined;
 		manualPlayer?.pause();
 		glide = undefined;
 		annotationView = undefined;
@@ -1688,6 +1758,7 @@
 		}
 	}
 	function restoreTourView() {
+		lightMinute = undefined;
 		annotationView = undefined;
 		void tick().then(() => stage?.restoreCamera());
 	}
@@ -1725,7 +1796,6 @@
 		});
 	}
 	function openStop(stop: SequenceStop, tween = false) {
-		mapHidden = false;
 		if (stop.time === null) {
 			const from =
 				tween &&
@@ -1764,6 +1834,7 @@
 	}
 	function startPlayback() {
 		if (manualStopId && !manualEnd(manualStopId)) return;
+		lightMinute = undefined;
 		editStopId = null;
 		if (audioEnabled) audio?.unlock(hasPositionalSound);
 		playing = true;
@@ -1785,6 +1856,8 @@
 		startPlayback();
 	}
 	function resetPanelSizes() {
+		outlineOpen = timelineOpen = true;
+		inspectorOpen = { setup: true, timeline: true, reader: true };
 		for (const pane of [
 			outlineWidth,
 			outlineHeight,
@@ -1986,6 +2059,7 @@
 	}
 	function openPanel(panel: typeof tourPanel) {
 		stageFocused = false;
+		if (panel === 'story') inspectorOpen.timeline = true;
 		if (panel !== tourPanel) cancelSurfacePick();
 		tourPanel = panel;
 		if (inspector) inspector.scrollTop = 0;
@@ -1996,7 +2070,11 @@
 		openPanel('story');
 		void tick().then(() => libraryEditor?.openLibrary(view));
 	}
-	function jumpToPanel(id: string) {
+	async function jumpToPanel(id: string) {
+		if (id === 'studio-scene-outline') outlineOpen = true;
+		if (id === 'studio-scene-sidebar') inspectorOpen[mode] = true;
+		if (id === 'timeline-editor') timelineOpen = true;
+		await tick();
 		const panel = document.getElementById(id);
 		panel?.scrollIntoView({ block: 'start' });
 		panel
@@ -2009,6 +2087,7 @@
 		stageFocused = false;
 		if (mode === next) return true;
 		if (reviewPending()) return false;
+		lightMinute = undefined;
 		finishField();
 		playing = false;
 		audioEnabled = false;
@@ -2097,6 +2176,7 @@
 			target.id
 		);
 		if (applied && !step) {
+			inspectorOpen.timeline = true;
 			openPanel('step');
 			void tick().then(() =>
 				inspector?.querySelector<HTMLInputElement>('[data-step-title]')?.select()
@@ -2212,6 +2292,9 @@
 	{@attach studioTooltips}
 	hidden={!active}
 	class:with-timeline={mode === 'timeline'}
+	class:outline-closed={!outlineOpen}
+	class:inspector-closed={!inspectorOpen[mode]}
+	class:timeline-closed={mode === 'timeline' && !timelineOpen}
 	class:stage-focused={stageFocused}
 	onpointerdowncapture={(event) => {
 		const owner = fieldPreview?.input;
@@ -2595,8 +2678,8 @@
 		class="studio-workspace"
 		class:reader={mode === 'reader'}
 		bind:clientWidth={workspaceWidth}
-		style:--outline-size={`${outlineSize}px`}
-		style:--side-size={`${sideSize}px`}
+		style:--outline-size={`${outlineOpen ? outlineSize : 0}px`}
+		style:--side-size={`${inspectorOpen[mode] ? sideSize : 0}px`}
 		style:--stage-size={`${stageSize}px`}
 	>
 		{#if mode !== 'reader' && !compact.current}{@render outlineDock()}{/if}
@@ -2802,7 +2885,9 @@
 		>
 			<header class="stage-head">
 				<div>
-					<span class="overline">{presentation ? 'Tour stage · 16:9' : 'Object stage'}</span>
+					<span class="overline"
+						>{mapVisible ? 'Map view' : presentation ? 'Tour stage · 16:9' : 'Object stage'}</span
+					>
 					<p>
 						{stageFocused && presentation && visibleStop
 							? visibleStop.label
@@ -2814,7 +2899,7 @@
 					</p>
 				</div>
 				<div class="studio-actions">
-					{#if mode === 'reader'}
+					{#if mode === 'reader' && !mapVisible}
 						{#if doc.sourceActions?.some((action) => infos[action.instanceId] && !infos[action.instanceId]?.clips.some(({ name }) => name === action.clip))}
 							<p class="studio-hint" role="status">
 								A named source animation is not in the loaded model.
@@ -2847,7 +2932,7 @@
 								>
 							{/snippet}
 						</SvxReaderChrome>
-					{:else}
+					{:else if !mapVisible}
 						{#if inspectionOpen}
 							<button
 								type="button"
@@ -2897,6 +2982,57 @@
 							>
 						{/if}
 					{/if}
+					{#if mapAsset}
+						<button
+							type="button"
+							bind:this={mapButton}
+							class="studio-button stage-map-toggle"
+							aria-label="3D map"
+							data-studio-tip={mapPanel === 'open'
+								? 'Return to the 3D stage'
+								: 'Compare with the modern map'}
+							aria-pressed={mapPanel === 'open'}
+							onclick={toggleMap}><MapPin aria-hidden="true" /><span>3D map</span></button
+						>
+					{/if}
+					{#if !stageFocused}
+						<div class="panel-toggles" role="group" aria-label="Workspace panels">
+							{#snippet panelToggle(name: string, id: string, open: boolean, toggle: () => void)}
+								{@const label = `${open ? 'Hide' : 'Show'} ${name}`}
+								<button
+									type="button"
+									class="studio-button"
+									aria-label={label}
+									aria-expanded={open}
+									aria-controls={id}
+									data-studio-tip={label}
+									onclick={toggle}><SidebarSimple aria-hidden="true" /></button
+								>
+							{/snippet}
+							{#if mode !== 'reader'}
+								{@render panelToggle(
+									'outline',
+									'studio-scene-outline',
+									outlineOpen,
+									() => (outlineOpen = !outlineOpen)
+								)}
+							{/if}
+							{#if mode === 'timeline'}
+								{@render panelToggle(
+									'timeline',
+									'timeline-editor',
+									timelineOpen,
+									() => (timelineOpen = !timelineOpen)
+								)}
+							{/if}
+							{@render panelToggle(
+								mode === 'reader' ? 'reading panel' : 'inspector',
+								'studio-scene-sidebar',
+								inspectorOpen[mode],
+								() => (inspectorOpen[mode] = !inspectorOpen[mode])
+							)}
+						</div>
+					{/if}
 					{#if stageFocused || doc.instances.length}
 						<button
 							bind:this={focusButton}
@@ -2914,6 +3050,19 @@
 					{/if}
 				</div>
 			</header>
+			{#snippet sunClock(onMap: boolean)}
+				{#if showSunClock && stageFrame.sunDirection && stageFrame.sunTimeUTC !== undefined}
+					<TourSunClock
+						instant={stageFrame.sunTimeUTC}
+						elevation={stageFrame.sunDirection[1]}
+						{onMap}
+						preview={lightMinute !== undefined}
+						onpause={() => (playing = false)}
+						onscrub={scrubLight}
+						onreset={() => (lightMinute = undefined)}
+					/>
+				{/if}
+			{/snippet}
 			<div class="stage-space">
 				{#if active}
 					{#key stageRevision}
@@ -2921,6 +3070,14 @@
 							storyPins: readonly StageProjectedMarker[],
 							annotationPins: readonly StageProjectedMarker[]
 						)}
+							{#if flight && stageFrame.camera && (reducedMotion.current ? flight.progress < 0.7 : flight.opacity > 0) && !mapVisible}
+								<DublinFlyIn
+									map={flight.map}
+									view={stageFrame.camera}
+									opacity={reducedMotion.current ? 1 : flight.opacity}
+								/>
+							{/if}
+							{#if !mapVisible}{@render sunClock(false)}{/if}
 							{#key frame.activeStopId}
 								<TourLibraryReader
 									library={presentationLibrary}
@@ -2963,9 +3120,11 @@
 							bind:this={stage}
 							{assets}
 							frame={stageFrame}
-							showSunGuides={mode === 'reader'
-								? stageFrame.environment.sun?.showInReader === true
-								: stageFrame.environment.sun?.showPath === true}
+							showSunGuides={flight
+								? false
+								: mode === 'reader'
+									? stageFrame.environment.sun?.showInReader === true
+									: stageFrame.environment.sun?.showPath === true}
 							sunExposure={mode === 'setup' ? sunExposure : undefined}
 							onsungeometrychange={() => {
 								sunExposure = undefined;
@@ -2997,6 +3156,7 @@
 							onmeasure={(result) => {
 								if (mode !== 'setup' || result.id !== selectedId) return;
 								stageFocused = false;
+								inspectorOpen.setup = true;
 								measurement = result;
 								tool = 'select';
 								status = 'Two points picked. Enter their known distance and confirm calibration.';
@@ -3004,16 +3164,19 @@
 						/>
 					{/key}
 				{/if}
-				{#if active && tourMap && assets[tourMap.instanceId]}
-					{#key readStop?.id}
+				{#if active && tourMap && mapAsset && mapPanel !== 'closed'}
+					{#key tourMap.modelOrigin ? tourMap.instanceId : readStop?.id}
 						<TourMapStage
 							placement={tourMap}
-							asset={assets[tourMap.instanceId]!}
+							asset={mapAsset}
+							hidden={mapPanel === 'hidden'}
+							onclose={toggleMap}
+							frame={stageFrame}
 							bind:consent={mapConsent}
-							bind:hidden={mapHidden}
 						/>
 					{/key}
 				{/if}
+				{#if mapVisible}{@render sunClock(true)}{/if}
 				{#if pickingTape}<p class="measure-prompt">
 						{tapeStart
 							? 'Pick the second point on the same model.'
@@ -3143,13 +3306,19 @@
 						disabled={!Object.values(infos).some(Boolean)}
 						><Camera aria-hidden="true" /> Use as starting view</button
 					>
-				{:else if stageFocused && !anchorTools && hasPlayback}
+				{:else if stagePlayback && !anchorTools && hasPlayback}
 					{#if readStop}
 						<p class="studio-hint">
 							Step {readerStops.indexOf(readStop) + 1} of {readerStops.length}
 						</p>
 					{/if}
 					{@render transport()}
+					{#if stageFrame.sunDirection && stageFrame.sunTimeUTC !== undefined}
+						<p class="studio-hint studio-glyph-label">
+							<Sun aria-hidden="true" />
+							{labelSunTime(stageFrame.sunTimeUTC)}
+						</p>
+					{/if}
 					{#if canReadMedia}
 						<button class="studio-button" onclick={toggleAudio}>{@render audioToggleLabel()}</button
 						>
@@ -3166,7 +3335,7 @@
 							{labelSunTime(stageFrame.sunTimeUTC)}
 						</p>
 					{/if}
-					{#if !failedModels.length && !previewNotes.length}
+					{#if !mapVisible && !failedModels.length && !previewNotes.length}
 						<p class="studio-hint stage-guidance">
 							Orbit to explore · Restore for the authored view
 						</p>
@@ -3420,6 +3589,7 @@
 					<div hidden={tourPanel !== 'step'}>
 						<TourStepEditor
 							{doc}
+							instances={frame.instances}
 							steps={readerStops}
 							step={editStop}
 							{canCapture}
@@ -3645,27 +3815,44 @@
 
 	{#snippet transport()}
 		{#if !manualStopId || readerStops.length > 1 || manualEnd(manualStopId) > 0}
-			<div class="studio-actions">
+			<div class="studio-actions tour-transport">
 				{#if readerStops.length > 1}
 					<button
 						class="studio-button"
+						aria-label="Previous"
+						data-studio-tip="Previous step"
 						disabled={!readStop || readerStops.indexOf(readStop) < 1}
-						onclick={() => navigateReader(-1)}><CaretLeft aria-hidden="true" /> Previous</button
+						onclick={() => navigateReader(-1)}
+						><CaretLeft aria-hidden="true" />
+						<span>Previous</span></button
 					>
 				{/if}
 				{#if !waitId && (!manualStopId || manualEnd(manualStopId) > 0)}
-					<button class="studio-button" onclick={togglePlay}>
+					{@const action = playing
+						? 'Pause'
+						: !manualStopId && time >= doc.duration
+							? 'Replay'
+							: 'Play'}
+					{@const detail = playing ? '' : manualStopId ? ' this stop' : ' tour'}
+					<button
+						class="studio-button play-action"
+						aria-label={action + detail}
+						onclick={togglePlay}
+					>
 						{#if playing}<Pause aria-hidden="true" />{:else}<Play aria-hidden="true" />{/if}
-						{playing ? 'Pause' : manualStopId ? 'Play this stop' : time >= doc.duration ? 'Replay tour' : 'Play tour'}
+						<span>{action}<span class="action-detail">{detail}</span></span>
 					</button>
 				{/if}
 				{#if readerStops.length > 1 || waitId}
 					<button
 						class="studio-button btn-primary"
+						aria-label="Next"
+						data-studio-tip="Next step"
 						disabled={waitId
 							? time >= doc.duration && !readerStops.some((stop) => stop.time === null)
 							: !readerStops.length || readStop?.id === readerStops.at(-1)?.id}
-						onclick={() => navigateReader(1)}>Next <CaretRight aria-hidden="true" /></button
+						onclick={() => navigateReader(1)}
+						><span>Next</span> <CaretRight aria-hidden="true" /></button
 					>
 				{/if}
 			</div>

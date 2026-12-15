@@ -23,6 +23,7 @@ export type Placement = {
 	scale: number;
 };
 export type GeoAsset = {
+	mapBackdrop?: string;
 	kind: 'mesh' | 'splat';
 	url: string;
 	name: string;

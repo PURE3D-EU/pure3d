@@ -3,6 +3,8 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { innerHeight } from 'svelte/reactivity/window';
 	import PlayIcon from '~icons/ph/play-fill';
+	import BlocksIcon from '~icons/ph/squares-four';
+	import TracksIcon from '~icons/ph/rows';
 	import EyeIcon from '~icons/ph/eye';
 	import PauseIcon from '~icons/ph/pause-fill';
 	import StartIcon from '~icons/ph/skip-back';
@@ -157,11 +159,18 @@
 	let hoverTime = $state<number>();
 	const stacked = new MediaQuery('(max-width: 850px)');
 	let workspaceWidth = $state(1200);
-	// The timeline can grow until only a small strip of the stage remains above it.
+	// Clamp a size saved on a taller display so the stage, its controls and the timeline still fit.
 	const heightMax = $derived(
-		Math.max(216, (innerHeight.current ?? 800) - (stacked.current ? 160 : 300))
+		Math.max(216, (innerHeight.current ?? 800) - (stacked.current ? 160 : 520))
 	);
-	const height = $derived(layoutPanes.height.size(144, heightMax, 264));
+	// Reserve room for the stage and its reading card on a laptop. A saved size wins.
+	const height = $derived(
+		layoutPanes.height.size(
+			144,
+			heightMax,
+			stacked.current ? 264 : Math.min(264, (innerHeight.current ?? 800) - 560)
+		)
+	);
 	const inspectorMin = $derived(stacked.current ? 144 : 216);
 	const inspectorMax = $derived(
 		Math.max(inspectorMin, stacked.current ? 480 : Math.min(600, Math.floor(workspaceWidth * 0.48)))
@@ -212,8 +221,8 @@
 
 	const manualStops = $derived(doc.stops.filter(({ time }) => time === null));
 	// A new scene acquires its first manual stop after this editor has mounted.
-	let showSteps = $state(true);
-	const snapshotView = $derived(showSteps && manualStops.length > 0 && !pendingEdit());
+	let showSteps = $state<boolean>();
+	const snapshotView = $derived((showSteps ?? manualStops.length > 0) && !pendingEdit());
 	const manualStop = $derived(
 		manualStops.find(({ id }) => id === (onmanualseek ? manualStopId : localManualId))
 	);
@@ -388,21 +397,20 @@
 		}
 	}
 
-	function chooseView(view: string) {
-		const previous = snapshotView;
+	function chooseView(view: 'blocks' | 'timeline') {
+		if (pendingEdit()) return reviewPending();
+		if (snapshotView === (view === 'blocks')) return;
 		cancelDrag();
 		void finishNudge(true);
 		notice = '';
 		timeDraft = undefined;
 		hoverTime = undefined;
-		showSteps = view === 'steps';
-		if (!showSteps) useClock(view === 'main' ? null : view.slice('local:'.length));
-		else {
-			const current = activeSequenceStop(doc, time, manualId ?? undefined);
-			onselectstep(current ?? manualStops[0]);
-		}
-		if (previous !== showSteps)
-			void tick().then(() => document.getElementById(`${uiId}-clock`)?.focus());
+		// Changing the layout must never seek, consume a pause or change clocks.
+		showSteps = view === 'blocks';
+		void tick().then(() => {
+			document.getElementById(`${uiId}-${view}`)?.focus({ preventScroll: true });
+			if (view === 'timeline') reveal(cursor);
+		});
 	}
 
 	function scrub(at: number) {
@@ -1102,38 +1110,56 @@
 {/snippet}
 
 {#snippet viewMenu()}
-	{@const view = snapshotView ? 'steps' : manualId ? `local:${manualId}` : 'main'}
-	<div class="clock">
-		<label for={`${uiId}-clock`}>
-			<span class="visually-hidden">Timeline view</span>
-			<select
-				id={`${uiId}-clock`}
-				data-studio-tip="Show tour steps, the main sequence or a step’s local clips"
-				class:local={snapshotView || !!manualId}
-				value={view}
-				onchange={(event) => {
-					if (pendingEdit()) {
-						event.currentTarget.value = view;
-						return reviewPending();
-					}
-					chooseView(event.currentTarget.value);
-				}}
-			>
-				<option value="steps">Tour steps</option>
-				<option value="main">Main sequence</option>
-				<optgroup label="Local clocks">
-					{#each manualStops as stop (stop.id)}
-						<option value={`local:${stop.id}`}>{stop.label} · Local</option>
-					{/each}
-				</optgroup>
-			</select>
-		</label>
-		{#if !snapshotView && manualId}
-			<button class="ghost" onclick={() => select(stopsRow.track, manualId!)}>
-				<PencilIcon aria-hidden="true" /> Edit stop
-			</button>
-		{/if}
+	<div class="views" role="group" aria-label="Tour view">
+		<button
+			type="button"
+			id={`${uiId}-blocks`}
+			aria-pressed={snapshotView}
+			data-studio-tip="Compare settings side by side, one column per step"
+			onclick={() => chooseView('blocks')}
+		><BlocksIcon aria-hidden="true" /> Blocks</button>
+		<button
+			type="button"
+			id={`${uiId}-timeline`}
+			aria-pressed={!snapshotView}
+			data-studio-tip="Time camera moves, stories and audio in seconds"
+			onclick={() => chooseView('timeline')}
+		><TracksIcon aria-hidden="true" /> Timeline</button>
 	</div>
+	{#if !snapshotView && manualStops.length}
+		{@const view = manualId ? `local:${manualId}` : 'main'}
+		<div class="clock">
+			<label for={`${uiId}-clock`}>
+				<span class="visually-hidden">Timeline scope</span>
+				<select
+					id={`${uiId}-clock`}
+					data-studio-tip="Edit the main sequence or clips on one manual step"
+					class:local={!!manualId}
+					value={view}
+					onchange={(event) => {
+						if (pendingEdit()) {
+							event.currentTarget.value = view;
+							return reviewPending();
+						}
+						const next = event.currentTarget.value;
+						if (next !== view) useClock(next === 'main' ? null : next.slice('local:'.length));
+					}}
+				>
+					<option value="main">Main sequence</option>
+					<optgroup label="Manual steps">
+						{#each manualStops as stop (stop.id)}
+							<option value={`local:${stop.id}`}>{stop.label} · Local</option>
+						{/each}
+					</optgroup>
+				</select>
+			</label>
+			{#if manualId}
+				<button class="ghost" onclick={() => select(stopsRow.track, manualId!)}>
+					<PencilIcon aria-hidden="true" /> Edit stop
+				</button>
+			{/if}
+		</div>
+	{/if}
 {/snippet}
 
 {#snippet inspectorSplitter()}
@@ -1168,7 +1194,7 @@
 {/snippet}
 
 {#snippet playback()}
-	{#if snapshotView && !playing && !waiting && (manualStop ? manualEnd === 0 : !mainTimes.length)}
+	{#if snapshotView && manualStops.length && !playing && !waiting && (manualStop ? manualEnd === 0 : !mainTimes.length)}
 		{@const step = manualStop ?? manualStops[0]}
 		<button
 			type="button"
@@ -1202,6 +1228,7 @@
 			Press Space to select or Enter to preview. Use left and right arrows to move, or hold Alt
 			to move by one millisecond.
 		</span>
+		{@render viewMenu()}
 		<div class="transport">
 			{@render playback()}
 			<button
@@ -1252,9 +1279,6 @@
 				onkeydown={seekKey}
 			/>
 		</div>
-		{#if manualStops.length}
-			{@render viewMenu()}
-		{/if}
 		<div class="tools">
 			<label class="snap" class:enabled={snap > 0} data-studio-tip="Snap to intervals · Hold Alt to move freely">
 				<MagnetIcon aria-hidden="true" />
@@ -1636,7 +1660,7 @@
 				onseek(0);
 				return activeSequenceStop(doc, 0)?.id;
 			}}
-			onclock={(stop) => chooseView(stop.time === null ? `local:${stop.id}` : 'main')}
+			onclock={() => chooseView('timeline')}
 			{viewMenu}
 			{playback}
 			{tracksSplitter}
@@ -1706,6 +1730,36 @@
 	}
 
 	/* Toolbar */
+
+	.views {
+		display: flex;
+		gap: 2px;
+		padding: 3px;
+		border-radius: 8px;
+		background: var(--surface);
+	}
+
+	.views button {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 0 9px;
+		border: 1px solid transparent;
+		border-radius: 6px;
+		color: var(--muted);
+		background: transparent;
+		font-weight: 600;
+	}
+
+	.views button:hover {
+		background: var(--hover);
+	}
+
+	.views button[aria-pressed='true'] {
+		background: color-mix(in srgb, var(--accent) 15%, transparent);
+		border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+		color: var(--accent);
+	}
 
 	.toolbar,
 	.transport,

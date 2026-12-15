@@ -95,7 +95,7 @@
 	);
 	const placement = $derived(stop?.placement ?? library?.articlePlacement);
 	const featured = $derived(annotations.find(({ id }) => id === stop?.annotationId));
-	type Choice = { kind: 'story' | 'annotation' | 'article'; id: string; anchorId?: string };
+	type Choice = { kind: 'story' | 'annotation' | 'article'; id: string };
 	let choice = $state<Choice>();
 	let hiddenContent = $state('');
 	let expanded = $state(false);
@@ -151,18 +151,19 @@
 	);
 	const contentKey = $derived(`${kind}:${annotation?.id ?? cue?.id ?? article?.id ?? ''}`);
 	const collapsed = $derived(hiddenContent === contentKey);
-	const anchor = $derived(
-		annotation
-			? annotationPins.find(({ id }) => id === annotation?.id)
-			: cue
-				? storyPins.find(({ id }) => id === cue?.id)
-				: annotationPins.find(({ id }) => id === choice?.anchorId)
-	);
-	const centre = $derived(!!article && placement === 'centre');
+	const anchor = $derived(annotation && annotationPins.find(({ id }) => id === annotation?.id));
+	// A reader opening a long article needs the stage height. Leave authored
+	// placements intact when a step first appears, and keep short notes at the pin.
+	const docked = $derived(!!chosenArticle);
+	const centre = $derived(!docked && !!article && placement === 'centre');
 	const side = $derived(
-		article && (placement === 'left' || placement === 'right') ? placement : undefined
+		docked
+			? 'right'
+			: article && (placement === 'left' || placement === 'right')
+				? placement
+				: undefined
 	);
-	const anchored = $derived(!!anchor && !!(annotation || choice?.anchorId) && !centre && !side);
+	const anchored = $derived(!!anchor);
 	const pinAbove = $derived(!!anchor && anchor.y > height * 0.5);
 	const cueReveal = $derived(
 		cue && playing
@@ -195,7 +196,10 @@
 
 	$effect(() => {
 		void contentKey;
-		if (detail) detail.scrollTop = 0;
+		if (detail) {
+			detail.scrollTop = 0;
+			detail.querySelector('.preview-copy')?.scrollTo(0, 0);
+		}
 	});
 
 	$effect(() => {
@@ -461,6 +465,7 @@
 		<article
 			class="reading-card"
 			class:centre
+			class:docked
 			class:left={side === 'left'}
 			class:right={side === 'right'}
 			class:anchored
@@ -571,10 +576,7 @@
 					class="related"
 					onclick={(event) => {
 						if (linked && annotation)
-							select(
-								{ kind: 'article', id: linked.id, anchorId: annotation.id },
-								event.currentTarget
-							);
+							select({ kind: 'article', id: linked.id }, event.currentTarget);
 					}}>Read {linked.title} <ArrowUpRight aria-hidden="true" /></button
 				>
 			{/if}
@@ -610,7 +612,7 @@
 			{#if full && article.links?.length}
 				<nav aria-label="Related reading">
 					<ul>
-						{#each article.links as link}
+						{#each article.links as link (link)}
 							{#if articles.some(({ id }) => id === link.articleId)}
 								<li>
 									<button
@@ -895,6 +897,35 @@
 		inset-inline: var(--safe-left) auto;
 	}
 
+	@container (width > 37rem) {
+		:global(#scene-compass.right):has(~ #tour-library-reader .docked) {
+			inset-inline-end: calc(min(42cqw, clamp(19rem, 34cqw, 34rem)) + 2.25rem);
+		}
+	}
+
+	.reading-card.docked {
+		inset-block: var(--safe-top) var(--safe-bottom);
+		inline-size: min(42%, clamp(19rem, 34%, 34rem));
+		display: grid;
+		grid-template-rows: minmax(0, 1fr);
+		overflow: hidden;
+	}
+
+	.reading-card.docked .card-content {
+		grid-template-rows: auto minmax(0, 1fr);
+		min-block-size: 0;
+		min-inline-size: 0;
+		padding: clamp(0.75rem, 1.6cqw, 1.25rem);
+	}
+
+	.reading-card.docked .preview-copy {
+		align-content: start;
+		overflow: auto;
+		overscroll-behavior: contain;
+		scrollbar-gutter: stable;
+		padding-inline-end: 0.25rem;
+	}
+
 	.reading-card.anchored {
 		--popup-width: min(24rem, 52cqw);
 		inset: calc(var(--pin-y) + 1.5rem) auto auto
@@ -1066,6 +1097,22 @@
 
 		.reading-card.collapsed {
 			inset-inline-end: auto;
+		}
+
+		.reading-card.docked {
+			inset: auto 0 calc(-1 * var(--reading-shelf) + 0.25rem);
+			block-size: calc(60% + var(--reading-shelf));
+			max-block-size: calc(60% + var(--reading-shelf));
+			inline-size: auto;
+		}
+
+		.reading-card.docked .card-content {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+
+		.reading-card.docked .preview-copy {
+			display: grid;
+			grid-column: 1 / -1;
 		}
 
 		.preview-copy {

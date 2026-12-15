@@ -23,7 +23,7 @@
 		{
 			id: 'fold',
 			name: 'Codex Cospi',
-			feature: 'Annotations',
+			feature: 'Close reading & annotations',
 			icon: Book,
 			colour: '#dbc288'
 		},
@@ -58,7 +58,7 @@
 		{
 			id: 'dublin',
 			name: 'Dublin, 1916',
-			feature: 'Northumberland Road · Day to night',
+			feature: 'Satellite fly-in · Day to night',
 			icon: Sun,
 			colour: '#efb46f'
 		},

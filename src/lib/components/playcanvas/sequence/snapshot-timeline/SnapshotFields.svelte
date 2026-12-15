@@ -174,7 +174,7 @@
 		</div>
 		{#if track?.kind === 'animation' && clips?.length}
 			<datalist id={clipList}>
-				{#each clips as clip}
+				{#each clips as clip (clip.name)}
 					<option value={clip.name}>{clip.duration} s</option>
 				{/each}
 			</datalist>
@@ -184,6 +184,11 @@
 		<p class="studio-hint">Shared across the scene unless a step overrides it.</p>
 	{:else if stop}
 		{@const current = stop}
+		{#if stop.time !== null && item && !item.fields.length && track?.kind !== 'transition'}
+			<p class="studio-hint">
+				{item.label} at {stop.time} s. Edit this value on the timeline.
+			</p>
+		{/if}
 		{#if stop.time === null && (!track || track.kind === 'transition')}
 			<p class="studio-hint">
 				{stop.transition ? 'Only movement is timed.' : 'No incoming transition.'}
@@ -192,7 +197,7 @@
 		{/if}
 		<button type="button" class="studio-button" onclick={() => onclock(current)}>
 			<Clock aria-hidden="true" />
-			{stop.time === null ? 'Edit local clips' : 'Open main sequence'}
+			{stop.time === null ? 'Edit local clips' : 'Open timeline'}
 		</button>
 	{:else}
 		<p class="studio-hint">Choose a step or a coloured track value to edit it.</p>

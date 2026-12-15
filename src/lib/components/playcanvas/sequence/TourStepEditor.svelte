@@ -17,12 +17,13 @@
 	import Play from '~icons/ph/play';
 	import Trash from '~icons/ph/trash';
 	import type { Snippet } from 'svelte';
-	import type { SequenceDocument, SequenceStop } from './sequence-model';
+	import type { EvaluatedSequence, SequenceDocument, SequenceStop } from './sequence-model';
 	import { studioFields } from './studio-fields.svelte';
 	import TourTransitionEditor from './library/TourTransitionEditor.svelte';
 
 	let {
 		doc,
+		instances,
 		steps,
 		step,
 		canCapture,
@@ -37,6 +38,7 @@
 		details
 	}: {
 		doc: SequenceDocument;
+		instances: EvaluatedSequence['instances'];
 		steps: SequenceStop[];
 		step?: SequenceStop;
 		canCapture: boolean;
@@ -74,18 +76,14 @@
 		},
 		{ id: 'continue', label: 'Continue', icon: Play, tip: 'Keep playing through this time.' }
 	] as const;
-	const visibility = [
-		{ id: 'track', label: 'Follow track', icon: Track },
-		{ id: 'true', label: 'Show', icon: Eye },
-		{ id: 'false', label: 'Hide', icon: EyeSlash }
-	] as const;
 	let panel = $state<(typeof panels)[number]['id']>('timing');
-	function showModel(item: SequenceStop, id: string, value: string) {
+	function showModel(item: SequenceStop, id: string, visible?: boolean) {
 		const objects = { ...item.objects };
 		const other = { ...objects[id] };
 		delete other.visible;
-		if (value === 'track' && !Object.keys(other).length) delete objects[id];
-		else objects[id] = value === 'track' ? other : { ...other, visible: value === 'true' };
+		if (visible !== undefined) other.visible = visible;
+		if (Object.keys(other).length) objects[id] = other;
+		else delete objects[id];
 		onupdate(item, { ...item, objects: Object.keys(objects).length ? objects : undefined });
 	}
 	const sameClock = (a: SequenceStop, b?: SequenceStop) =>
@@ -260,22 +258,33 @@
 
 				{@render snapshot?.()}
 			{:else if panel === 'models'}
-				<p class="studio-hint">Visibility at this step · Track / Show / Hide</p>
-				{#each doc.instances as model (model.id)}
+				<p class="studio-hint">Visibility at this step</p>
+				{#each instances as model (model.id)}
+					{@const override = item.objects?.[model.id]?.visible}
+					{@const visible = override ?? model.tagState?.visible ?? model.visible}
 					<div class="model-row">
 						<span>{model.label}</span>
 						<div class="segment" role="group" aria-label={model.label}>
-							{#each visibility as choice (choice.id)}
-								<button
-									type="button"
-									class="studio-button"
-									aria-label={choice.label + ' · ' + model.label}
-									data-studio-tip={choice.label}
-									aria-pressed={String(item.objects?.[model.id]?.visible ?? 'track') === choice.id}
-									onclick={() => showModel(item, model.id, choice.id)}
-									><choice.icon aria-hidden="true" /></button
-								>
-							{/each}
+							<button
+								type="button"
+								class="studio-button"
+								aria-label={'Follow track · ' + model.label}
+								data-studio-tip="Follow track"
+								aria-pressed={override === undefined}
+								onclick={() => showModel(item, model.id)}><Track aria-hidden="true" /></button
+							>
+							<button
+								type="button"
+								class="studio-button"
+								role="switch"
+								aria-label={'Visible · ' + model.label}
+								aria-checked={visible}
+								data-studio-tip={visible ? 'Hide at this step' : 'Show at this step'}
+								onclick={() => showModel(item, model.id, !visible)}
+								>{#if visible}<Eye aria-hidden="true" />{:else}<EyeSlash
+										aria-hidden="true"
+									/>{/if}</button
+							>
 						</div>
 					</div>
 				{:else}<p class="studio-hint">Add a model in Scene setup first.</p>{/each}
@@ -298,7 +307,9 @@
 												heading: 0,
 												scale: 1
 											}),
-											instanceId
+											instanceId,
+											flyIn: undefined,
+											modelOrigin: false
 										}
 									: undefined
 							});
@@ -310,6 +321,12 @@
 					</select>
 				</label>
 				{#if map}
+					{#if map.flyIn && map.modelOrigin && item.time !== null}
+						<p class="studio-hint">
+							Dublin fly-in · {map.flyIn.duration} s. Edit the descent on the camera track. The local
+							map fades before arrival.
+						</p>
+					{/if}
 					<label class="studio-field"
 						>Place
 						<input
@@ -354,9 +371,22 @@
 							</label>
 						{/each}
 					</div>
+					<label class="studio-check">
+						<input
+							type="checkbox"
+							checked={map.modelOrigin ?? false}
+							onchange={(event) =>
+								onupdate(item, {
+									...item,
+									map: { ...map, modelOrigin: event.currentTarget.checked }
+								})}
+						/>
+						Use model origin
+					</label>
 					<p class="studio-hint">
-						Illustrative placement on flat ground. Choose Pause so readers have time to explore the
-						map.
+						{map.modelOrigin
+							? 'Coordinates locate the original 3D origin. The model keeps its ground level.'
+							: 'Coordinates centre the model on flat ground. Choose Pause to allow time to explore.'}
 					</p>
 				{/if}
 			{:else}
@@ -410,7 +440,7 @@
 		overflow-wrap: anywhere;
 	}
 	.model-row .segment {
-		min-width: 100px;
+		grid-template-columns: repeat(2, 34px);
 	}
 	[data-step-title] {
 		font-weight: 620;

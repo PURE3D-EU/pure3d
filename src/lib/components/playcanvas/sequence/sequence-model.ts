@@ -83,6 +83,10 @@ export type SequenceEnvironment = {
 };
 export type TourMap = {
 	instanceId: string;
+	/** Use the asset's own origin instead of the bottom centre of its bounds. */
+	modelOrigin?: boolean;
+	/** Local atlas composited over the camera track, in seconds from this timed stop. */
+	flyIn?: { atlas: 'dublin'; duration: number };
 	place: string;
 	latitude: number;
 	longitude: number;
@@ -397,6 +401,7 @@ const sun: Read<SunSettings> = (value, path) => {
 		date: text(10),
 		minutesUTC: numeric(0, 1439),
 		castShadows: optional(boolean),
+		shadowIntensity: optional(opacity),
 		showPath: optional(boolean),
 		showInReader: optional(boolean)
 	});
@@ -477,6 +482,13 @@ export function validateSequence(value: unknown): SequenceDocument {
 		map: optional((value, path) =>
 			shape<TourMap>(value, path, {
 				instanceId: identifier,
+				modelOrigin: optional(boolean),
+				flyIn: optional((value, path) =>
+					shape<NonNullable<TourMap['flyIn']>>(value, path, {
+						atlas: choices('dublin'),
+						duration: numeric(0.1, MAX_SEQUENCE_SECONDS)
+					})
+				),
 				place: text(120, true),
 				latitude: numeric(-85.051129, 85.051129),
 				longitude: numeric(-180, 180),

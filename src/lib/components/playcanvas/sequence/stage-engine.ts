@@ -15,6 +15,7 @@ import type { EvaluatedInstance, SequencePoint } from './sequence-model';
 import { makeStageAsset, resolvedStageUrl } from './stage-assets';
 import { createStageIbl } from './stage-ibl';
 import { createStageLights } from './stage-lights';
+import { createStageKeyLight } from './stage-key-light';
 import { createExposureProbes, snapshotSunTriangles } from './stage-sun-exposure';
 import { createStageSunGuides } from './stage-sun-guides';
 import { PRESENTATION_ASPECT } from './stage-types';
@@ -84,19 +85,7 @@ export async function createStage(
 	// Environment lighting must not replace the authored solid/gradient backdrop.
 	optics.layers = optics.layers.filter((layer) => layer !== pc.LAYERID_SKYBOX);
 	const target = new pc.Vec3();
-	const light = new pc.Entity('Sequence key light');
-	light.addComponent('light', {
-		type: 'directional',
-		shadowResolution: 2048,
-		shadowType: pc.SHADOW_PCF3,
-		shadowBias: 0.05,
-		normalOffsetBias: 0.01,
-		shadowIntensity: 0.68
-	});
-	app.root.addChild(light);
-	const keyLight = light.light!;
-	const keyDirection = new pc.Vec3();
-	const keyRotation = new pc.Quat();
+	const keyLight = createStageKeyLight(pc, app);
 	const solarShadowBounds = new pc.BoundingBox();
 	const shadowMin = new pc.Vec3();
 	const shadowMax = new pc.Vec3();
@@ -850,7 +839,20 @@ export async function createStage(
 				shadowMax.z += Math.max(0, z);
 			}
 			solarShadowBounds.setMinMax(shadowMin, shadowMax);
-			keyLight.shadowBounds = solarShadowBounds;
+			// A district-wide map loses foot and limb shadows. For an animated subject
+			// framed close to its origin, keep the shadow texels fixed around the action.
+			const view = props?.frame.camera;
+			if (span > 100 && view) {
+				const focus = props?.frame.instances.find(
+					(item) => item.visible && item.opacity > 0 && item.animation &&
+						Math.hypot(...item.position.map((v, i) => v - view.target[i])) < 12
+				);
+				if (focus) {
+					solarShadowBounds.center.set(...focus.position);
+					solarShadowBounds.halfExtents.set(32, 20, 32);
+				}
+			}
+			keyLight.fit(solarShadowBounds);
 		}
 		if (bounds) {
 			radius = Math.max(
@@ -1013,25 +1015,7 @@ export async function createStage(
 			authoredLights.sync(visual?.lights);
 		}
 		// Native sunlight supplements an imported direct rig only when explicitly enabled.
-		const sun = next.frame.sunDirection;
-		light.enabled = sun ? sun[1] > 0 : visual?.lights === undefined;
-		keyLight.castShadows = !!sun && sun[1] > 0 && env.keyIntensity > 0 && env.sun?.castShadows === true;
-		if (light.enabled) {
-			if (sun) keyDirection.set(...sun);
-			else {
-				const azimuth = ((env.keyAzimuth - env.north) * Math.PI) / 180;
-				const elevation = (env.keyElevation * Math.PI) / 180;
-				keyDirection.set(
-					Math.sin(azimuth) * Math.cos(elevation),
-					Math.sin(elevation),
-					-Math.cos(azimuth) * Math.cos(elevation)
-				);
-			}
-			keyLight.intensity = env.keyIntensity * (sun ? Math.max(0, keyDirection.y) : 1);
-			light.setRotation(
-				keyRotation.setFromDirections(pc.Vec3.DOWN, keyDirection.normalize().mulScalar(-1))
-			);
-		}
+		keyLight.sync(next.frame, visual?.lights === undefined);
 		const authored = next.frame.camera;
 		const cameraKey = JSON.stringify([!!next.presentation, next.frame.activeStopId, authored]);
 		if (cameraKey !== lastCamera) {
@@ -1355,8 +1339,9 @@ export async function createStage(
 	resize.observe(host);
 	resizeAperture();
 	let intersecting = true;
-	const visible = new IntersectionObserver(([entry]) => {
-		intersecting = entry.isIntersecting;
+	const visible = new IntersectionObserver((entries) => {
+		// A layout change can hide and reveal the stage in the same observer batch.
+		intersecting = entries[entries.length - 1].isIntersecting;
 	});
 	visible.observe(host);
 	const gridMinor = new pc.Color(0.34, 0.38, 0.42, 0.45);

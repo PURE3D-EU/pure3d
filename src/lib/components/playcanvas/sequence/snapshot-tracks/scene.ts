@@ -104,6 +104,7 @@ export const surroundings: SnapshotAdapter = (scene, steps) => {
 					date: 'Date',
 					minutesUTC: { label: 'UTC minute', min: 0, max: 1439, step: 1 },
 					castShadows: 'Cast shadows',
+					shadowIntensity: 'Shadow intensity',
 					showPath: 'Show path',
 					showInReader: 'Show in reader'
 				})

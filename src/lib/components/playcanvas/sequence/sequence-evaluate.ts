@@ -1,6 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { solarPosition, worldSunDirection } from '../authoring/solar';
-import { sunTimeParts } from './sun-time';
+import { sunTimeInstant, sunTimeParts } from './sun-time';
 import { MAX_SEQUENCE_SECONDS } from './sequence-model';
 import { evaluateInspection } from './inspection/inspection';
 import { sampleSvxTransition } from './svx-reading';
@@ -190,6 +190,67 @@ function displayTags(frame: EvaluatedSequence): EvaluatedSequence {
 	};
 }
 
+/** Change only the light on the current view. Never seek the camera, actors or sound. */
+export function previewSunTime(
+	document: SequenceDocument,
+	frame: EvaluatedSequence,
+	minutesUTC: number
+): EvaluatedSequence {
+	const { location, sun, north } = frame.environment;
+	if (!sun?.enabled || !location) return frame;
+	const instant = sunTimeInstant(sun.date, minutesUTC);
+	const position = solarPosition(location.latitude, location.longitude, sun.date, minutesUTC);
+	if (instant === null || !position) return frame;
+	const settings = { ...sun, minutesUTC };
+	const environment = { ...frame.environment, sun: settings };
+	const keys = document.sunTimeKeys;
+	// A single linear day study also has an unambiguous colour and exposure track.
+	if (keys?.length === 2 && (!keys[1].easing || keys[1].easing === 'linear')) {
+		const [start, end] = keys;
+		const first = sunTimeParts(start.value);
+		const last = sunTimeParts(end.value);
+		if (first.date === sun.date && last.date === sun.date && end.value > start.value) {
+			const ratio = (minutesUTC - first.minutesUTC) / (last.minutesUTC - first.minutesUTC);
+			const at = mix(start.time, end.time, Math.min(1, Math.max(0, ratio)));
+			// A daylight-to-night study has no authored dawn. Blend the two endpoints by
+			// solar elevation so midnight and the first authored minute stay continuous.
+			let darkness = 0;
+			if (ratio < 0) {
+				const elevationAt = (minute: number) =>
+					solarPosition(location.latitude, location.longitude, sun.date, minute)?.elevation;
+				const morning = elevationAt(first.minutesUTC);
+				const night = elevationAt(last.minutesUTC);
+				if (morning && morning > 0 && night && night < 0) {
+					const twilight = Math.max(night, -9);
+					darkness = Math.min(
+						1,
+						Math.max(0, (morning - position.elevation) / (morning - twilight))
+					);
+				}
+			}
+			function light<T>(initial: T, keys: SequenceKey<T>[], blend: Blend<T>) {
+				const value = sample(at, initial, keys, blend).value;
+				return darkness
+					? blend(value, sample(end.time, initial, keys, blend).value, darkness)
+					: value;
+			}
+			const tracks = document.environmentTracks;
+			if (tracks.background?.length)
+				environment.background = light(document.environment.background, tracks.background, colour);
+			for (const field of ['ambient', 'keyIntensity', 'exposure'] as const) {
+				if (tracks[field]?.length)
+					environment[field] = light(document.environment[field], tracks[field], mix);
+			}
+		}
+	}
+	return {
+		...frame,
+		environment,
+		sunTimeUTC: instant,
+		sunDirection: worldSunDirection({ ...location, ...settings, heading: north }, position)
+	};
+}
+
 /** Evaluate a validated document or typed editor draft; no playback history or engine state. */
 export function evaluateSequence(
 	document: SequenceDocument,
@@ -244,12 +305,12 @@ export function evaluateSequence(
 	const firstSunKey = document.sunTimeKeys?.[0];
 	// This is main-ruler time, so waits and manual reading do not run the solar clock.
 	// An explicitly authored manual-step Sun setting still wins, including turning it off.
-	const sunTimeUTC = firstSunKey && manual?.environment?.sun === undefined
-		? Math.round(sample(time, firstSunKey.value, document.sunTimeKeys, mix).value)
-		: undefined;
-	const sun = baseSun && sunTimeUTC !== undefined
-		? { ...baseSun, ...sunTimeParts(sunTimeUTC) }
-		: baseSun;
+	const sunTimeUTC =
+		firstSunKey && manual?.environment?.sun === undefined
+			? Math.round(sample(time, firstSunKey.value, document.sunTimeKeys, mix).value)
+			: undefined;
+	const sun =
+		baseSun && sunTimeUTC !== undefined ? { ...baseSun, ...sunTimeParts(sunTimeUTC) } : baseSun;
 	const environment = {
 		grid: getEnv('grid').value,
 		ground: getEnv('ground').value,

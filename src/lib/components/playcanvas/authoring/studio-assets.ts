@@ -16,7 +16,7 @@ if (dev) {
 				throw new Error(
 					'Private rehearsal file missing. Open the public showcase from Studio home.'
 				);
-			return { url, filename: 'dublin.glb' };
+			return { url, filename: 'dublin.glb', mapBackdrop: 'GlobalGround' };
 		}
 	});
 }

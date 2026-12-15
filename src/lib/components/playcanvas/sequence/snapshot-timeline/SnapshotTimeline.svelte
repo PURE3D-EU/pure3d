@@ -19,7 +19,7 @@
 	import { sampleSvxTransition, type SvxTransition } from '../svx-transition';
 	import { rounded } from '../timeline-ui';
 	import SnapshotFields from './SnapshotFields.svelte';
-	import { lanes, property, valueLabel } from './lanes';
+	import { stepLanes, property, valueLabel } from './lanes';
 
 	let {
 		doc,
@@ -66,7 +66,7 @@
 		inspection: Inspect
 	};
 	const projection = $derived(projectSnapshotTracks(doc));
-	const groups = $derived(projection.tracks.map(lanes));
+	const groups = $derived(stepLanes(doc, projection));
 	const steps = $derived(projection.stops);
 	const longest = $derived(Math.max(0, ...steps.map((step) => step.end - step.start)));
 	const columns = $derived(groups.some(({ items }) => items.has(null)) ? [null, ...steps] : steps);
@@ -169,10 +169,18 @@
 				onclick={() => choose(steps[index + 1])}><Next aria-hidden="true" /></button
 			>
 		</div>
-		<span class="timing"
-			><Clock aria-hidden="true" /> {rounded(projection.duration)} s of transitions</span
-		>
-		<span class="timing"><Pause aria-hidden="true" /> Manual pauses are untimed</span>
+		{#if doc.stops.some((stop) => stop.time === null)}
+			<span class="timing"
+				><Clock aria-hidden="true" /> {rounded(projection.duration)} s of transitions</span
+			>
+			<span class="timing"><Pause aria-hidden="true" /> Manual pauses are untimed</span>
+		{:else}
+			<span class="timing">
+				{steps.length
+					? 'One column per step · Use Timeline to edit seconds'
+					: 'Create a step to add a column'}
+			</span>
+		{/if}
 	</header>
 	<div class="panes">
 		<div id="snapshot-grid" bind:this={grid}>
@@ -259,9 +267,11 @@
 												type="button"
 												data-cell
 												aria-label={`${column?.label ?? 'Scene'} · ${track.label}${lane ? ` · ${lane}` : ''}: ${label}`}
-												data-studio-tip={movement
-													? `${label} · ${rounded(movement.start)}–${rounded(movement.end)} s of movement, excluding pauses`
-													: ''}
+												data-studio-tip={!entry.fields.length && !movement
+													? 'From the timeline at the start of this step'
+													: movement
+														? `${label} · ${rounded(movement.start)}–${rounded(movement.end)} s of movement, excluding pauses`
+														: ''}
 												aria-pressed={entry === item && active?.lane === lane}
 												onclick={(event) => choose(column, track, lane, event.detail === 0)}
 												onkeydown={move}
@@ -275,6 +285,9 @@
 														aria-hidden="true"
 														style:width={`${(movement.transition.duration / longest) * 100}%`}
 													></span>
+												{/if}
+												{#if !entry.fields.length && !movement}
+													<Clock aria-hidden="true" />
 												{/if}
 												<span>{label}</span>
 											</button>

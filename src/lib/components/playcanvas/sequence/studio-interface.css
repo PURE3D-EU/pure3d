@@ -201,7 +201,8 @@
 		background: #343e45;
 		border-color: #52616a;
 	}
-	.studio-button[aria-pressed='true'] {
+	.studio-button[aria-pressed='true'],
+	.studio-button[role='switch'][aria-checked='true'] {
 		background: #294337;
 		border-color: #527a63;
 		color: #d3efde;
@@ -324,14 +325,16 @@
 		grid-row: 3;
 		display: grid;
 		grid-template-columns:
-			var(--outline-size) var(--studio-split-size) minmax(0, 1fr)
-			var(--studio-split-size) var(--side-size);
+			var(--outline-size) var(--outline-split, var(--studio-split-size)) minmax(0, 1fr)
+			var(--side-split, var(--studio-split-size)) var(--side-size);
 		grid-template-areas: 'outline outline-split stage side-split inspector';
 		min-block-size: 0;
 		min-inline-size: 0;
 	}
 	.studio-workspace.reader {
-		grid-template-columns: minmax(0, 1fr) var(--studio-split-size) var(--side-size);
+		grid-template-columns: minmax(0, 1fr) var(--side-split, var(--studio-split-size)) var(
+				--side-size
+			);
 		grid-template-areas: 'stage side-split inspector';
 	}
 	.outline-split {
@@ -374,6 +377,42 @@
 	}
 	.studio-inspector .studio-panel {
 		grid-template-columns: minmax(0, 1fr);
+	}
+	.tour-transport {
+		flex-wrap: nowrap;
+		white-space: nowrap;
+	}
+	.studio-inspector .tour-transport {
+		container: transport / inline-size;
+		gap: 0.375rem;
+	}
+	.studio-inspector .tour-transport .studio-button {
+		flex: 1 1 auto;
+		min-inline-size: 2.5rem;
+		padding-inline: 0.375rem;
+		gap: 0.25rem;
+	}
+	.studio-inspector .tour-transport .play-action:not(:only-child) {
+		flex-basis: 7.75rem;
+	}
+	@container (width < 24rem) {
+		.stage-foot .tour-transport .studio-button:not(.play-action) > span,
+		.stage-foot .tour-transport .action-detail {
+			display: none;
+		}
+	}
+	@container transport (width < 19rem) {
+		.studio-inspector .tour-transport .play-action:not(:only-child) {
+			flex-basis: 5rem;
+		}
+		.tour-transport .action-detail {
+			display: none;
+		}
+	}
+	@container transport (width < 16rem) {
+		.tour-transport .studio-button:not(.play-action) > span {
+			display: none;
+		}
 	}
 	.studio-panel {
 		display: grid;
@@ -632,7 +671,39 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	@container (width < 36rem) {
+	.panel-toggles {
+		display: flex;
+		gap: 2px;
+		padding: 2px;
+		border: 1px solid var(--studio-border);
+		border-radius: 0.5rem;
+	}
+	.stage-head .panel-toggles .studio-button {
+		padding: 0;
+		min-block-size: 1.875rem;
+		min-inline-size: 1.875rem;
+		background: transparent;
+		color: var(--studio-muted);
+		border-color: transparent;
+	}
+	.panel-toggles .studio-button[aria-expanded='true'] {
+		background: #214437;
+		color: var(--studio-accent);
+	}
+	.panel-toggles .studio-button:hover {
+		border-color: #527a63;
+		color: white;
+	}
+	.panel-toggles [aria-controls='timeline-editor'] svg {
+		transform: rotate(-90deg);
+	}
+	.panel-toggles [aria-controls='studio-scene-sidebar'] svg {
+		transform: scaleX(-1);
+	}
+	.stage-map-toggle {
+		white-space: nowrap;
+	}
+	@container (width < 50rem) {
 		.stage-head [data-studio-tip-caption],
 		.stage-foot .stage-guidance {
 			display: none;
@@ -642,13 +713,25 @@
 			min-inline-size: 2.25rem;
 		}
 	}
-	@container (width < 22rem) {
+	@container (width < 30rem) {
 		.stage-head > div:first-child {
 			display: none;
+		}
+		.stage-head .studio-actions {
+			gap: 0.25rem;
+		}
+		.stage-head .studio-button {
+			padding-inline: 0.375rem;
+			min-inline-size: 1.875rem;
 		}
 		.stage-head,
 		.stage-foot {
 			padding: 0.25rem 0.5rem;
+		}
+	}
+	@container (width < 22rem) {
+		.stage-map-toggle span {
+			display: none;
 		}
 	}
 	.stage-foot {
@@ -666,6 +749,9 @@
 		grid-area: 1 / 1;
 		min-height: 0;
 		min-width: 0;
+	}
+	.stage-space:has(#tour-map-stage.expanded) #scene-stage {
+		visibility: hidden;
 	}
 	.stage-tools {
 		position: absolute;
@@ -1058,6 +1144,28 @@
 @media (any-pointer: coarse) {
 	#scene-sequence-studio {
 		--studio-split-size: 12px;
+	}
+}
+
+/* Keep panel drafts and sizes mounted while reclaiming the splitter tracks as well. */
+#scene-sequence-studio.outline-closed {
+	--outline-split: 0px;
+	.studio-outline,
+	.studio-workspace > .outline-split {
+		display: none;
+	}
+}
+#scene-sequence-studio.inspector-closed {
+	--side-split: 0px;
+	.studio-inspector,
+	.studio-workspace > .side-split {
+		display: none;
+	}
+}
+#scene-sequence-studio.timeline-closed {
+	.studio-timeline,
+	.studio-status {
+		display: none;
 	}
 }
 

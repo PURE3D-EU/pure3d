@@ -20,7 +20,8 @@ dialog links to the other interface in a new tab; it does not transfer files or 
    **Add model** can add more local GLBs or supported Gaussian PLY files to the current scene.
 2. Arrange models in **Scene setup**. Choose **Use as starting view** to save the camera.
    Choose **Start tour** or **Tour**, frame the view and choose **Create step from stage**.
-   The first manual step opens the **Tour steps** timeline. Select a column to edit a step or
+   The first manual step opens **Blocks**. Switch to **Timeline** to work in seconds.
+   In **Blocks**, select a column to edit a step or
    **Edit local clips** to add a cue on that step’s clock. In **Story → New article**, choose
    **Apply and open at this step** to link the article when the step has no article yet.
    **Read tour** previews the project without leaving the editor.

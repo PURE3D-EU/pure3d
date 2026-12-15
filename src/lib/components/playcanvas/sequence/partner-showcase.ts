@@ -1,3 +1,4 @@
+import { dublinFlight, flightDuration } from './dublin-flight';
 import {
 	createSequence,
 	createSequenceInstance,
@@ -50,44 +51,69 @@ function dollAt(at: SequencePoint, scale: number, yaw: number): SequencePoint {
 export function partnerShowcase(street = false, start = 'opening') {
 	const doc = createSequence(PARTNER_SHOWCASE_TITLE);
 	// One second per solar hour in Dublin. Hold the street before cutting to the instrument.
-	const night = 71;
+	const arrival = 56;
+	const streetLevel = arrival + flightDuration;
+	const morning = streetLevel + 10;
+	const night = morning + 15;
 	const clockwork = night + 1;
 	const chimes = clockwork + 1;
 	const closing = chimes + 8;
 	const lastLook = closing + 2;
 	doc.duration = lastLook + 2;
 	const opening = shot([0.38, 3.36, 2.85], [0.08, 0, 0], 38);
-	const close = shot([-0.8, 1.42, 0.88], [-1.12, 0, 0], 37);
+	const close = shot([-1.584, 0.243, 0.051], [-1.589, -0.005, 0], 36);
+	const painted = shot([0.284, 0.267, 0.013], [0.288, 0.019, 0], 37);
 	const doll = shot([0.29, 2.95, 1.62], [0, 0.47, 0.02], 42);
 	const camera = shot([-2.28, 1.92, 3.63], [0, 1.24, 0], 41);
 	// Keep the low strip above the reading card while retaining all three silhouettes.
 	const table = shot([0.08, 3.45, 5.6], [0, -0.5, 0], 41);
 	const quiet = shot([0.89, 4.44, 3.62], [0.08, -0.57, 0], 41);
 	const pillarView = shot([-6.3, 3.45, -6.2], [2.19, 2.55, 0.33], 43);
-	const dublinLocation = { latitude: 53.337, longitude: -6.237 };
+	// Fit the three canal crossings to the modern map. The published house has its own
+	// origin and axes, recovered from the shared walls. See docs/studio-partner-showcase.md.
+	const dublinLocation = street
+		? { latitude: 53.33789524, longitude: -6.24074344 }
+		: { latitude: 53.3362775, longitude: -6.23868527 };
+	const dublinMap = {
+		instanceId: 'street',
+		place: street ? 'Dublin · Grand Canal' : '25 Northumberland Road',
+		modelOrigin: true,
+		...dublinLocation,
+		heading: street ? 187.9452 : 42.5205,
+		scale: street ? 1.0836284 : 1.0836181
+	};
 	const sunlight = {
 		enabled: true,
 		date: '1916-04-26',
 		minutesUTC: 480,
 		castShadows: true,
+		shadowIntensity: 1,
 		showPath: true,
 		showInReader: true
 	};
 	const dublinView = street
-		? shot([-55, 34, -65], [0, 2, 0], 46)
-		: shot([23, 17, 25], [0, 5, 0], 43);
+		? shot([-46, 56, -48], [-3, 1, -6], 43)
+		: shot([21, 21, -31], [0, 5, 0], 44);
 	const dublinClose = street
 		? shot([-23, 13, -30], [0, 5, 0], 45)
-		: shot([13, 9, 16], [0, 6, 0], 42);
+		: shot([-6, 8, -24], [0, 6, -2], 42);
+	// Follow the centre line of the bridge, with a lateral offset for the tracking shot.
+	const bridge = (along: number, across: number, y: number) =>
+		point(-32 + 0.847 * along - 0.532 * across, y, -30 + 0.532 * along + 0.847 * across);
 	const motion = shot([0.38, 1.96, 3.65], [0, 0.62, 0], 39);
 	doc.camera = opening;
 	doc.cameraKeys = [
 		key(0, opening),
-		key(2.4, opening),
+		key(1.3, opening),
+		key(3.9, shot([-1.17, 0.64, 0.33], [-1.378, 0.016, 0], 37), 'ease-in-out'),
+		key(5.8, close, 'ease-in-out'),
 		key(7, close),
-		key(8.7, close),
-		key(12.4, shot([0.8, 3.85, 2.5], [0, 0.44, 0], 45)),
-		key(17, doll),
+		key(7.85, shot([-1.265, 0.642, 0.25], [-1.24, 0.013, 0], 38), 'ease-in-out'),
+		key(9.2, shot([0.085, 0.51, 0.214], [0.008, 0.012, 0], 38), 'ease-in-out'),
+		key(10.8, painted, 'ease-in-out'),
+		key(11.9, painted),
+		key(14.8, shot([0.8, 3.85, 2.5], [0, 0.44, 0], 45), 'ease-in-out'),
+		key(17, doll, 'ease-in-out'),
 		key(19, doll),
 		key(23.4, shot([-1.5, 2.6, 4.24], [0, 1.1, 0])),
 		key(28, camera),
@@ -98,9 +124,34 @@ export function partnerShowcase(street = false, start = 'opening') {
 		key(48, pillarView, 'cut'),
 		key(49, pillarView),
 		key(54, shot([-4.15, 3.67, -8.84], [2.19, 2.91, 0.33], 43)),
-		key(55, dublinView, 'cut'),
-		key(56, dublinView),
-		key(67.5, dublinClose, 'ease-in-out'),
+		...dublinFlight(dublinMap, arrival, dublinView),
+		key(streetLevel, dublinView),
+		...(street
+			? [
+					key(
+						streetLevel + 1.9,
+						shot(bridge(1.4, 2.4, 2.12), bridge(-4.2, 0, 1.58), 37),
+						'ease-in-out'
+					),
+					key(
+						streetLevel + 5.2,
+						shot(bridge(4.05, 1.4, 1.94), bridge(-0.2, 0.2, 1.51), 39),
+						'linear'
+					),
+					key(
+						streetLevel + 8.3,
+						shot(bridge(4.9, 5.2, 2.25), bridge(2.8, 0, 1.48), 40),
+						'ease-in-out'
+					)
+				]
+			: [
+					key(streetLevel + 3, shot([14, 8, -27], [1, 6, -2], 41), 'ease-in-out'),
+					key(streetLevel + 7, shot([-10, 7, -27], [0, 6, -2], 41), 'linear')
+				]),
+		key(morning, dublinView, 'ease-in-out'),
+		// Hold the view so the movement of the shadows is easy to compare.
+		key(morning + 8.5, dublinView),
+		key(morning + 11.5, dublinClose, 'ease-in-out'),
 		key(clockwork, motion, 'cut'),
 		key(chimes, motion),
 		key(closing - 0.01, shot([-1.83, 2.66, 2.82], [0, 0.66, 0], 40), 'ease-in-out'),
@@ -130,14 +181,14 @@ export function partnerShowcase(street = false, start = 'opening') {
 			key(42, '#4a4237'),
 			key(47.5, '#251f20'),
 			key(48, '#24251a', 'cut'),
-			key(55, '#dac4ad', 'cut'),
-			key(56, '#dac4ad'),
-			key(60.5, '#adc9db', 'linear'),
-			key(64, '#aac2d0', 'linear'),
-			key(66.5, '#ebbb92', 'linear'),
-			key(67.5, '#d98567', 'linear'),
-			key(68.5, '#665471', 'linear'),
-			key(69.5, '#263754', 'linear'),
+			key(arrival, '#dac4ad', 'cut'),
+			key(morning, '#dac4ad'),
+			key(morning + 4.5, '#adc9db', 'linear'),
+			key(morning + 8, '#aac2d0', 'linear'),
+			key(morning + 10.5, '#ebbb92', 'linear'),
+			key(morning + 11.5, '#d98567', 'linear'),
+			key(morning + 12.5, '#665471', 'linear'),
+			key(morning + 13.5, '#263754', 'linear'),
 			key(night, '#172640', 'ease-out'),
 			key(clockwork, '#102f39', 'cut'),
 			key(closing, '#34271f', 'cut')
@@ -151,23 +202,33 @@ export function partnerShowcase(street = false, start = 'opening') {
 			key(28, 0.82),
 			key(40, 0.72),
 			key(48, 0.55),
-			key(55, 0.82, 'cut'),
-			key(65, 0.82),
-			key(67.5, 0.73, 'linear'),
-			key(69, 0.63, 'linear'),
+			key(arrival, 0.68, 'cut'),
+			key(morning + 9, 0.68),
+			key(morning + 11.5, 0.65, 'linear'),
+			key(morning + 13, 0.6, 'linear'),
 			key(night, 0.55, 'ease-out'),
 			key(clockwork, 0.9, 'cut'),
 			key(closing, 0.62, 'cut')
 		],
 		exposure: [
 			key(0, 1),
-			key(55, 1.35, 'cut'),
-			key(66, 1.35),
+			key(arrival, 1.22, 'cut'),
+			key(morning + 10, 1.22),
 			key(night, 1.15, 'ease-in-out'),
 			key(clockwork, 1, 'cut')
 		],
-		location: [key(0, null), key(55, dublinLocation), key(clockwork, null)],
-		sun: [key(0, null), key(55, sunlight), key(clockwork, null)]
+		// The renderer also attenuates direct light by solar elevation.
+		keyIntensity: [
+			key(0, 1.15),
+			key(arrival, 4, 'cut'),
+			key(morning, 4),
+			key(morning + 4, 2.45),
+			key(morning + 9, 4),
+			key(clockwork, 1.15, 'cut')
+		],
+		north: [key(0, 0), key(arrival, dublinMap.heading, 'cut'), key(clockwork, 0, 'cut')],
+		location: [key(0, null), key(arrival, dublinLocation), key(clockwork, null)],
+		sun: [key(0, null), key(arrival, sunlight), key(clockwork, null)]
 	};
 
 	const codex = createSequenceInstance(
@@ -176,12 +237,12 @@ export function partnerShowcase(street = false, start = 'opening') {
 		'Codex Cospi'
 	);
 	codex.tracks = {
-		visible: [key(0, true), key(12.3, false), key(32.4, true)],
-		opacity: [key(0, 1), key(8.6, 1), key(12.3, 0), key(32.4, 0), key(37, 1), key(49, 1)],
+		visible: [key(0, true), key(14.7, false), key(32.4, true)],
+		opacity: [key(0, 1), key(12, 1), key(14.7, 0), key(32.4, 0), key(37, 1), key(49, 1)],
 		position: [
 			key(0, zero),
-			key(8.4, zero),
-			key(12.3, point(-1.5, -0.45, -0.4)),
+			key(12, zero),
+			key(14.7, point(-1.5, -0.45, -0.4)),
 			key(32.4, point(0, -0.15, 1.65), 'cut'),
 			key(40, point(0, 0, 0.93)),
 			key(42.4, point(0, 0, 0.93)),
@@ -203,11 +264,11 @@ export function partnerShowcase(street = false, start = 'opening') {
 	baby.baseline.opacity = 0;
 	baby.baseline.scale = point(0.098, 0.098, 0.098);
 	baby.tracks = {
-		visible: [key(0, false), key(8.9, true), key(24.3, false), key(32.2, true), key(46.1, false)],
+		visible: [key(0, false), key(12.1, true), key(24.3, false), key(32.2, true), key(46.1, false)],
 		opacity: [
 			key(0, 0),
-			key(8.9, 0),
-			key(13.5, 1),
+			key(12.1, 0),
+			key(15, 1),
 			key(20, 1),
 			key(24.3, 0),
 			key(32.2, 0),
@@ -217,7 +278,7 @@ export function partnerShowcase(street = false, start = 'opening') {
 		],
 		position: [
 			key(0, dollAt(point(1.7, 0.12, 0.1), 0.098, -22)),
-			key(9.1, dollAt(point(1.7, 0.12, 0.1), 0.098, -22)),
+			key(12.2, dollAt(point(1.7, 0.12, 0.1), 0.098, -22)),
 			key(16, dollAt(point(0, 0.48, 0), 0.098, 6)),
 			key(19, dollAt(point(0, 0.48, 0), 0.098, 6)),
 			key(24.3, dollAt(point(-1.8, 0.2, 0), 0.098, 6)),
@@ -226,7 +287,7 @@ export function partnerShowcase(street = false, start = 'opening') {
 			key(42, dollAt(point(-1.22, 0.32, -0.6), 0.071, 6)),
 			key(46.1, dollAt(point(-1.61, 0.2, -0.8), 0.071, 6))
 		],
-		rotation: [key(0, point(0, -22, 0)), key(9.1, point(0, -22, 0)), key(16, point(0, 6, 0))],
+		rotation: [key(0, point(0, -22, 0)), key(12.2, point(0, -22, 0)), key(16, point(0, 6, 0))],
 		scale: [key(0, point(0.098, 0.098, 0.098)), key(32.2, point(0.071, 0.071, 0.071), 'cut')]
 	};
 	const guest = createSequenceInstance(
@@ -264,7 +325,7 @@ export function partnerShowcase(street = false, start = 'opening') {
 	};
 	// Separate scenes share one ruler. Hard cuts keep unrelated coordinate systems apart.
 	doc.sunTimeKeys = [
-		key(56, Date.UTC(1916, 3, 26, 8)),
+		key(morning, Date.UTC(1916, 3, 26, 8)),
 		key(night, Date.UTC(1916, 3, 26, 23), 'linear')
 	];
 	codex.tracks.visible?.push(key(48, false), key(closing, true));
@@ -274,12 +335,12 @@ export function partnerShowcase(street = false, start = 'opening') {
 		item.tracks.visible = [key(0, false), key(start, true), key(end, false)];
 		return item;
 	};
-	const pillar = chapter('pillar', 'supersplat-623a62c9', 'Ancient Pillar', 48, 55);
+	const pillar = chapter('pillar', 'supersplat-623a62c9', 'Ancient Pillar', 48, arrival);
 	const road = chapter(
 		'street',
 		street ? 'studio-local-street' : 'northumberland-road',
 		street ? 'Clanwilliam House and surroundings' : '25 Northumberland Road',
-		55,
+		arrival,
 		clockwork
 	);
 	const orrery = chapter('instrument', 'studio-orrery', 'Clockwork orrery', clockwork, closing);
@@ -287,6 +348,21 @@ export function partnerShowcase(street = false, start = 'opening') {
 		key(clockwork, { clip: 'Clockwork', speed: 1, offset: 0, loop: true })
 	];
 	doc.instances = [codex, baby, guest, pillar, road, orrery];
+	if (street) {
+		const figures = chapter(
+			'figures',
+			'studio-crossing',
+			'Soldiers on the bridge',
+			streetLevel,
+			morning
+		);
+		figures.baseline.position = bridge(0, 0, 0);
+		figures.baseline.rotation = point(0, (Math.atan2(0.847, 0.532) * 180) / Math.PI, 0);
+		figures.tracks.animation = [
+			key(streetLevel, { clip: 'Crossing', speed: 1, offset: 0, loop: false })
+		];
+		doc.instances.push(figures);
+	}
 	// The older house defaults to metallic surfaces, which read black without its Voyager reflections.
 	if (!street) doc.visual = { materials: { street: { metalness: 0 } } };
 	// Open the direct Dublin demo with the same study ready to edit in Scene setup.
@@ -297,10 +373,12 @@ export function partnerShowcase(street = false, start = 'opening') {
 		doc.camera = dublinView;
 		Object.assign(doc.environment, {
 			location: dublinLocation,
+			north: dublinMap.heading,
 			sun: sunlight,
 			background: '#dac4ad',
-			ambient: 0.82,
-			exposure: 1.35
+			ambient: 0.68,
+			keyIntensity: 4,
+			exposure: 1.22
 		});
 	}
 	doc.audio = [
@@ -337,7 +415,8 @@ export function partnerShowcase(street = false, start = 'opening') {
 	];
 	doc.stops = [
 		{ id: 'opening', label: 'Let your eye settle', time: 0, mode: 'continue' },
-		{ id: 'fold', label: 'Look closer', time: 7, mode: 'wait' },
+		{ id: 'fold', label: 'Read the grid', time: 7, mode: 'wait' },
+		{ id: 'paint', label: 'Across the folds', time: 10.8, mode: 'wait' },
 		{ id: 'doll', label: 'Turn the object', time: 17, mode: 'wait' },
 		{ id: 'lens', label: 'Behind the lens', time: 28, mode: 'wait' },
 		{ id: 'comparison', label: 'A table of evidence', time: 40, mode: 'wait' },
@@ -356,8 +435,27 @@ export function partnerShowcase(street = false, start = 'opening') {
 				scale: 3
 			}
 		},
-		{ id: 'dublin', label: 'Dublin in sunlight', time: 56, mode: 'wait' },
-		{ id: 'night', label: 'Dublin after dark', time: night, mode: 'wait' },
+		{
+			id: 'dublin',
+			label: 'Dublin from above',
+			time: arrival,
+			mode: 'wait',
+			map: { ...dublinMap, flyIn: { atlas: 'dublin', duration: flightDuration } }
+		},
+		{
+			id: 'walk',
+			label: street ? 'Crossing the bridge' : 'At the house',
+			time: streetLevel,
+			mode: 'continue'
+		},
+		{
+			id: 'sunlight',
+			label: 'Dublin in sunlight',
+			time: morning,
+			mode: 'continue',
+			map: dublinMap
+		},
+		{ id: 'night', label: 'Dublin after dark', time: night, mode: 'wait', map: { ...dublinMap } },
 		{ id: 'motion', label: 'Clockwork and sound', time: chimes, mode: 'wait' },
 		{ id: 'quiet', label: 'Leave room for another look', time: lastLook, mode: 'wait' }
 	];
@@ -366,17 +464,25 @@ export function partnerShowcase(street = false, start = 'opening') {
 			'opening',
 			0,
 			5.6,
-			'Start with the whole',
-			'Read the manuscript as a silhouette before you try to resolve a single mark.',
-			'Start with <strong>the whole strip</strong>. Let your eye follow its folds before you try to resolve a single mark.'
+			'Codex Cospi',
+			'Follow the folded strip to the painted grid at its left end.',
+			'Follow the folded strip to the <strong>painted grid</strong> at its left end.'
 		],
 		[
 			'fold',
 			5.6,
-			10.1,
-			'A fold is not a line',
-			'The camera moves in and the light changes angle. The fold appears in relief; the marks remain part of the surface.',
-			'The camera moves in and the light changes angle. <strong>Shape and markings are different evidence.</strong> Select the hotspot to compare them.'
+			8,
+			'Inside the grid',
+			'Follow one row of painted signs. Select Next to cross the folds to another page.',
+			'Follow one row of painted signs. Select <strong>Next</strong> to cross the folds to another page.'
+		],
+		[
+			'paint',
+			8,
+			13.9,
+			'A different rhythm',
+			'Compare the space around these figures with the small repeating cells on the first page.',
+			'Compare the space around these figures with the <strong>small repeating cells</strong> on the first page.'
 		],
 		[
 			'doll',
@@ -413,28 +519,46 @@ export function partnerShowcase(street = false, start = 'opening') {
 		[
 			'map',
 			54,
-			55,
+			arrival,
 			'A change of place',
 			'Open the 3D map to try this pillar in Maastricht. Its position and size are illustrative.',
 			'Try <strong>North up / top</strong> and <strong>Pitch map</strong>. Maastricht is an illustrative setting for this capture.'
 		],
 		[
 			'dublin',
-			55,
+			arrival,
+			streetLevel,
+			'Dublin from above',
+			'Select Next to descend from the satellite view to Northumberland Road. The map shows modern Dublin.',
+			'Select <strong>Next</strong> to descend from the modern city into Dublin on <strong>26 April 1916</strong>.'
+		],
+		[
+			'walk',
+			streetLevel,
+			morning,
+			street ? 'Crossing the bridge' : 'At 25 Northumberland Road',
+			street
+				? 'Illustrative reconstruction. These figures, paths and timings are imagined.'
+				: 'Follow the façade before the light changes.',
+			street
+				? '<strong>Illustrative reconstruction.</strong> The soldiers, their paths and their timing are imagined.'
+				: 'Follow the façade before the light changes.'
+		],
+		[
+			'sunlight',
+			morning,
 			night,
 			'The Battle at 25 Northumberland Road',
-			street
-				? 'Select Next to watch the shadows move across Clanwilliam House and the surrounding streets from morning to night.'
-				: 'Select Next to watch the shadows move across the Dublin house from morning to night.',
-			'<strong>Next</strong> runs the sun study from 08:00 to 23:00 UTC on 26 April 1916, then pauses. Location and north are approximate.'
+			'Watch the shadows move from 08:00 to 23:00 UTC. Use 3D map to compare with modern Dublin.',
+			'Watch the shadows move from <strong>08:00 to 23:00 UTC</strong>. Use <strong>3D map</strong> to compare with modern Dublin.'
 		],
 		[
 			'night',
 			night,
 			clockwork,
 			'Dublin after dark',
-			'Explore the street at 23:00 UTC. The night lighting is illustrative. Select Next for Clockwork and sound.',
-			'Explore the street at <strong>23:00 UTC</strong>. The night lighting is illustrative. Select <strong>Next</strong> for Clockwork and sound.'
+			'The tour pauses at 23:00 UTC. Drag the clock to explore the light. Select Next for Clockwork and sound.',
+			'The tour pauses at <strong>23:00 UTC</strong>. Drag the clock to explore the light. Select <strong>Next</strong> for Clockwork and sound.'
 		],
 		[
 			'motion',
@@ -467,11 +591,26 @@ export function partnerShowcase(street = false, start = 'opening') {
 	const sources: Record<string, { source?: string; citation?: string }> = {
 		opening: { source: codexSource, citation: codexCredit },
 		fold: { source: codexSource, citation: codexCredit },
+		paint: { source: codexSource, citation: codexCredit },
 		doll: { source: dollSource, citation: dollCredit },
 		lens: { source: cameraSource, citation: cameraCredit },
 		pillar: pillarSource,
 		map: pillarSource,
-		dublin: dublinSource,
+		dublin: {
+			...dublinSource,
+			citation:
+				dublinSource.citation +
+				' Modern aerial mosaic adapted from Laefer et al., Dublin City survey, 2015. CC BY 4.0 · https://doi.org/10.17609/N8MQ0N. Approximate alignment.'
+		},
+		walk: street
+			? {
+					...dublinSource,
+					citation:
+						dublinSource.citation +
+						' Walking motion adapted from the CMU Graphics Lab Motion Capture Database, NSF EIA-0196217. Faces and hands adapted from MakeHuman (CC0).'
+				}
+			: dublinSource,
+		sunlight: dublinSource,
 		night: dublinSource,
 		motion: {
 			citation:
@@ -574,10 +713,11 @@ export function partnerShowcase(street = false, start = 'opening') {
 		stops: [
 			{ stopId: 'opening', visibleTags: [] },
 			{ stopId: 'fold', visibleTags: ['Fold'] },
+			{ stopId: 'paint', visibleTags: [] },
 			{ stopId: 'doll', visibleTags: ['Doll'] },
 			{ stopId: 'lens', visibleTags: ['Camera'] },
 			{ stopId: 'comparison', visibleTags: ['Doll', 'Camera', 'Table'] },
-			...['pillar', 'map', 'dublin', 'night', 'motion'].map((stopId) => ({
+			...['pillar', 'map', 'dublin', 'walk', 'sunlight', 'night', 'motion'].map((stopId) => ({
 				stopId,
 				visibleTags: []
 			})),

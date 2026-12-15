@@ -63,12 +63,13 @@ the original edition in Voyager.
    indexes are distinct. **Language** switches between available copies of the same source
    list, retaining the corresponding source step when possible. Changes do not propagate
    across languages or lists. Choose **Create tour** for an independent tour.
-2. Select a step in the outline or in **Tour steps** below the stage. A column is a
-   destination snapshot, not an interval of reading time. Expand a track and select a
+2. Select a step in the outline or in **Blocks** below the stage. Each column shows
+   the scene at a step. A clock marks a value sampled from the timeline. Expand a track and select a
    populated cell to inspect its available fields. Scene settings are separate from step
    overrides. Use **Step** for camera, transition and inspection settings; use **Story**
    for articles, annotations and media. Apply pending Story edits before saving or exporting.
-3. Use **Main sequence** for timed tracks, or a step's **Local** clock for linked clips.
+3. Switch between **Blocks** and **Timeline** without changing the selected step or playhead.
+   In **Timeline**, use **Main sequence** for timed tracks, or a step's **Local** clock for linked clips.
    The transition total excludes manual pauses. **Preview step** opens **Read tour** at
    the selected manual step. **Read tour** lets a reader move between
    steps; a manual stop waits for navigation, even after its transition or clips finish.

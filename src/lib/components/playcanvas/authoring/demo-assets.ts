@@ -10,7 +10,7 @@ export type DemoAsset = {
 	credit: string;
 	edition?: { root: string; document: string; collection: number; edition: number };
 	viewOnly?: { url: string; embedUrl: string; reason: string };
-	resolve: () => Promise<{ url: string; filename?: string }>;
+	resolve: () => Promise<{ url: string; filename?: string; mapBackdrop?: string }>;
 };
 
 const codexEdition = {
@@ -152,7 +152,22 @@ export const demoAssets: DemoAsset[] = [
 			'Susan Schreibman, Kelly Gillikin Schoueri, John Kaulakis, Luca Moine and Sandra Martinez Bohme · https://pure3d.eu/editions/9jg8xfo1rdqesyz · All rights reserved.',
 		async resolve() {
 			const { getEditionAssetUrl } = await import('$lib/utils/asset-urls');
-			return { url: getEditionAssetUrl(1, 1, '25north_map.glb'), filename: '25north_map.glb' };
+			return {
+				url: getEditionAssetUrl(1, 1, '25north_map.glb'),
+				filename: '25north_map.glb',
+				mapBackdrop: 'Plane001'
+			};
+		}
+	},
+	{
+		id: 'studio-crossing',
+		kind: 'mesh',
+		name: 'Soldiers walking · Dublin, 1916',
+		credit:
+			'PURE3D Studio · Fictional period figures. Faces and hands adapted from MakeHuman (CC0). Walks adapted from the CMU Graphics Lab Motion Capture Database, NSF EIA-0196217.',
+		async resolve() {
+			const { base } = await import('$app/paths');
+			return { url: base + '/studio-media/crossing.glb', filename: 'crossing.glb' };
 		}
 	},
 	{

@@ -25,6 +25,8 @@ view, even when playback is paused.
 - In **Tour steps**, orbit the stage and **Create step from stage**. Select
   any numbered step, rename it, **Recapture view** to update its camera and
   visible scene state, or **Restore view** to discard camera exploration.
+- Use **Blocks** below the stage to compare steps side by side. Switch to **Timeline**
+  to edit the timing of camera moves, stories and sounds. Both views keep the same playhead.
 - Use **Advance** to choose a manual step, a timed pause or a timed continuation.
   Timed steps run in ruler order; manual steps follow in list order and have
   no imposed duration. Use **Move up/down** within either clock; moving a

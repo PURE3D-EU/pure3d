@@ -13,6 +13,8 @@ export const PRESENTATION_ASPECT = 16 / 9;
 
 /** Resolved by the parent catalogue or local upload registry, never the imported document. */
 export type StageAsset = {
+	/** Optional backing sheet to hide only when drawing the model over a live basemap. */
+	mapBackdrop?: string;
 	kind: 'mesh' | 'splat';
 	url: string;
 	name: string;

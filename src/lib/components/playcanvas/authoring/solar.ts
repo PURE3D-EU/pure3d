@@ -1,8 +1,11 @@
+export const DEFAULT_SHADOW_INTENSITY = 0.68;
+
 export type SunSettings = {
 	enabled: boolean;
 	date: string;
 	minutesUTC: number;
 	castShadows?: boolean;
+	shadowIntensity?: number;
 	showPath?: boolean;
 	showInReader?: boolean;
 };
