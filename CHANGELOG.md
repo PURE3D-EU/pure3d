@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.16.0 - 2026-12-15
+
+### Features
+
+- add Dublin aerial tours, interactive sunlight and compact playback controls (68d3639e)
+
 ## v2.15.2 - 2026-12-15
 
 ### Maintenance
